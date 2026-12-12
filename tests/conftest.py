@@ -1,5 +1,6 @@
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -9,11 +10,25 @@ from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
 SERVER_ENVIRONMENT = "server_environment"
+SERVER_SETTINGS = "server_settings"
+PLUGIN_LOAD_MAY_FAIL = "plugin_load_may_fail"
+LOADED_AT_START = "loaded_at_start"
 
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", f"{SERVER_ENVIRONMENT}(**variables): extra environment variables for the class's tmux server"
+    )
+    config.addinivalue_line(
+        "markers",
+        f"{SERVER_SETTINGS}(*lines): configuration lines the class's tmux server reads before the plugin loads",
+    )
+    config.addinivalue_line(
+        "markers", f"{PLUGIN_LOAD_MAY_FAIL}: the class's tmux server keeps running when loading the plugin fails"
+    )
+    config.addinivalue_line(
+        "markers",
+        f"{LOADED_AT_START}: the class's tmux server loads the plugin from its startup configuration, after the settings",
     )
 
 
@@ -22,6 +37,31 @@ def environment_of(request: pytest.FixtureRequest) -> dict[str, str]:
     if marker is None:
         return {}
     return {name: str(value) for name, value in marker.kwargs.items()}
+
+
+def settings_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
+    marker: pytest.Mark | None = request.node.get_closest_marker(SERVER_SETTINGS)
+    if marker is None:
+        return ()
+    return tuple(str(line) for line in marker.args)
+
+
+def startup_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
+    if request.node.get_closest_marker(LOADED_AT_START) is None:
+        return settings_of(request)
+    return (*settings_of(request), plugin.configuration_line())
+
+
+def loaded_already(server: TmuxServer) -> None:
+    return None
+
+
+def loader_of(request: pytest.FixtureRequest) -> Callable[[TmuxServer], object]:
+    if request.node.get_closest_marker(LOADED_AT_START) is not None:
+        return loaded_already
+    if request.node.get_closest_marker(PLUGIN_LOAD_MAY_FAIL) is not None:
+        return plugin.try_load
+    return plugin.load
 
 
 @pytest.fixture(scope="session")
@@ -46,9 +86,9 @@ def server(request: pytest.FixtureRequest, tmux_executable: str, home: Path) -> 
     work = Path(tempfile.mkdtemp())
     request.addfinalizer(lambda: shutil.rmtree(work, ignore_errors=True))
     server = TmuxServer(work, home, environment_of(request))
-    server.start()
+    server.start(settings=startup_of(request))
     request.addfinalizer(server.kill)
-    plugin.load(server)
+    loader_of(request)(server)
     return server
 
 

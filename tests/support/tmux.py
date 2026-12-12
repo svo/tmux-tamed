@@ -57,6 +57,10 @@ def display_arguments(fmt: str, target: str | None) -> list[str]:
     return [*arguments, fmt]
 
 
+def argument(word: str) -> str:
+    return word.removesuffix(";") + "\\;" if word.endswith(";") else word
+
+
 class TmuxServer:
     def __init__(self, work: Path, home: Path, variables: Mapping[str, str] | None = None) -> None:
         self.executable = require_tmux()
@@ -88,11 +92,11 @@ class TmuxServer:
             arguments.append(command)
         self.tmux(*arguments)
 
-    def run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def run(self, *arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [self.executable, "-L", self.name, *arguments],
             env=self.environment,
-            check=True,
+            check=check,
             capture_output=True,
             encoding="utf-8",
         )
@@ -108,6 +112,23 @@ class TmuxServer:
 
     def source(self, path: Path) -> None:
         self.tmux("source-file", str(path))
+
+    def global_option(self, name: str) -> str:
+        return self.run("show-options", "-g", "-v", name).stdout.removesuffix("\n")
+
+    def binding(self, key: str) -> str:
+        try:
+            return self.tmux("list-keys", "-T", "prefix", argument(key))
+        except subprocess.CalledProcessError:
+            return ""
+
+    def bindings(self) -> str:
+        return self.tmux("list-keys", "-T", "prefix")
+
+    def default_option(self, name: str) -> str:
+        bare = TmuxServer(self.work, self.home)
+        output = bare.run("-f", os.devnull, "start-server", ";", "show-options", "-g", "-v", name).stdout
+        return output.removesuffix("\n")
 
     def wait_until(self, predicate: Callable[[], bool], timeout: float = 10.0, interval: float = 0.1) -> bool:
         return wait_until(predicate, timeout, interval)

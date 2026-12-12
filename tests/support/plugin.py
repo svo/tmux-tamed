@@ -1,4 +1,5 @@
 import shlex
+import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -11,6 +12,8 @@ ADAPTER_COMMAND = "tamed-claude"
 OLD_CORE_COMMAND = "tmux-agent-status"
 OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
 ENTRY = ROOT / "tamed.tmux"
+ENTRY_COMMAND = shlex.quote(str(ENTRY))
+TMUX_QUOTE_ESCAPES = {ord(char): "\\" + char for char in '\\"$'}
 SCRIPT = ROOT / "scripts" / CORE_COMMAND
 ADAPTER = ROOT / "scripts" / ADAPTER_COMMAND
 CONF = ROOT / "share" / "tamed.conf"
@@ -43,7 +46,15 @@ def install(home: Path) -> None:
 
 
 def load(server: TmuxServer) -> None:
-    server.tmux("run-shell", shlex.quote(str(ENTRY)))
+    server.tmux("run-shell", ENTRY_COMMAND)
+
+
+def configuration_line() -> str:
+    return f'run-shell "{ENTRY_COMMAND.translate(TMUX_QUOTE_ESCAPES)}"'
+
+
+def try_load(server: TmuxServer) -> subprocess.CompletedProcess[str]:
+    return server.run("run-shell", ENTRY_COMMAND, check=False)
 
 
 def shell_command(server: TmuxServer, arguments: Iterable[str], pane: str | None) -> str:

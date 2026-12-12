@@ -15,6 +15,9 @@ LATER_OUTPUT_AT = 18.0
 PAST_THE_PERIOD_AT = 24.0
 WAKE_DEADLINE = 30.0
 LATER_OUTPUT_DEADLINE = 45.0
+SHORT_QUIET_SECONDS = 10
+WITHIN_THE_SHORT_PERIOD_AT = 12.0
+SHORT_WAKE_DEADLINE = 25.0
 
 
 @dataclass(frozen=True)
@@ -73,17 +76,21 @@ class Timeline:
         return time.time()
 
 
+def sleep_across_a_wake(server: TmuxServer, within_the_period_at: float, deadline: float) -> Slept:
+    timeline = Timeline.start(server)
+    wake = timeline.wake()
+    working_within_the_period = timeline.working_at(within_the_period_at)
+    marked_after_wake = timeline.wait_for_waiting(deadline) - wake
+    waiting = timeline.read("@agent_waiting")
+    working = timeline.read("@agent_working")
+    return Slept(timeline.output, working_within_the_period, marked_after_wake, waiting, working)
+
+
 class TestSleep:
     @pytest.fixture(scope="class")
     @classmethod
     def slept(cls, server: TmuxServer) -> Slept:
-        timeline = Timeline.start(server)
-        wake = timeline.wake()
-        working_within_the_period = timeline.working_at(WITHIN_THE_PERIOD_AT)
-        marked_after_wake = timeline.wait_for_waiting(WAKE_DEADLINE) - wake
-        waiting = timeline.read("@agent_waiting")
-        working = timeline.read("@agent_working")
-        return Slept(timeline.output, working_within_the_period, marked_after_wake, waiting, working)
+        return sleep_across_a_wake(server, WITHIN_THE_PERIOD_AT, WAKE_DEADLINE)
 
     def test_should_keep_the_pane_working_when_the_quiet_period_after_the_wake_has_not_passed(
         self, slept: Slept
@@ -129,3 +136,31 @@ class TestSleepWithLaterOutput:
 
     def test_should_stop_working_when_the_output_stops_again(self, later_output: LaterOutput) -> None:
         assert_that(later_output.working).is_empty()
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestSleepWithShortQuiet:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def slept(cls, server: TmuxServer) -> Slept:
+        return sleep_across_a_wake(server, WITHIN_THE_SHORT_PERIOD_AT, SHORT_WAKE_DEADLINE)
+
+    def test_should_keep_the_pane_working_when_the_shorter_quiet_period_after_the_wake_has_not_passed(
+        self, slept: Slept
+    ) -> None:
+        assert_that(slept.working_within_the_period).matches(EPOCH)
+
+    def test_should_wait_the_full_shorter_quiet_period_after_the_wake_when_tamed_quiet_is_set(
+        self, slept: Slept
+    ) -> None:
+        assert_that(slept.marked_after_wake).is_greater_than_or_equal_to(SHORT_QUIET_SECONDS)
+
+    def test_should_mark_the_pane_before_the_default_quiet_period_after_the_wake_when_tamed_quiet_is_shorter(
+        self, slept: Slept
+    ) -> None:
+        assert_that(slept.marked_after_wake).is_less_than(plugin.QUIET_SECONDS)
+
+    def test_should_mark_the_pane_waiting_from_its_last_output_when_the_shorter_quiet_period_after_the_wake_passes(
+        self, slept: Slept
+    ) -> None:
+        assert_that(slept.waiting).is_equal_to(str(slept.output))

@@ -1,0 +1,606 @@
+import re
+from dataclasses import dataclass
+from typing import Self
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import agent, claude_code, plugin, tmux
+from tests.support.agent import WAITING_WINDOW, WINDOW
+from tests.support.screen import STATUS_TIMEOUT, Screen
+from tests.support.tmux import TmuxServer
+
+STATUS_PART = "#{E:@agent_status_right}"
+TREE_FORMAT = "#{E:@agent_session_tree_format}"
+NEXT_COMMAND = "#{q:@tamed_command} next "
+MENU_COMMAND = "#{q:@tamed_command} sessions "
+TAMED_COMMAND = "@tamed_command"
+DEFAULT_QUIET = "15"
+WIDE_ENOUGH = "120"
+PREVIOUS_WINDOW_STATUS = "#I:#W#{E:@agent_window_suffix}#{?window_flags,#{window_flags}, }"
+PREVIOUS_STATUS_RIGHT = (
+    "#{?#{S:#{E:@agent_session_waiting}},#[fg=themeblack#,bg=darkorange] waiting: "
+    "#{S:#{?#{E:@agent_session_waiting},#{q/h:session_name} ,}}#[default] ,}"
+    "#{?#{E:@agent_working_count},#{E:@agent_working_count} working ,}"
+    '#{?window_bigger,[#{window_offset_x}#,#{window_offset_y}] ,}#{?pane_title,"#{=21:pane_title}" ,}%H:%M %d-%b-%y'
+)
+WORKING_WINDOW = "busy"
+WORKING_COUNT = "1 working"
+REFERENCE_LEFT = "[MAIN] "
+CLOCK = re.compile(r"\d\d:\d\d \d\d-\w+-\d\d$")
+SESSION_PREFIX = "<s>"
+WINDOW_PREFIX = "<w>"
+PANE_PREFIX = "<p>"
+TREE_WINDOW = "home"
+NEXT_KEY = "N"
+MENU_KEY = "G"
+CHANGED_QUIET = "7"
+LEADING_ZERO_QUIET = "08"
+USER_STATUS_RIGHT = "#H %H:%M"
+USER_LENGTH = "150"
+NARROW = "30"
+USER_WINDOW_STATUS = "#{window_name}/#W"
+USER_CURRENT_WINDOW_STATUS = "#I*"
+USER_BINDING = "display-message mine"
+USER_STATUS_WITH_WAITING_SESSIONS = "#{?#{E:@agent_session_waiting},W ,}%H:%M"
+USER_WINDOW_STATUS_WITH_SUFFIX = "#{E:@agent_window_suffix} #I:#W"
+INVALID_OPTION = "invalid option"
+SEMICOLON = ";"
+NEXT_KEY_ENDING_IN_A_SEMICOLON = "M-;"
+STATUS_RIGHT_ENDING_IN_A_SEMICOLON = "%H:%M;"
+WINDOW_STATUS_ENDING_IN_A_SEMICOLON = "#I:#W;"
+REJECTED_KEY = "Ctrl-s"
+WATCH_TIMEOUT = 10.0
+SHORT_QUIET = "3"
+QUIET_TIMEOUT = 15.0
+
+
+def quoted(value: str) -> str:
+    return "'" + value + "'"
+
+
+@dataclass(frozen=True)
+class Formats:
+    status_right: str
+    window_status_format: str
+    window_status_current_format: str
+    status_right_length: str
+
+    @classmethod
+    def read(cls, server: TmuxServer) -> Self:
+        return cls(
+            server.global_option("status-right"),
+            server.global_option("window-status-format"),
+            server.global_option("window-status-current-format"),
+            server.global_option("status-right-length"),
+        )
+
+
+@dataclass(frozen=True)
+class Keys:
+    next_key: str
+    menu_key: str
+    session_tree_key: str
+    window_tree_key: str
+    every_key: str
+
+    @classmethod
+    def read(cls, server: TmuxServer, next_key: str = "a", menu_key: str = "S") -> Self:
+        return cls(
+            server.binding(next_key),
+            server.binding(menu_key),
+            server.binding("s"),
+            server.binding("w"),
+            server.bindings(),
+        )
+
+
+@dataclass(frozen=True)
+class Loaded:
+    messages: str
+    quiet: str
+    keys: Keys
+    formats: Formats
+    tmux_status_right: str
+
+    @classmethod
+    def read(cls, server: TmuxServer) -> Self:
+        return cls(
+            server.tmux("show-messages"),
+            server.global_option("@tamed_quiet"),
+            Keys.read(server),
+            Formats.read(server),
+            server.default_option("status-right"),
+        )
+
+
+class TestDefaultOptions:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def loaded(cls, server: TmuxServer) -> Loaded:
+        return Loaded.read(server)
+
+    def test_should_write_back_the_default_quiet_period_when_tamed_quiet_is_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.quiet).is_equal_to(DEFAULT_QUIET)
+
+    def test_should_bind_a_to_the_next_waiting_agent_when_tamed_next_key_is_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.keys.next_key).contains(NEXT_COMMAND)
+
+    def test_should_bind_capital_s_to_the_sessions_menu_when_tamed_menu_key_is_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.keys.menu_key).contains(MENU_COMMAND)
+
+    def test_should_bind_s_to_the_agent_session_tree_when_tamed_trees_is_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.keys.session_tree_key).contains(TREE_FORMAT)
+
+    def test_should_bind_w_to_the_agent_window_tree_when_tamed_trees_is_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.keys.window_tree_key).contains(TREE_FORMAT)
+
+    def test_should_put_tamed_in_front_of_the_default_status_right_when_tamed_status_is_unset(
+        self, loaded: Loaded
+    ) -> None:
+        assert_that(loaded.formats.status_right).is_equal_to(STATUS_PART + loaded.tmux_status_right)
+
+    def test_should_keep_the_previous_window_status_format_when_tamed_window_names_is_unset(
+        self, loaded: Loaded
+    ) -> None:
+        assert_that(loaded.formats.window_status_format).is_equal_to(PREVIOUS_WINDOW_STATUS)
+
+    def test_should_keep_the_previous_current_window_status_format_when_tamed_window_names_is_unset(
+        self, loaded: Loaded
+    ) -> None:
+        assert_that(loaded.formats.window_status_current_format).is_equal_to(PREVIOUS_WINDOW_STATUS)
+
+    def test_should_widen_status_right_when_it_is_narrower_than_tamed_needs(self, loaded: Loaded) -> None:
+        assert_that(loaded.formats.status_right_length).is_equal_to(WIDE_ENOUGH)
+
+    def test_should_log_no_invalid_option_when_the_tamed_options_are_unset(self, loaded: Loaded) -> None:
+        assert_that(loaded.messages).does_not_contain(INVALID_OPTION)
+
+
+@dataclass(frozen=True)
+class Rendered:
+    shown: str
+    previous: str
+
+    def without_left_and_clock(self, line: str) -> str:
+        return CLOCK.sub("", line[len(REFERENCE_LEFT) :])
+
+
+def wait_for_both_agents(screen: Screen) -> str:
+    def both_shown(capture: str) -> bool:
+        return plugin.WAITING_SESSION in capture and WORKING_COUNT in capture and WAITING_WINDOW in capture
+
+    return screen.wait_for_capture(both_shown, STATUS_TIMEOUT).rsplit("\n", 1)[-1]
+
+
+def render_previous_formats(server: TmuxServer, screen: Screen) -> str:
+    server.tmux(
+        *("set-option", "-g", "status-right", PREVIOUS_STATUS_RIGHT, ";"),
+        *("set-option", "-g", "window-status-format", PREVIOUS_WINDOW_STATUS, ";"),
+        *("set-option", "-g", "window-status-current-format", PREVIOUS_WINDOW_STATUS, ";"),
+        *("set-option", "-g", "status-left", REFERENCE_LEFT),
+    )
+    return screen.wait_for_text(REFERENCE_LEFT, STATUS_TIMEOUT).rsplit("\n", 1)[-1]
+
+
+class TestDefaultFormatsOnScreen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rendered(cls, server: TmuxServer, screen: Screen) -> Rendered:
+        waiting = agent.start_in_window(server, WINDOW)
+        claude_code.start_session(waiting)
+        working = agent.start_in_window(server, WORKING_WINDOW)
+        claude_code.prompt(working)
+        shown = wait_for_both_agents(screen)
+        return Rendered(shown, render_previous_formats(server, screen))
+
+    def test_should_render_the_status_line_as_the_previous_formats_did_when_tmux_defaults_are_kept(
+        self, rendered: Rendered
+    ) -> None:
+        assert_that(rendered.without_left_and_clock(rendered.shown)).is_equal_to(
+            rendered.without_left_and_clock(rendered.previous)
+        )
+
+    def test_should_list_the_waiting_session_in_the_status_line_when_tmux_defaults_are_kept(
+        self, rendered: Rendered
+    ) -> None:
+        assert_that(rendered.shown).contains(plugin.WAITING_SESSION)
+
+    def test_should_count_the_working_agent_in_the_status_line_when_tmux_defaults_are_kept(
+        self, rendered: Rendered
+    ) -> None:
+        assert_that(rendered.shown).contains(WORKING_COUNT)
+
+    def test_should_show_the_waiting_suffix_in_the_window_name_when_tmux_defaults_are_kept(
+        self, rendered: Rendered
+    ) -> None:
+        assert_that(rendered.shown).contains(WAITING_WINDOW)
+
+
+@dataclass(frozen=True)
+class Changed:
+    quiet: str
+    keys: Keys
+    default_next_key: str
+    default_menu_key: str
+
+
+@pytest.mark.server_settings(
+    f"set -g @tamed_quiet {CHANGED_QUIET}",
+    f"set -g @tamed_next_key {NEXT_KEY}",
+    f"set -g @tamed_menu_key {MENU_KEY}",
+)
+class TestChangedOptions:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def changed(cls, server: TmuxServer) -> Changed:
+        return Changed(
+            server.global_option("@tamed_quiet"),
+            Keys.read(server, NEXT_KEY, MENU_KEY),
+            server.binding("a"),
+            server.binding("S"),
+        )
+
+    def test_should_keep_the_quiet_period_when_tamed_quiet_is_a_positive_whole_number(self, changed: Changed) -> None:
+        assert_that(changed.quiet).is_equal_to(CHANGED_QUIET)
+
+    def test_should_bind_the_chosen_key_to_the_next_waiting_agent_when_tamed_next_key_is_set(
+        self, changed: Changed
+    ) -> None:
+        assert_that(changed.keys.next_key).contains(NEXT_COMMAND)
+
+    def test_should_bind_the_chosen_key_to_the_sessions_menu_when_tamed_menu_key_is_set(self, changed: Changed) -> None:
+        assert_that(changed.keys.menu_key).contains(MENU_COMMAND)
+
+    def test_should_leave_a_unbound_when_tamed_next_key_is_set(self, changed: Changed) -> None:
+        assert_that(changed.default_next_key).is_empty()
+
+    def test_should_leave_capital_s_unbound_when_tamed_menu_key_is_set(self, changed: Changed) -> None:
+        assert_that(changed.default_menu_key).is_empty()
+
+
+@pytest.mark.server_settings("set -g @tamed_next_key ''", "set -g @tamed_menu_key ''")
+class TestEmptiedKeys:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def keys(cls, server: TmuxServer) -> Keys:
+        return Keys.read(server)
+
+    def test_should_leave_a_unbound_when_tamed_next_key_is_empty(self, keys: Keys) -> None:
+        assert_that(keys.next_key).is_empty()
+
+    def test_should_leave_capital_s_unbound_when_tamed_menu_key_is_empty(self, keys: Keys) -> None:
+        assert_that(keys.menu_key).is_empty()
+
+    def test_should_bind_no_key_to_a_tamed_command_when_tamed_next_key_and_tamed_menu_key_are_empty(
+        self, keys: Keys
+    ) -> None:
+        assert_that(keys.every_key).does_not_contain(TAMED_COMMAND)
+
+    def test_should_still_bind_s_to_the_agent_session_tree_when_the_keys_are_empty(self, keys: Keys) -> None:
+        assert_that(keys.session_tree_key).contains(TREE_FORMAT)
+
+
+@pytest.mark.server_settings("set -g @tamed_quiet soon")
+class TestQuietThatIsNoNumber:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quiet(cls, server: TmuxServer) -> str:
+        return server.global_option("@tamed_quiet")
+
+    def test_should_write_back_the_default_quiet_period_when_tamed_quiet_is_no_number(self, quiet: str) -> None:
+        assert_that(quiet).is_equal_to(DEFAULT_QUIET)
+
+
+@pytest.mark.server_settings("set -g @tamed_quiet 0")
+class TestZeroQuiet:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quiet(cls, server: TmuxServer) -> str:
+        return server.global_option("@tamed_quiet")
+
+    def test_should_write_back_the_default_quiet_period_when_tamed_quiet_is_zero(self, quiet: str) -> None:
+        assert_that(quiet).is_equal_to(DEFAULT_QUIET)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {LEADING_ZERO_QUIET}")
+class TestQuietWithALeadingZero:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quiet(cls, server: TmuxServer) -> str:
+        return server.global_option("@tamed_quiet")
+
+    def test_should_write_back_the_default_quiet_period_when_tamed_quiet_has_a_leading_zero(self, quiet: str) -> None:
+        assert_that(quiet).is_equal_to(DEFAULT_QUIET)
+
+
+@dataclass(frozen=True)
+class Untouched:
+    keys: Keys
+    formats: Formats
+    exposed_status_part: str
+
+
+@pytest.mark.server_settings(
+    f"bind s {USER_BINDING}",
+    f"bind w {USER_BINDING}",
+    f"set -g status-right {quoted(USER_STATUS_RIGHT)}",
+    f"set -g status-right-length {NARROW}",
+    f"set -g window-status-format {quoted(USER_WINDOW_STATUS)}",
+    f"set -g window-status-current-format {quoted(USER_CURRENT_WINDOW_STATUS)}",
+    "set -g @tamed_trees off",
+    "set -g @tamed_status off",
+    "set -g @tamed_window_names off",
+)
+class TestFeaturesOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def untouched(cls, server: TmuxServer) -> Untouched:
+        return Untouched(Keys.read(server), Formats.read(server), server.global_option("@agent_status_right"))
+
+    def test_should_keep_the_users_binding_of_s_when_tamed_trees_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.keys.session_tree_key).contains(USER_BINDING)
+
+    def test_should_keep_the_users_binding_of_w_when_tamed_trees_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.keys.window_tree_key).contains(USER_BINDING)
+
+    def test_should_still_bind_the_next_key_when_tamed_trees_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.keys.next_key).contains(NEXT_COMMAND)
+
+    def test_should_keep_the_users_status_right_when_tamed_status_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.formats.status_right).is_equal_to(USER_STATUS_RIGHT)
+
+    def test_should_keep_the_users_status_right_length_when_tamed_status_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.formats.status_right_length).is_equal_to(NARROW)
+
+    def test_should_still_expose_the_status_part_when_tamed_status_is_off(self, untouched: Untouched) -> None:
+        assert_that(untouched.exposed_status_part).contains("waiting:")
+
+    def test_should_keep_the_users_window_status_format_when_tamed_window_names_is_off(
+        self, untouched: Untouched
+    ) -> None:
+        assert_that(untouched.formats.window_status_format).is_equal_to(USER_WINDOW_STATUS)
+
+    def test_should_keep_the_users_current_window_status_format_when_tamed_window_names_is_off(
+        self, untouched: Untouched
+    ) -> None:
+        assert_that(untouched.formats.window_status_current_format).is_equal_to(USER_CURRENT_WINDOW_STATUS)
+
+
+@dataclass(frozen=True)
+class Reloaded:
+    first: Formats
+    second: Formats
+
+
+@pytest.mark.server_settings(
+    f"set -g status-right {quoted(USER_STATUS_RIGHT)}",
+    f"set -g status-right-length {USER_LENGTH}",
+    f"set -g window-status-format {quoted(USER_WINDOW_STATUS)}",
+    f"set -g window-status-current-format {quoted(USER_CURRENT_WINDOW_STATUS)}",
+)
+class TestUserFormats:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reloaded(cls, server: TmuxServer) -> Reloaded:
+        first = Formats.read(server)
+        plugin.load(server)
+        return Reloaded(first, Formats.read(server))
+
+    def test_should_put_tamed_in_front_of_the_users_status_right_when_the_plugin_loads(
+        self, reloaded: Reloaded
+    ) -> None:
+        assert_that(reloaded.first.status_right).is_equal_to(STATUS_PART + USER_STATUS_RIGHT)
+
+    def test_should_add_the_suffix_after_the_first_window_name_when_the_users_format_names_the_window_twice(
+        self, reloaded: Reloaded
+    ) -> None:
+        assert_that(reloaded.first.window_status_format).is_equal_to("#{window_name}" + plugin.WINDOW_SUFFIX + "/#W")
+
+    def test_should_append_the_suffix_when_the_users_format_does_not_name_the_window(self, reloaded: Reloaded) -> None:
+        assert_that(reloaded.first.window_status_current_format).is_equal_to(
+            USER_CURRENT_WINDOW_STATUS + plugin.WINDOW_SUFFIX
+        )
+
+    def test_should_keep_the_users_status_right_length_when_it_is_wider_than_tamed_needs(
+        self, reloaded: Reloaded
+    ) -> None:
+        assert_that(reloaded.first.status_right_length).is_equal_to(USER_LENGTH)
+
+    def test_should_add_tamed_to_status_right_once_when_the_plugin_loads_twice(self, reloaded: Reloaded) -> None:
+        assert_that(reloaded.second.status_right).is_equal_to(reloaded.first.status_right)
+
+    def test_should_add_the_suffix_to_the_window_status_format_once_when_the_plugin_loads_twice(
+        self, reloaded: Reloaded
+    ) -> None:
+        assert_that(reloaded.second.window_status_format).is_equal_to(reloaded.first.window_status_format)
+
+    def test_should_add_the_suffix_to_the_current_window_status_format_once_when_the_plugin_loads_twice(
+        self, reloaded: Reloaded
+    ) -> None:
+        assert_that(reloaded.second.window_status_current_format).is_equal_to(
+            reloaded.first.window_status_current_format
+        )
+
+
+@pytest.mark.server_settings(
+    f"set -g status-right {quoted(USER_STATUS_WITH_WAITING_SESSIONS)}",
+    f"set -g window-status-format {quoted(USER_WINDOW_STATUS_WITH_SUFFIX)}",
+    f"set -g window-status-current-format {quoted(PREVIOUS_WINDOW_STATUS)}",
+)
+class TestFormatsThatAlreadyShowTamed:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def formats(cls, server: TmuxServer) -> Formats:
+        return Formats.read(server)
+
+    def test_should_leave_status_right_alone_when_it_already_lists_the_waiting_sessions(self, formats: Formats) -> None:
+        assert_that(formats.status_right).is_equal_to(USER_STATUS_WITH_WAITING_SESSIONS)
+
+    def test_should_leave_the_window_status_format_alone_when_it_already_has_the_suffix(self, formats: Formats) -> None:
+        assert_that(formats.window_status_format).is_equal_to(USER_WINDOW_STATUS_WITH_SUFFIX)
+
+    def test_should_leave_the_current_window_status_format_alone_when_it_already_has_the_suffix(
+        self, formats: Formats
+    ) -> None:
+        assert_that(formats.window_status_current_format).is_equal_to(PREVIOUS_WINDOW_STATUS)
+
+
+@pytest.mark.server_settings(f"set -g status-right {quoted(PREVIOUS_STATUS_RIGHT)}")
+class TestPreviousStatusRight:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def status_right(cls, server: TmuxServer) -> str:
+        return server.global_option("status-right")
+
+    def test_should_leave_status_right_alone_when_the_previous_configuration_set_it(self, status_right: str) -> None:
+        assert_that(status_right).is_equal_to(PREVIOUS_STATUS_RIGHT)
+
+
+@pytest.mark.server_settings(
+    f"set -g status-right {quoted(STATUS_RIGHT_ENDING_IN_A_SEMICOLON)}",
+    f"set -g window-status-format {quoted(WINDOW_STATUS_ENDING_IN_A_SEMICOLON)}",
+)
+class TestFormatsEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def formats(cls, server: TmuxServer) -> Formats:
+        return Formats.read(server)
+
+    def test_should_keep_the_semicolon_ending_status_right_when_tamed_adds_its_part(self, formats: Formats) -> None:
+        assert_that(formats.status_right).is_equal_to(STATUS_PART + STATUS_RIGHT_ENDING_IN_A_SEMICOLON)
+
+    def test_should_keep_the_semicolon_ending_window_status_format_when_tamed_adds_its_suffix(
+        self, formats: Formats
+    ) -> None:
+        assert_that(formats.window_status_format).is_equal_to("#I:#W" + plugin.WINDOW_SUFFIX + SEMICOLON)
+
+
+@pytest.mark.server_settings(
+    f"set -g @tamed_next_key {quoted(NEXT_KEY_ENDING_IN_A_SEMICOLON)}",
+    f"set -g @tamed_menu_key {quoted(SEMICOLON)}",
+)
+class TestKeysEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def keys(cls, server: TmuxServer) -> Keys:
+        return Keys.read(server, NEXT_KEY_ENDING_IN_A_SEMICOLON, SEMICOLON)
+
+    def test_should_bind_a_key_ending_in_a_semicolon_to_the_next_waiting_agent_when_tamed_next_key_is_set(
+        self, keys: Keys
+    ) -> None:
+        assert_that(keys.next_key).contains(NEXT_COMMAND)
+
+    def test_should_bind_the_semicolon_to_the_sessions_menu_when_tamed_menu_key_is_set(self, keys: Keys) -> None:
+        assert_that(keys.menu_key).contains(MENU_COMMAND)
+
+
+@dataclass(frozen=True)
+class Rejected:
+    subscriptions: int
+    next_key: str
+    status: int
+    output: str
+
+
+def wait_for_subscription(server: TmuxServer) -> int:
+    server.wait_until(lambda: plugin.watch_hooks(server) > 0, WATCH_TIMEOUT)
+    return plugin.watch_hooks(server)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_menu_key {REJECTED_KEY}")
+@pytest.mark.plugin_load_may_fail
+class TestKeyThatTmuxRejects:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rejected(cls, server: TmuxServer) -> Rejected:
+        subscriptions = wait_for_subscription(server)
+        next_key = server.binding("a")
+        loading = plugin.try_load(server)
+        return Rejected(subscriptions, next_key, loading.returncode, loading.stdout)
+
+    def test_should_subscribe_the_session_when_tamed_menu_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.subscriptions).is_equal_to(1)
+
+    def test_should_still_bind_the_next_key_when_tamed_menu_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.next_key).contains(NEXT_COMMAND)
+
+    def test_should_report_the_failure_when_tamed_menu_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.status).is_not_equal_to(0)
+
+    def test_should_name_the_rejected_key_when_tamed_menu_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.output).contains(REJECTED_KEY)
+
+
+@dataclass(frozen=True)
+class Tree:
+    shown: str
+    pane_command: str
+
+
+def open_tree(server: TmuxServer, screen: Screen) -> str:
+    pane = screen.shown_pane
+    server.tmux("choose-tree", "-t", pane, "-F", TREE_FORMAT)
+    shown = screen.wait_for_text(PANE_PREFIX)
+    screen.send("q")
+    server.wait_until(lambda: server.display("#{pane_mode}", pane) == "")
+    return shown
+
+
+@pytest.mark.server_settings(
+    f"set -g @tamed_tree_session_prefix {quoted(SESSION_PREFIX)}",
+    f"set -g @tamed_tree_window_prefix {quoted(WINDOW_PREFIX)}",
+    f"set -g @tamed_tree_pane_prefix {quoted(PANE_PREFIX)}",
+)
+class TestTreePrefixes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def tree(cls, server: TmuxServer, screen: Screen) -> Tree:
+        pane = screen.shown_pane
+        server.tmux("rename-window", "-t", pane, TREE_WINDOW)
+        return Tree(open_tree(server, screen), server.display("#{pane_current_command}", pane))
+
+    def test_should_show_the_session_prefix_when_tamed_tree_session_prefix_is_set(self, tree: Tree) -> None:
+        assert_that(tree.shown).contains(f"{tmux.SESSION}: {SESSION_PREFIX}1 windows")
+
+    def test_should_show_the_window_prefix_when_tamed_tree_window_prefix_is_set(self, tree: Tree) -> None:
+        assert_that(tree.shown).contains(f"{WINDOW_PREFIX}{TREE_WINDOW}")
+
+    def test_should_show_the_pane_prefix_when_tamed_tree_pane_prefix_is_set(self, tree: Tree) -> None:
+        assert_that(tree.shown).contains(f"{PANE_PREFIX}{tree.pane_command}")
+
+
+@dataclass(frozen=True)
+class Started:
+    subscriptions: int
+    keys: Keys
+    last_output: str
+    waiting: str
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET}")
+@pytest.mark.loaded_at_start
+class TestLoadedAtStart:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def started(cls, server: TmuxServer) -> Started:
+        subscriptions = wait_for_subscription(server)
+        keys = Keys.read(server)
+        fake = agent.start_in_window(server, WINDOW)
+        claude_code.prompt(fake)
+        last_output = fake.print_and_wait()
+        return Started(subscriptions, keys, last_output, fake.wait_for_option("@agent_waiting", QUIET_TIMEOUT))
+
+    def test_should_subscribe_the_first_session_once_when_the_plugin_loads_at_start(self, started: Started) -> None:
+        assert_that(started.subscriptions).is_equal_to(1)
+
+    def test_should_bind_the_next_key_when_the_plugin_loads_at_start(self, started: Started) -> None:
+        assert_that(started.keys.next_key).contains(NEXT_COMMAND)
+
+    def test_should_bind_the_menu_key_when_the_plugin_loads_at_start(self, started: Started) -> None:
+        assert_that(started.keys.menu_key).contains(MENU_COMMAND)
+
+    def test_should_mark_a_quiet_pane_waiting_from_its_last_output_when_the_plugin_loads_at_start(
+        self, started: Started
+    ) -> None:
+        assert_that(started.waiting).is_equal_to(started.last_output)

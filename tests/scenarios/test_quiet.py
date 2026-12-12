@@ -10,6 +10,9 @@ from tests.support.screen import GRACE, STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 QUIET_TIMEOUT = 25.0
+SHORT_QUIET_SECONDS = 3
+LEADING_ZERO_QUIET = "08"
+WATCH_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -73,3 +76,87 @@ class TestQuiet:
 
     def test_should_list_the_session_in_the_status_line_when_the_output_stops(self, quiet: Quiet) -> None:
         assert_that(quiet.status).contains(plugin.WAITING_SESSION)
+
+
+@dataclass(frozen=True)
+class WentQuiet:
+    last_output: str
+    silence: float
+    waiting: str
+    working: str
+
+
+def go_quiet(server: TmuxServer) -> WentQuiet:
+    fake = agent.start_in_window(server, WINDOW)
+    claude_code.prompt(fake)
+    last_output = fake.print_and_wait()
+    silence = wait_for_silence(fake, last_output)
+    return WentQuiet(last_output, silence, fake.option("@agent_waiting"), fake.option("@agent_working"))
+
+
+def go_quiet_after_setting(server: TmuxServer, *arguments: str) -> WentQuiet:
+    server.wait_until(lambda: plugin.watch_hooks(server) > 0, WATCH_TIMEOUT)
+    server.tmux("set-option", *arguments)
+    return go_quiet(server)
+
+
+class ShortQuietBehaviour:
+    def test_should_mark_the_pane_waiting_from_its_last_output_when_the_shorter_quiet_period_passes(
+        self, short_quiet: WentQuiet
+    ) -> None:
+        assert_that(short_quiet.waiting).is_equal_to(short_quiet.last_output)
+
+    def test_should_stop_working_when_the_shorter_quiet_period_passes(self, short_quiet: WentQuiet) -> None:
+        assert_that(short_quiet.working).is_empty()
+
+    def test_should_wait_the_full_shorter_quiet_period_when_tamed_quiet_is_set(self, short_quiet: WentQuiet) -> None:
+        assert_that(short_quiet.silence).is_greater_than_or_equal_to(SHORT_QUIET_SECONDS)
+
+    def test_should_mark_the_pane_before_the_default_quiet_period_when_tamed_quiet_is_shorter(
+        self, short_quiet: WentQuiet
+    ) -> None:
+        assert_that(short_quiet.silence).is_less_than(plugin.QUIET_SECONDS)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestShortQuiet(ShortQuietBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def short_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet(server)
+
+
+class TestQuietShortenedAfterLoading(ShortQuietBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def short_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet_after_setting(server, "-g", "@tamed_quiet", str(SHORT_QUIET_SECONDS))
+
+
+class DefaultQuietAfterLoadingBehaviour:
+    def test_should_mark_the_pane_waiting_from_its_last_output_when_the_default_quiet_period_passes(
+        self, default_quiet: WentQuiet
+    ) -> None:
+        assert_that(default_quiet.waiting).is_equal_to(default_quiet.last_output)
+
+    def test_should_stop_working_when_the_default_quiet_period_passes(self, default_quiet: WentQuiet) -> None:
+        assert_that(default_quiet.working).is_empty()
+
+    def test_should_wait_the_full_default_quiet_period_when_tamed_quiet_holds_no_valid_period_after_loading(
+        self, default_quiet: WentQuiet
+    ) -> None:
+        assert_that(default_quiet.silence).is_greater_than_or_equal_to(plugin.QUIET_SECONDS)
+
+
+class TestQuietUnsetAfterLoading(DefaultQuietAfterLoadingBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def default_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet_after_setting(server, "-gu", "@tamed_quiet")
+
+
+class TestQuietWithALeadingZeroAfterLoading(DefaultQuietAfterLoadingBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def default_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet_after_setting(server, "-g", "@tamed_quiet", LEADING_ZERO_QUIET)

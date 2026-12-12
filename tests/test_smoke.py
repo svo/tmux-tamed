@@ -42,7 +42,7 @@ class TestLoadedPlugin:
     def test_should_show_waiting_sessions_in_the_status_line_when_the_plugin_is_loaded(
         self, loaded: TmuxServer
     ) -> None:
-        assert_that(loaded.display("#{status-right}")).contains("waiting:")
+        assert_that(loaded.display("#{status-right}")).contains("#{E:@agent_status_right}")
 
     def test_should_add_the_waiting_suffix_to_window_names_when_the_plugin_is_loaded(self, loaded: TmuxServer) -> None:
         assert_that(loaded.display("#{window-status-format}")).contains("@agent_window_suffix")

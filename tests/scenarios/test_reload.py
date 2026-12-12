@@ -1,4 +1,3 @@
-import subprocess
 from dataclasses import dataclass
 from typing import Self
 
@@ -25,9 +24,9 @@ class Formats:
     @classmethod
     def read(cls, server: TmuxServer) -> Self:
         return cls(
-            global_option(server, "status-right"),
-            global_option(server, "window-status-format"),
-            global_option(server, "window-status-current-format"),
+            server.global_option("status-right"),
+            server.global_option("window-status-format"),
+            server.global_option("window-status-current-format"),
         )
 
 
@@ -61,15 +60,8 @@ class Reload:
     after: Marks
 
 
-def global_option(server: TmuxServer, name: str) -> str:
-    return server.tmux("show-options", "-g", "-v", name)
-
-
 def bindings(server: TmuxServer, key: str) -> int:
-    try:
-        return len(server.tmux("list-keys", "-T", "prefix", key).splitlines())
-    except subprocess.CalledProcessError:
-        return 0
+    return len(server.binding(key).splitlines())
 
 
 def title_hooks(server: TmuxServer) -> int:
