@@ -1,205 +1,179 @@
 # Scenario Test Examples
 
-Complete examples of the test shapes tamed uses, written against the helpers under `tests/support/` and the fixtures in `tests/conftest.py`.
+Complete examples of the test shapes tamed uses, written with the modules under `tests/support/` and the fixtures in `tests/conftest.py`.
 
 ## The Fixtures and Helpers in Use
 
 ```python
-import os
 from dataclasses import dataclass
-from pathlib import Path
 
 import pytest
 from assertpy import assert_that
 
-from tests.support import plugin
+from tests.support import agent, claude_code, plugin, tmux
+from tests.support.agent import EPOCH, WINDOW, FakeAgent
+from tests.support.claude_code import LABEL, MESSAGE
+from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
-
-FAKE_AGENT = plugin.ROOT / "tests" / "support" / "fake_agent.py"
-SHELLS = ("", "sh", "bash", "dash")
-
-
-def send(control: Path, command: str) -> None:
-    with control.open("w") as stream:
-        stream.write(f"{command}\n")
-
-
-def start_fake_agent(server: TmuxServer, control: Path) -> str:
-    os.mkfifo(control)
-    pane = server.tmux(
-        "new-window", "-d", "-P", "-F", "#{pane_id}", "-c", str(plugin.ROOT), f"exec python3 {FAKE_AGENT} --control {control}"
-    )
-    server.wait_until(lambda: server.display("#{pane_current_command}", pane) not in SHELLS)
-    return pane
 ```
 
 **Observations:**
-- `server` (from `tests/conftest.py`) is class-scoped: one started server with the plugin loaded per test class, killed afterwards
-- The fifo is the fake agent's control channel; the pane runs only the agent, so `pane_current_command` is `Python` on macOS and `python3` on Linux
-- Waiting until the command is no longer a shell is what makes the first hook land on a pane the plugin sees as an agent
+- `server` and `screen` (from `tests/conftest.py`) are class-scoped: one started server with the plugin loaded per test class, and a client attached to it from a second server, both killed afterwards
+- `agent.start_in_window(server)` makes the fifo, runs `fake_agent.py` in a new window with `exec` and returns a `FakeAgent` once `pane_current_command` is no longer a shell (`Python` on macOS, `python3` on Linux); that is what makes the first hook land on a pane the plugin sees as an agent
+- `claude_code` fires the Claude Code events through the wrapper and waits for the mark each one sets; it is the one support module that knows Claude Code
 
 ## A Scenario Class
 
 The fixture acts once and returns a frozen snapshot. Every test reads one field.
 
 ```python
+QUIET_TIMEOUT = 25.0
+
+
 @dataclass(frozen=True)
 class Quiet:
-    waiting_after_quiet: str
-    working_after_quiet: str
-    last_output_time: str
+    last_output: str
+    waiting: str
+    working: str
 
 
 class TestQuiet:
     @pytest.fixture(scope="class")
-    def quiet(self, server: TmuxServer) -> Quiet:
-        control = server.work / "control"
-        pane = start_fake_agent(server, control)
-        send(control, "hook SessionStart -- ready 'Claude Code'")
-        send(control, "hook UserPromptSubmit -- working")
-        server.wait_until(lambda: server.display("#{@agent_working}", pane) != "")
-        send(control, "print 1")
-        server.wait_until(lambda: server.display("#{pane_last_output_time}", pane) != "")
-        last_output_time = server.display("#{pane_last_output_time}", pane)
-        server.wait_until(lambda: server.display("#{@agent_waiting}", pane) != "", timeout=30.0)
-        return Quiet(
-            waiting_after_quiet=server.display("#{@agent_waiting}", pane),
-            working_after_quiet=server.display("#{@agent_working}", pane),
-            last_output_time=last_output_time,
-        )
+    @classmethod
+    def quiet(cls, server: TmuxServer) -> Quiet:
+        fake = agent.start_in_window(server)
+        claude_code.prompt(fake)
+        last_output = fake.print_and_wait()
+        server.wait_until(lambda: fake.option("@agent_working") == "", QUIET_TIMEOUT)
+        return Quiet(last_output, fake.option("@agent_waiting"), fake.option("@agent_working"))
 
-    def test_should_mark_the_pane_waiting_when_a_working_pane_goes_quiet(self, quiet: Quiet) -> None:
-        assert_that(quiet.waiting_after_quiet).is_not_empty()
+    def test_should_mark_the_pane_waiting_from_its_last_output_when_the_output_stops(self, quiet: Quiet) -> None:
+        assert_that(quiet.waiting).is_equal_to(quiet.last_output)
 
-    def test_should_stop_working_when_a_working_pane_goes_quiet(self, quiet: Quiet) -> None:
-        assert_that(quiet.working_after_quiet).is_empty()
-
-    def test_should_date_waiting_from_the_last_output_when_a_working_pane_goes_quiet(self, quiet: Quiet) -> None:
-        assert_that(quiet.waiting_after_quiet).is_equal_to(quiet.last_output_time)
+    def test_should_stop_working_when_the_output_stops(self, quiet: Quiet) -> None:
+        assert_that(quiet.working).is_empty()
 ```
 
 **Observations:**
-- Three outcomes, three tests, one scenario run
+- Two outcomes, two tests, one scenario run
 - The snapshot is frozen: a test cannot change what another test reads, so random order within the class is safe
-- The quiet period is set short through the quiet option when the plugin loads; until that option exists the wait is the full period, which is why the timeout is explicit
+- `print_and_wait()` returns `pane_last_output_time` once the printed line is on screen
+- The quiet option does not exist yet, so the wait is the full 15-second period plus `observe`'s two-second second look, which is why the timeout is explicit
 
 ## A Ctrl-Z Scenario Starts the Agent from a Shell
 
 ```python
-def start_fake_agent_from_shell(server: TmuxServer, control: Path) -> str:
-    os.mkfifo(control)
-    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-c", str(plugin.ROOT))
-    server.tmux("send-keys", "-t", pane, f"python3 {FAKE_AGENT} --control {control}", "Enter")
-    server.wait_until(lambda: server.display("#{pane_current_command}", pane) not in SHELLS)
-    return pane
+@dataclass(frozen=True)
+class Suspension:
+    parked: str
+    restored: str
 
 
-def suspend(server: TmuxServer, pane: str) -> None:
-    server.tmux("send-keys", "-t", pane, "C-z")
-    server.wait_until(lambda: server.display("#{pane_current_command}", pane) in SHELLS)
+class TestSuspendedWhileWaiting:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer) -> Suspension:
+        fake = agent.start_in_shell(server)
+        claude_code.stop(fake)
+        fake.suspend()
+        parked = fake.wait_for_option("@agent_suspended")
+        fake.foreground()
+        server.wait_until(lambda: fake.option("@agent_suspended") == "")
+        return Suspension(parked, fake.option("@agent_waiting"))
 
-
-def resume(server: TmuxServer, pane: str) -> None:
-    server.tmux("send-keys", "-t", pane, "fg", "Enter")
-    server.wait_until(lambda: server.display("#{pane_current_command}", pane) not in SHELLS)
+    def test_should_park_the_marks_when_the_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked).contains(" waiting ")
 ```
 
 **Observations:**
-- With `exec` there is no shell to come to the front, so the plugin would see the agent as gone rather than stopped
-- Waiting on `pane_current_command` is how the test knows the shell is in front, which is exactly what the plugin's condition format watches
+- `agent.start_in_shell` opens a window, waits for the shell's prompt and types the fake agent into it; with `exec` there is no shell to come to the front, so the plugin would see the agent as gone rather than stopped
+- `suspend()` sends `C-z` and `foreground()` types `fg`; wait for `@agent_suspended` to appear and to clear, which are the plugin's reactions to `gone` and `resumed`
+- `suspend_until_parked()` does the first half and also waits until no approval watcher is left, then returns the pane's `AgentState`
 
 ## A Second Server for the Screen
 
-What only shows on screen is read by attaching a client from another server to the scenario's server.
+What only shows on screen is read through the `screen` fixture, a client attached to the scenario's server from a second server.
 
 ```python
-class OuterServer:
-    def __init__(self, inner: TmuxServer, bell_log: Path) -> None:
-        self.server = TmuxServer(inner.work / "outer", inner.home)
-        self.bell_log = bell_log
-        self.server.start()
-        attach = f"env -u TMUX TMUX_TMPDIR={inner.sockets} tmux -L {inner.name} attach -t main"
-        self.server.tmux("set-option", "-g", "bell-action", "any")
-        self.server.tmux("set-option", "-g", "monitor-bell", "on")
-        self.server.tmux("set-hook", "-g", "alert-bell", f"run-shell 'echo bell >> {bell_log}'")
-        self.server.tmux("respawn-pane", "-k", "-t", "main", attach)
+@dataclass(frozen=True)
+class Stopped:
+    shown: str
+    bells: int
 
-    def screen(self) -> list[str]:
-        return self.server.tmux("capture-pane", "-p", "-t", "main").splitlines()
 
-    def status_line(self) -> str:
-        return self.screen()[-1]
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestStopBehindAnotherApplication:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer, screen: Screen) -> Stopped:
+        fake = agent.start_in_window(server)
+        screen.show(fake.pane)
+        claude_code.prompt(fake)
+        claude_code.stop(fake)
+        return Stopped(screen.wait_for_text(MESSAGE), screen.settled_bells(1))
 
-    def bells_rung(self) -> int:
-        return len(self.bell_log.read_text().splitlines()) if self.bell_log.exists() else 0
-
-    def kill(self) -> None:
-        self.server.kill()
-```
-
-```python
-def test_should_show_the_waiting_session_in_the_status_line_when_an_agent_waits(self, life_cycle: LifeCycle) -> None:
-    assert_that(life_cycle.status_line).contains("waiting:")
+    def test_should_ring_one_bell_when_the_agent_stops_behind_another_application(self, stopped: Stopped) -> None:
+        assert_that(stopped.bells).is_equal_to(1)
 ```
 
 **Observations:**
-- The outer server reuses the inner server's fake home, so the plugin's links and the stubs are the same
+- `MESSAGE` in `tests/support/claude_code.py` is the announcement for the default window, `Claude Code waiting: main › agent`
+- `Screen.attach`, behind the `screen` fixture, starts the outer server in the inner server's work folder with the same fake home, so the sockets, the plugin's links and the stubs are the same; its only pane runs `env -u TMUX -u TMUX_PANE tmux -u -L <inner name> attach-session -t main`
 - The outer client's size decides the inner server's size; `TmuxServer.start()` sets 200 by 50
-- Bells reach the outer server's terminal, which is where `alert-bell` counts them
-- Use `wait_until(lambda: "waiting:" in outer.status_line())` before taking the snapshot; the status line redraws after the option changes
-- The fixture that builds an `OuterServer` must kill it, so it yields and kills in a `finally` or after the `yield`
+- Bells reach the outer server's terminal, where `monitor-bell on`, `bell-action any` and an `alert-bell` hook append them to a file that `bells()` counts; `settled_bells(1)` waits for one and then `GRACE` seconds for a second
+- `wait_for_text` polls `capture-pane` with a deadline and returns the last capture; the status line redraws after the option changes
+- The `screen` fixture kills the outer server after the class
 
 ## The Stubs
 
-`tests/support/stubs/lsappinfo` and `tests/support/stubs/sysctl` are first on every server's `PATH`. They answer according to the environment the tmux server was started with.
+`tests/support/stubs/lsappinfo` and `tests/support/stubs/sysctl` are first on every server's `PATH`. They read the files `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` name, and otherwise the environment the tmux server was started with.
 
 ```python
-@pytest.fixture(scope="class")
-def server_with_front_application(home: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[TmuxServer]:
-    server = TmuxServer(tmp_path_factory.mktemp("work"), home)
-    server.environment["FAKE_FRONT_PID"] = "1"
-    server.environment["FAKE_WAKE_SEC"] = str(int(time.time()))
-    server.start()
-    plugin.load(server)
-    yield server
-    server.kill()
+class TestStopOnScreen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer, screen: Screen) -> Stopped:
+        server.set_front_pid(screen.terminal_pid)
+        fake = agent.start_in_window(server)
+        screen.show(fake.pane)
+        claude_code.prompt(fake)
+        claude_code.stop(fake)
+        return Stopped(screen.wait_for_text(MESSAGE), screen.settled_bells(0))
+
+    def test_should_ring_no_bell_when_the_agent_stops_on_screen_in_the_frontmost_application(
+        self, stopped: Stopped
+    ) -> None:
+        assert_that(stopped.bells).is_equal_to(0)
 ```
 
 **Observations:**
-- `FAKE_FRONT_PID=1` makes every client count as outside the frontmost application, so bells ring; the pid of an ancestor of the attached client makes that client count as looking at the pane; unset, `lsappinfo` prints nothing, which is what Linux sees
-- `FAKE_WAKE_SEC` later than the pane's last output makes the pane quiet across a wake; unset, `sysctl` fails as it does on a machine without `kern.waketime`
-- The variables must be in `server.environment` before `server.start()`: the server process inherits them and passes them to the hooks' `run-shell` jobs
-- The `home` fixture from `tests/conftest.py` already has the plugin installed, so only the server is built here
+- `@pytest.mark.server_environment(FAKE_FRONT_PID="1")` on a class starts its `server` with that variable; `FAKE_FRONT_PID=1` makes every client count as outside the frontmost application, so bells ring; unset, `lsappinfo` prints nothing, which is what Linux sees
+- `server.set_front_pid(pid)` and `server.set_wake_time(seconds)` write the files the stubs read before the variables, so a fixture changes the answer while the server runs; `None` writes an empty file, which counts as unset
+- `screen.terminal_pid` is an ancestor of the attached client, so it makes that client count as looking at the pane
+- A wake time later than the pane's last output makes the pane quiet across a wake; unset, `sysctl` fails as it does on a machine without `kern.waketime`
+- The `home` fixture already has the plugin installed and the `server` fixture loads it, so no scenario builds its own server
 
-## A Boundary Test That Reads the Source
+## The Coverage Test That Reads the Source
 
 The coverage list is read from the source, so a new command without a test fails the build instead of going unnoticed.
 
 ```python
-import re
-
-CASE_LABEL = re.compile(r"^([a-z]+(?: \| [a-z]+)*)\)$", re.MULTILINE)
-COVERS = re.compile(r"covers\(\"([a-z]+)\"\)")
-
-
-def commands_in(script: Path) -> set[str]:
-    return {name for label in CASE_LABEL.findall(script.read_text()) for name in label.split(" | ")}
+def words_of(path: Path) -> set[str]:
+    module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    texts = [*names_of_tests(module), *quoted_strings(module)]
+    return {found.group() for text in texts for found in WORD.finditer(text)}
 
 
-def commands_with_tests(tests: Path) -> set[str]:
-    return {name for test_file in tests.rglob("test_*.py") for name in COVERS.findall(test_file.read_text())}
-
-
-def test_should_have_a_test_for_every_command_when_the_script_defines_them() -> None:
-    untested = commands_in(plugin.ROOT / plugin.CORE_FILES[0]) - commands_with_tests(plugin.ROOT / "tests")
-
-    assert_that(untested).is_empty()
+@pytest.mark.parametrize(("kind", "item"), ITEMS)
+def test_should_have_a_test_when_the_source_defines_an_item(kind: str, item: str) -> None:
+    assert_that(modules_mentioning(item)).described_as(f"test modules mentioning the {kind} {item!r}").is_not_empty()
 ```
 
 **Observations:**
-- Whatever marks a test as covering an item (a decorator, a marker, a naming rule) must be greppable from the source of the tests
-- The same pattern covers observe values (the words in the condition format), options (`@tamed_*` read in `tamed.tmux`) and hook events (the keys of `ours` in the jq filter)
-- Paths come from `tests/support/plugin.py`, so the test survives the layout change
+- `tests/test_coverage.py` reads the items from the source: the commands from the labels of the core's `case $1 in` block, the observe values from the literal words of its `condition` format, the hook events from the keys of `ours` in the jq filter
+- An item counts as tested when another test module has it as a word of a test function's name or of a string constant; helper and variable names do not count, so `kill_and_check` does not cover `check`
+- Options (`@tamed_*` read in `tamed.tmux`) join the list once `tamed.tmux` reads them
+- Paths come from `tests/support/plugin.py` (`plugin.SCRIPT`, `plugin.HOOK_FILTER`), so the test survives the layout change
 
 ## A Property of the Hook Filter
 
@@ -210,7 +184,7 @@ import subprocess
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-HOOK_FILTER = plugin.ROOT / plugin.ADAPTER_FILES[1]
+HOOK_FILTER = plugin.HOOK_FILTER
 SCRIPT = "/opt/tamed/scripts/tamed"
 HOOK = "/opt/tamed/scripts/tamed-claude"
 
