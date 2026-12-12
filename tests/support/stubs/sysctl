@@ -1,0 +1,5 @@
+#!/bin/sh
+
+[ "$1" = -n ] && [ "$2" = kern.waketime ] && [ -n "$FAKE_WAKE_SEC" ] || exit 1
+
+echo "{ sec = $FAKE_WAKE_SEC, usec = 0 } $(date)"

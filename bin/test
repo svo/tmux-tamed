@@ -1,0 +1,19 @@
+#!/bin/sh
+
+set -e
+
+cd "$(dirname "$0")/.."
+
+set --
+while IFS= read -r file; do
+    if [ "$(head -n 1 "$file")" = '#!/bin/sh' ]; then
+        set -- "$@" "$file"
+    fi
+done <<FILES
+$(git ls-files | grep -v '^\.claude/skills/')
+FILES
+
+ansible-lint -p infrastructure/ansible/playbook-*.yml
+shellcheck -x "$@"
+shfmt -d -i 4 -ln posix "$@"
+tox
