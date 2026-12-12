@@ -1,0 +1,236 @@
+import os
+import signal
+from dataclasses import dataclass
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import agent, claude_code, plugin, processes
+from tests.support.agent import WINDOW, AgentState, FakeAgent
+from tests.support.claude_code import LABEL, REQUEST
+from tests.support.screen import GRACE, Screen
+from tests.support.tmux import TmuxServer
+
+SECOND = "second"
+MONITOR_TIMEOUT = 10.0
+REACTION_TIMEOUT = 5.0
+BELL_TIMEOUT = 10.0
+
+
+@dataclass(frozen=True)
+class Suspension:
+    pid: int
+    since: str
+    bells: int
+    marked: AgentState
+    parked: AgentState
+    with_second: AgentState
+    resumed: AgentState
+    bells_after_resume: int
+    parked_again: AgentState
+    forgotten: AgentState
+    remaining: dict[str, str]
+
+
+def has_died(pid: int) -> bool:
+    state = processes.state_of(pid)
+    return state == "" or state.startswith("Z")
+
+
+def stop_with_bell(fake: FakeAgent, screen: Screen) -> str:
+    since = claude_code.stop(fake)
+    screen.wait_for_bells(1, BELL_TIMEOUT)
+    return since
+
+
+def ask_with_bell(fake: FakeAgent, screen: Screen) -> str:
+    claude_code.prompt(fake)
+    fake.dialog()
+    claude_code.ask_permission(fake)
+    plugin.wait_for_watchers(fake.server, 1)
+    screen.wait_for_bells(1, BELL_TIMEOUT)
+    return fake.option("@agent_waiting")
+
+
+def run_second_python(fake: FakeAgent) -> AgentState:
+    server = fake.server
+    second = agent.start_in_shell(server, SECOND, pane=fake.pane)
+    before_sampled = plugin.observation_counts(server)
+    plugin.observers_since(server, before_sampled)
+    plugin.run(server, "check")
+    with_second = fake.state()
+    before_exit = plugin.observation_counts(server)
+    second.exit()
+    server.wait_until(lambda: agent.is_shell(fake.command), REACTION_TIMEOUT)
+    plugin.observers_since(server, before_exit)
+    return with_second
+
+
+def resume(fake: FakeAgent, watchers: int) -> AgentState:
+    fake.foreground()
+    fake.server.wait_until(lambda: fake.option("@agent_suspended") == "", MONITOR_TIMEOUT)
+    plugin.wait_for_watchers(fake.server, watchers)
+    return fake.state()
+
+
+def kill_and_check(fake: FakeAgent) -> AgentState:
+    server = fake.server
+    os.kill(fake.pid, signal.SIGKILL)
+    server.wait_until(lambda: has_died(fake.pid), REACTION_TIMEOUT)
+    server.tmux("send-keys", "-t", fake.pane, "Enter")
+    server.wait_until(lambda: processes.state_of(fake.pid) == "", REACTION_TIMEOUT)
+    plugin.run(server, "check")
+    plugin.wait_for_watchers(server, 0)
+    return fake.state()
+
+
+def suspension_of(screen: Screen, fake: FakeAgent, since: str) -> Suspension:
+    marked = fake.state()
+    bells = screen.bells()
+    parked = fake.suspend_until_parked()
+    with_second = run_second_python(fake)
+    resumed = resume(fake, marked.watchers)
+    bells_after_resume = screen.wait_for_bells(bells + 1, GRACE)
+    parked_again = fake.suspend_until_parked()
+    forgotten = kill_and_check(fake)
+    return Suspension(
+        pid=fake.pid,
+        since=since,
+        bells=bells,
+        marked=marked,
+        parked=parked,
+        with_second=with_second,
+        resumed=resumed,
+        bells_after_resume=bells_after_resume,
+        parked_again=parked_again,
+        forgotten=forgotten,
+        remaining=fake.marks(),
+    )
+
+
+class SuspendBehaviour:
+    def test_should_hide_the_waiting_mark_when_the_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked.waiting).is_empty()
+
+    def test_should_hide_the_working_mark_when_the_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked.working).is_empty()
+
+    def test_should_hide_the_label_when_the_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked.label).is_empty()
+
+    def test_should_keep_the_parked_record_when_a_second_python_runs_in_the_shell(self, suspension: Suspension) -> None:
+        assert_that(suspension.with_second.suspended).is_equal_to(suspension.parked.suspended)
+
+    def test_should_leave_the_pane_not_waiting_when_a_second_python_runs_in_the_shell(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.with_second.waiting).is_empty()
+
+    def test_should_leave_the_pane_not_working_when_a_second_python_runs_in_the_shell(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.with_second.working).is_empty()
+
+    def test_should_drop_the_parked_record_when_the_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.suspended).is_empty()
+
+    def test_should_ring_no_bell_when_the_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.bells_after_resume).is_equal_to(suspension.bells)
+
+    def test_should_park_the_same_record_when_the_resumed_agent_is_suspended_again(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.parked_again.suspended).is_equal_to(suspension.parked.suspended)
+
+    def test_should_forget_the_pane_when_check_runs_after_the_stopped_agent_is_killed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.remaining).is_empty()
+
+
+class WaitingSuspendBehaviour(SuspendBehaviour):
+    def test_should_record_the_pid_the_state_the_time_and_the_label_when_the_waiting_agent_is_suspended(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.parked.suspended).is_equal_to(f"{suspension.pid} waiting {suspension.since} {LABEL}")
+
+    def test_should_restore_the_waiting_mark_with_its_original_time_when_the_waiting_agent_is_resumed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.resumed.waiting).is_equal_to(suspension.since)
+
+    def test_should_restore_the_label_when_the_waiting_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.label).is_equal_to(LABEL)
+
+    def test_should_leave_the_pane_not_working_when_the_waiting_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.working).is_empty()
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestSuspendedWhileWorking(SuspendBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer, screen: Screen) -> Suspension:
+        fake = agent.start_in_shell(server, WINDOW)
+        return suspension_of(screen, fake, claude_code.prompt(fake))
+
+    def test_should_record_the_pid_the_state_and_the_time_when_the_working_agent_is_suspended(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.parked.suspended).is_equal_to(f"{suspension.pid} working {suspension.since}")
+
+    def test_should_restore_the_working_mark_with_its_original_time_when_the_working_agent_is_resumed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.resumed.working).is_equal_to(suspension.since)
+
+    def test_should_leave_the_pane_not_waiting_when_the_working_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.waiting).is_empty()
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestSuspendedWhileWaiting(WaitingSuspendBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer, screen: Screen) -> Suspension:
+        fake = agent.start_in_shell(server, WINDOW)
+        return suspension_of(screen, fake, stop_with_bell(fake, screen))
+
+    def test_should_set_no_request_when_a_waiting_agent_without_a_request_is_resumed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.resumed.asking).is_empty()
+
+    def test_should_start_no_approval_watcher_when_a_waiting_agent_without_a_request_is_resumed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.resumed.watchers).is_equal_to(0)
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestSuspendedWithDialogOpen(WaitingSuspendBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer, screen: Screen) -> Suspension:
+        fake = agent.start_in_shell(server, WINDOW)
+        return suspension_of(screen, fake, ask_with_bell(fake, screen))
+
+    def test_should_keep_the_open_request_when_the_asking_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked.asking).is_equal_to(suspension.marked.asking)
+
+    def test_should_stop_the_approval_watcher_when_the_asking_agent_is_suspended(self, suspension: Suspension) -> None:
+        assert_that(suspension.parked.watchers).is_equal_to(0)
+
+    def test_should_set_the_request_again_when_the_asking_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.asking).matches(REQUEST)
+
+    def test_should_give_the_request_a_new_token_when_the_asking_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.token).is_not_equal_to(suspension.marked.token)
+
+    def test_should_restart_the_approval_watcher_when_the_asking_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.watchers).is_equal_to(1)
+
+    def test_should_leave_no_approval_watcher_when_check_runs_after_the_stopped_asking_agent_is_killed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.forgotten.watchers).is_equal_to(0)
