@@ -1,0 +1,67 @@
+- name: Install tmux build dependencies
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - build-essential
+      - libevent-dev
+      - libncurses-dev
+      - pkg-config
+      - bison
+  become: true
+
+- name: Check the installed tmux version
+  ansible.builtin.command:
+    cmd: "{{ tmux_path }} -V"
+  register: tmux_installed
+  changed_when: false
+  failed_when: false
+
+- name: Build tmux from its release tarball
+  when: tmux_installed.stdout | default('') != 'tmux ' ~ tmux_version
+  become: true
+  block:
+    - name: Download tmux source tarball
+      ansible.builtin.get_url:
+        url: "{{ tmux_url }}"
+        dest: "{{ tmux_tarball }}"
+        checksum: "{{ tmux_checksum }}"
+        mode: '0644'
+
+    - name: Extract tmux source tarball
+      ansible.builtin.unarchive:
+        src: "{{ tmux_tarball }}"
+        dest: "{{ tmux_source_directory }}"
+        remote_src: true
+        mode: '0755'
+
+    - name: Configure tmux
+      ansible.builtin.command:
+        cmd: ./configure
+        chdir: "{{ tmux_build_directory }}"
+      changed_when: true
+
+    - name: Compile tmux
+      ansible.builtin.command:
+        cmd: make
+        chdir: "{{ tmux_build_directory }}"
+      changed_when: true
+
+    - name: Install tmux
+      ansible.builtin.command:
+        cmd: make install
+        chdir: "{{ tmux_build_directory }}"
+      changed_when: true
+
+- name: Remove tmux build tree
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ tmux_build_directory }}"
+    - "{{ tmux_tarball }}"
+  become: true
+
+- name: Verify tmux installation
+  ansible.builtin.command:
+    cmd: "{{ tmux_path }} -V"
+  changed_when: false

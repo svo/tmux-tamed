@@ -1,0 +1,4 @@
+- name: Install jq JSON processor
+  ansible.builtin.apt:
+    pkg: jq
+  become: true

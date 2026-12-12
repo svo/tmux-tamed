@@ -1,0 +1,11 @@
+- name: Install git source control
+  ansible.builtin.apt:
+    pkg: git-core
+  become: true
+
+- name: Trust working directory for git safe.directory
+  community.general.git_config:
+    name: safe.directory
+    value: "{{ git_safe_directory }}"
+    scope: system
+  become: true

@@ -1,0 +1,17 @@
+- name: Install ca-certificates for downloads over https
+  ansible.builtin.apt:
+    pkg: ca-certificates
+  become: true
+
+- name: Install shfmt shell formatter
+  ansible.builtin.get_url:
+    url: "{{ shfmt_url }}"
+    dest: "{{ shfmt_path }}"
+    checksum: "{{ shfmt_checksums[shfmt_architecture] }}"
+    mode: '0755'
+  become: true
+
+- name: Verify shfmt installation
+  ansible.builtin.command:
+    cmd: "{{ shfmt_path }} --version"
+  changed_when: false

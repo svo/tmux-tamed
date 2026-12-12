@@ -1,0 +1,8 @@
+---
+tmux_version: "3.8"
+tmux_checksum: sha256:e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+tmux_url: "https://github.com/tmux/tmux/releases/download/{{ tmux_version }}/tmux-{{ tmux_version }}.tar.gz"
+tmux_source_directory: /usr/local/src
+tmux_tarball: "{{ tmux_source_directory }}/tmux-{{ tmux_version }}.tar.gz"
+tmux_build_directory: "{{ tmux_source_directory }}/tmux-{{ tmux_version }}"
+tmux_path: /usr/local/bin/tmux

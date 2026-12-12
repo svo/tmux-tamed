@@ -1,0 +1,8 @@
+---
+shfmt_version: "3.15.0"
+shfmt_architecture: "{{ ansible_facts['architecture'] | regex_replace('^x86_64$', 'amd64') | regex_replace('^aarch64$', 'arm64') }}"
+shfmt_checksums:
+  amd64: sha256:f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+  arm64: sha256:80d76b688845a088c186a33842ab92678de473535e8c4a52a8777d0c69bd435a
+shfmt_url: "https://github.com/mvdan/sh/releases/download/v{{ shfmt_version }}/shfmt_v{{ shfmt_version }}_linux_{{ shfmt_architecture }}"
+shfmt_path: /usr/local/bin/shfmt
