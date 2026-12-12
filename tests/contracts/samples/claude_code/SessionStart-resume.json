@@ -1,0 +1,12 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000004",
+  "transcript_path": "/root/.claude/projects/-root-project/00000000-0000-4000-8000-000000000004.jsonl",
+  "cwd": "/root/project",
+  "scratchpad_dir": "/tmp/scratchpad",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "seconds_since_last_response": 48,
+  "context_tokens": 36690,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.0046
+}

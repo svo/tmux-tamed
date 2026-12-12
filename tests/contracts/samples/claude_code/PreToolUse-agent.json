@@ -1,0 +1,23 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000004",
+  "transcript_path": "/root/.claude/projects/-root-project/00000000-0000-4000-8000-000000000004.jsonl",
+  "cwd": "/root/project",
+  "scratchpad_dir": "/tmp/scratchpad",
+  "prompt_id": "11111111-0000-4000-8000-000000000007",
+  "permission_mode": "auto",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Count files in project folder",
+    "prompt": "Count the files in the folder /root/project. Include files in subfolders recursively. Count regular files only, not directories. Do not modify anything. Report the total count as a number, and briefly say whether you included hidden files (names starting with a dot) in the count.",
+    "subagent_type": "Explore"
+  },
+  "tool_use_id": "toolu_0000000000000000000002"
+}

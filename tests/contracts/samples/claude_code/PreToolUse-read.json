@@ -1,0 +1,20 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000002",
+  "transcript_path": "/root/.claude/projects/-root-project/00000000-0000-4000-8000-000000000002.jsonl",
+  "cwd": "/root/project",
+  "prompt_id": "11111111-0000-4000-8000-000000000005",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "/root/project/build.sh"
+  },
+  "tool_use_id": "toolu_0000000000000000000006"
+}
