@@ -127,7 +127,7 @@ def commands(control: Path | None) -> Iterator[str]:
 def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="A fake coding agent for tmux panes")
     parser.add_argument("--control", type=Path, help="fifo to read commands from instead of stdin")
-    parser.add_argument("--hook-command", default="tmux-agent-status-claude", help="command that hook runs")
+    parser.add_argument("--hook-command", default="tamed-claude", help="command that hook runs")
     parser.add_argument("--session", default=str(uuid.uuid4()), help="session_id sent to hooks")
     parser.add_argument("--pid-file", type=Path, help="file that receives the process id at start")
     return parser.parse_args(argv)

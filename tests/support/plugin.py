@@ -6,14 +6,17 @@ from tests.support import processes
 from tests.support.tmux import SESSION, TmuxServer
 
 ROOT = Path(__file__).resolve().parents[2]
-CORE_COMMAND = "tmux-agent-status"
-ADAPTER_COMMAND = "tmux-agent-status-claude"
-SCRIPT = ROOT / CORE_COMMAND
-CONF = ROOT / "tmux-agent-status.conf"
-ADAPTER = ROOT / ADAPTER_COMMAND
-HOOK_FILTER = ROOT / "claude-code-hooks.jq"
-CORE_FILES = (SCRIPT.name, CONF.name)
-COMMANDS = (CORE_COMMAND, ADAPTER_COMMAND)
+CORE_COMMAND = "tamed"
+ADAPTER_COMMAND = "tamed-claude"
+OLD_CORE_COMMAND = "tmux-agent-status"
+OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
+ENTRY = ROOT / "tamed.tmux"
+SCRIPT = ROOT / "scripts" / CORE_COMMAND
+ADAPTER = ROOT / "scripts" / ADAPTER_COMMAND
+CONF = ROOT / "share" / "tamed.conf"
+HOOK_FILTER = ROOT / "share" / "claude-code-hooks.jq"
+CORE_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, CONF))
+LINKS = {CORE_COMMAND: SCRIPT, ADAPTER_COMMAND: ADAPTER, OLD_CORE_COMMAND: SCRIPT, OLD_ADAPTER_COMMAND: ADAPTER}
 WATCH_HOOK = "@agent-watch"
 TITLE_HOOK = "pane-title-changed"
 WINDOW_SUFFIX = "#{E:@agent_window_suffix}"
@@ -32,15 +35,15 @@ def installed(home: Path, command: str = CORE_COMMAND) -> Path:
 
 
 def install(home: Path) -> None:
-    for command in COMMANDS:
+    for command, target in LINKS.items():
         link = installed(home, command)
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink():
-            link.symlink_to(ROOT / command)
+            link.symlink_to(target)
 
 
 def load(server: TmuxServer) -> None:
-    server.source(CONF)
+    server.tmux("run-shell", shlex.quote(str(ENTRY)))
 
 
 def shell_command(server: TmuxServer, arguments: Iterable[str], pane: str | None) -> str:
@@ -78,8 +81,18 @@ def watch_hooks(server: TmuxServer, session: str = SESSION) -> int:
     return server.tmux("show-hooks", "-t", session, "-F", "#{option_name}").split().count(WATCH_HOOK)
 
 
+def core_paths(server: TmuxServer) -> tuple[Path, ...]:
+    return (installed(server.home), installed(server.home, OLD_CORE_COMMAND), SCRIPT)
+
+
+def job_parents(server: TmuxServer) -> tuple[int, ...]:
+    server_pid = int(server.display("#{pid}"))
+    return (server_pid, *processes.children_of(server_pid))
+
+
 def pids_running(server: TmuxServer, subcommand: str) -> list[int]:
-    return processes.pids_matching(f"{installed(server.home)} {subcommand}")
+    parents = job_parents(server)
+    return [pid for path in core_paths(server) for pid in processes.pids_matching(f"{path} {subcommand}", parents)]
 
 
 def watcher_pids(server: TmuxServer) -> list[int]:

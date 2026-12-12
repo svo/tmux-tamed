@@ -58,10 +58,14 @@ unset TMUX TMUX_PANE
 
 ensure_state
 mkdir -p "$sockets" "$home/.local/bin"
-ln -sf "$root/tmux-agent-status" "$home/.local/bin/tmux-agent-status"
-ln -sf "$root/tmux-agent-status-claude" "$home/.local/bin/tmux-agent-status-claude"
-printf 'set -g default-shell /bin/sh\nsource-file %s\n' "$root/tmux-agent-status.conf" >"$state/$socket.conf"
+ln -sf "$root/scripts/tamed" "$home/.local/bin/tamed"
+ln -sf "$root/scripts/tamed-claude" "$home/.local/bin/tamed-claude"
+cat >"$state/$socket.conf" <<'EOF'
+set -g default-shell /bin/sh
+run-shell '"$TAMED_ENTRY"'
+EOF
 
+export TAMED_ENTRY="$root/tamed.tmux"
 export HOME="$home"
 export TMUX_TMPDIR="$sockets"
 export PATH="$home/.local/bin:$PATH"
