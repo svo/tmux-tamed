@@ -1,0 +1,141 @@
+from dataclasses import dataclass
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import agent, claude_code
+from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, FakeAgent
+from tests.support.claude_code import LABEL, MESSAGE
+from tests.support.screen import STATUS_TIMEOUT, Screen
+from tests.support.tmux import TmuxServer
+
+
+@dataclass(frozen=True)
+class Started:
+    waiting: str
+    label: str
+    bells: int
+    screen: str
+
+
+@dataclass(frozen=True)
+class Prompted:
+    working: str
+    waiting: str
+
+
+@dataclass(frozen=True)
+class Stopped:
+    waiting: str
+    working: str
+    screen: str
+    status: str
+    bells: int
+
+
+@dataclass(frozen=True)
+class LifeCycle:
+    started: Started
+    prompted: Prompted
+    stopped: Stopped
+
+
+def start_session(screen: Screen, fake: FakeAgent) -> Started:
+    waiting = claude_code.start_session(fake)
+    bells = screen.settled_bells(0)
+    return Started(waiting, fake.option("@agent_label"), bells, screen.capture())
+
+
+def submit_prompt(fake: FakeAgent) -> Prompted:
+    working = claude_code.prompt(fake)
+    return Prompted(working, fake.option("@agent_waiting"))
+
+
+def stop(screen: Screen, fake: FakeAgent, expected_bells: int) -> Stopped:
+    waiting = claude_code.stop(fake)
+    shown = screen.wait_for_text(MESSAGE)
+    bells = screen.settled_bells(expected_bells)
+    status = screen.wait_for_text(WAITING_WINDOW, STATUS_TIMEOUT)
+    return Stopped(waiting, fake.option("@agent_working"), shown, status, bells)
+
+
+def run_life_cycle(screen: Screen, fake: FakeAgent, expected_bells: int) -> LifeCycle:
+    started = start_session(screen, fake)
+    prompted = submit_prompt(fake)
+    return LifeCycle(started, prompted, stop(screen, fake, expected_bells))
+
+
+class LifeCycleBehaviour:
+    def test_should_mark_the_pane_waiting_when_the_session_starts(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.started.waiting).matches(EPOCH)
+
+    def test_should_label_the_pane_when_the_session_starts(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.started.label).is_equal_to(LABEL)
+
+    def test_should_ring_no_bell_when_the_session_starts(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.started.bells).is_equal_to(0)
+
+    def test_should_show_no_message_when_the_session_starts(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.started.screen).does_not_contain(MESSAGE)
+
+    def test_should_mark_the_pane_working_when_a_prompt_is_submitted(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.prompted.working).matches(EPOCH)
+
+    def test_should_stop_waiting_when_a_prompt_is_submitted(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.prompted.waiting).is_empty()
+
+    def test_should_mark_the_pane_waiting_when_the_agent_stops(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.stopped.waiting).matches(EPOCH)
+
+    def test_should_stop_working_when_the_agent_stops(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.stopped.working).is_empty()
+
+    def test_should_show_the_waiting_message_when_the_agent_stops(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.stopped.screen).contains(MESSAGE)
+
+    def test_should_show_the_waiting_suffix_in_the_window_name_when_the_agent_stops(
+        self, life_cycle: LifeCycle
+    ) -> None:
+        assert_that(life_cycle.stopped.status).contains(WAITING_WINDOW)
+
+
+class TestLifeCycleSeen(LifeCycleBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def life_cycle(cls, server: TmuxServer, screen: Screen) -> LifeCycle:
+        server.set_front_pid(screen.terminal_pid)
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        return run_life_cycle(screen, fake, 0)
+
+    def test_should_ring_no_bell_when_the_agent_stops_on_screen_in_the_frontmost_application(
+        self, life_cycle: LifeCycle
+    ) -> None:
+        assert_that(life_cycle.stopped.bells).is_equal_to(0)
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestLifeCycleUnseen(LifeCycleBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def life_cycle(cls, server: TmuxServer, screen: Screen) -> LifeCycle:
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        return run_life_cycle(screen, fake, 1)
+
+    def test_should_ring_one_bell_when_the_agent_stops_behind_another_application(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.stopped.bells).is_equal_to(1)
+
+
+class TestLifeCycleOtherWindow(LifeCycleBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def life_cycle(cls, server: TmuxServer, screen: Screen) -> LifeCycle:
+        server.set_front_pid(screen.terminal_pid)
+        fake = agent.start_in_window(server, WINDOW)
+        return run_life_cycle(screen, fake, 1)
+
+    def test_should_ring_a_bell_when_the_agent_stops_in_a_window_the_client_does_not_show(
+        self, life_cycle: LifeCycle
+    ) -> None:
+        assert_that(life_cycle.stopped.bells).is_equal_to(1)
