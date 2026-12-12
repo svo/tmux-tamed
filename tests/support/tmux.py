@@ -5,7 +5,7 @@ import secrets
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 TMUX = shutil.which("tmux")
@@ -13,6 +13,13 @@ MINIMUM_VERSION = (3, 8)
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 STUBS = Path(__file__).resolve().parent / "stubs"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
+FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
+WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
+DEFAULT_SHELL = "set -g default-shell /bin/sh"
+SESSION = "main"
+WIDTH = "200"
+HEIGHT = "50"
+FIRE_COUNTS = "#{option_name} #{hook_fire_count}"
 
 
 def require_tmux() -> str:
@@ -33,56 +40,94 @@ def locale_for(system: str) -> str:
     return "en_US.UTF-8" if system == "Darwin" else "C.UTF-8"
 
 
+def wait_until(predicate: Callable[[], bool], timeout: float = 10.0, interval: float = 0.1) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        if predicate():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
+
+
+def display_arguments(fmt: str, target: str | None) -> list[str]:
+    arguments = ["display-message", "-p"]
+    if target is not None:
+        arguments += ["-t", target]
+    return [*arguments, fmt]
+
+
 class TmuxServer:
-    def __init__(self, work: Path, home: Path) -> None:
+    def __init__(self, work: Path, home: Path, variables: Mapping[str, str] | None = None) -> None:
         self.executable = require_tmux()
         self.work = work
         self.home = home
         self.sockets = work / "sockets"
         self.sockets.mkdir(parents=True, exist_ok=True)
         self.name = f"tamed-{secrets.token_hex(4)}"
-        self.environment = self.build_environment()
+        self.front_pid_file = work / "front_pid"
+        self.wake_file = work / "wake"
+        self.environment = self.build_environment(dict(variables or {}))
 
-    def build_environment(self) -> dict[str, str]:
+    def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
         environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
         environment["HOME"] = str(self.home)
         environment["TMUX_TMPDIR"] = str(self.sockets)
         environment["PATH"] = os.pathsep.join([str(STUBS), str(self.home / ".local" / "bin"), os.environ["PATH"]])
         environment["LC_ALL"] = locale_for(platform.system())
+        environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
+        environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
+        environment.update(variables)
         return environment
 
-    def start(self) -> None:
+    def start(self, command: str | None = None, settings: Sequence[str] = ()) -> None:
         conf = self.work / f"{self.name}.conf"
-        conf.write_text("set -g default-shell /bin/sh\n")
-        self.tmux("-f", str(conf), "new-session", "-d", "-x", "200", "-y", "50", "-s", "main")
+        conf.write_text("".join(f"{line}\n" for line in (DEFAULT_SHELL, *settings)), encoding="utf-8")
+        arguments = ["-f", str(conf), "new-session", "-d", "-x", WIDTH, "-y", HEIGHT, "-s", SESSION]
+        if command is not None:
+            arguments.append(command)
+        self.tmux(*arguments)
 
-    def tmux(self, *arguments: str) -> str:
-        completed = subprocess.run(
+    def run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [self.executable, "-L", self.name, *arguments],
             env=self.environment,
             check=True,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )
-        return completed.stdout.strip()
+
+    def tmux(self, *arguments: str) -> str:
+        return self.run(*arguments).stdout.strip()
 
     def display(self, fmt: str, target: str | None = None) -> str:
-        arguments = ["display-message", "-p"]
-        if target is not None:
-            arguments += ["-t", target]
-        return self.tmux(*arguments, fmt)
+        return self.tmux(*display_arguments(fmt, target))
+
+    def expand(self, fmt: str, target: str | None = None) -> str:
+        return self.run(*display_arguments(fmt, target)).stdout.removesuffix("\n")
 
     def source(self, path: Path) -> None:
         self.tmux("source-file", str(path))
 
     def wait_until(self, predicate: Callable[[], bool], timeout: float = 10.0, interval: float = 0.1) -> bool:
-        deadline = time.monotonic() + timeout
-        while True:
-            if predicate():
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(interval)
+        return wait_until(predicate, timeout, interval)
+
+    def fire_count(self, hook: str, *scope: str) -> int:
+        lines = self.tmux("show-hooks", *scope, "-F", FIRE_COUNTS).splitlines()
+        counts = [int(line.split()[1]) for line in lines if line.startswith(f"{hook} ")]
+        return counts[0] if counts else 0
+
+    def hook_fire_count(self, hook: str, session: str = SESSION) -> int:
+        return self.fire_count(hook, "-t", session)
+
+    def global_hook_fire_count(self, hook: str, window_scope: bool = False) -> int:
+        return self.fire_count(hook, "-g", *(("-w",) if window_scope else ()))
+
+    def set_front_pid(self, pid: int | None) -> None:
+        self.front_pid_file.write_text("" if pid is None else f"{pid}\n", encoding="utf-8")
+
+    def set_wake_time(self, seconds: int | None) -> None:
+        self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
 
     def kill(self) -> None:
         subprocess.run(
@@ -90,5 +135,5 @@ class TmuxServer:
             env=self.environment,
             check=False,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )

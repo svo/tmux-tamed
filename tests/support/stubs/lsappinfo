@@ -1,12 +1,14 @@
 #!/bin/sh
 
-[ -n "$FAKE_FRONT_PID" ] || exit 0
+front=$FAKE_FRONT_PID
+[ -z "$FAKE_FRONT_PID_FILE" ] || [ ! -f "$FAKE_FRONT_PID_FILE" ] || front=$(cat "$FAKE_FRONT_PID_FILE")
+[ -n "$front" ] || exit 0
 
 case $1 in
 front)
     echo 'ASN:0x0-0xfa4e:'
     ;;
 info)
-    echo "    pid = $FAKE_FRONT_PID !cgsConnection type=[ NULL ]"
+    echo "    pid = $front !cgsConnection type=[ NULL ]"
     ;;
 esac

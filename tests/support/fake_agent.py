@@ -50,6 +50,7 @@ class FakeAgent:
             "busy": self.set_busy,
             "dialog": self.show_dialog,
             "hook": self.fire_hook,
+            "session": self.set_session,
             "exit": self.quit,
         }
 
@@ -92,6 +93,9 @@ class FakeAgent:
     def show_dialog(self, arguments: list[str]) -> None:
         self.write(DIALOG)
 
+    def set_session(self, arguments: list[str]) -> None:
+        self.session = arguments[0] if arguments else self.session
+
     def fire_hook(self, arguments: list[str]) -> None:
         event, agent_id, command = split_hook(arguments)
         payload = {"session_id": self.session, "hook_event_name": event}
@@ -125,11 +129,14 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--control", type=Path, help="fifo to read commands from instead of stdin")
     parser.add_argument("--hook-command", default="tmux-agent-status-claude", help="command that hook runs")
     parser.add_argument("--session", default=str(uuid.uuid4()), help="session_id sent to hooks")
+    parser.add_argument("--pid-file", type=Path, help="file that receives the process id at start")
     return parser.parse_args(argv)
 
 
 def main() -> None:
     options = parse_arguments(sys.argv[1:])
+    if options.pid_file is not None:
+        options.pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
     agent = FakeAgent(options.hook_command, options.session)
     for line in commands(options.control):
         agent.run(line)
