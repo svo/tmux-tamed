@@ -1,0 +1,64 @@
+from dataclasses import dataclass
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import agent, claude_code
+from tests.support.agent import WINDOW, FakeAgent
+from tests.support.tmux import TmuxServer
+
+RESUME_OPTION = "@agent_resume"
+STARTED_SESSION = "11111111-1111-4111-8111-111111111111"
+PROMPTED_SESSION = "22222222-2222-4222-8222-222222222222"
+STOPPED_SESSION = "33333333-3333-4333-8333-333333333333"
+DELEGATED_SESSION = "44444444-4444-4444-8444-444444444444"
+SUBAGENT = "a36cc70365f936121"
+
+
+@dataclass(frozen=True)
+class Resume:
+    after_start: str
+    after_prompt: str
+    after_stop: str
+    after_subagent_prompt: str
+
+
+def start(fake: FakeAgent, session: str) -> str:
+    fake.session(session)
+    claude_code.start_session(fake)
+    return fake.option(RESUME_OPTION)
+
+
+def prompt(fake: FakeAgent, session: str, agent_id: str | None = None) -> str:
+    fake.session(session)
+    claude_code.prompt(fake, agent_id)
+    return fake.option(RESUME_OPTION)
+
+
+def stop(fake: FakeAgent, session: str) -> str:
+    fake.session(session)
+    claude_code.stop(fake)
+    return fake.option(RESUME_OPTION)
+
+
+class TestResume:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def resume(cls, server: TmuxServer) -> Resume:
+        fake = agent.start_in_window(server, WINDOW)
+        after_start = start(fake, STARTED_SESSION)
+        after_prompt = prompt(fake, PROMPTED_SESSION)
+        after_stop = stop(fake, STOPPED_SESSION)
+        return Resume(after_start, after_prompt, after_stop, prompt(fake, DELEGATED_SESSION, SUBAGENT))
+
+    def test_should_record_the_session_when_the_session_starts(self, resume: Resume) -> None:
+        assert_that(resume.after_start).is_equal_to(claude_code.resume_command(STARTED_SESSION))
+
+    def test_should_record_the_new_session_when_a_prompt_is_submitted(self, resume: Resume) -> None:
+        assert_that(resume.after_prompt).is_equal_to(claude_code.resume_command(PROMPTED_SESSION))
+
+    def test_should_keep_the_prompted_session_when_the_agent_stops_with_another_session(self, resume: Resume) -> None:
+        assert_that(resume.after_stop).is_equal_to(claude_code.resume_command(PROMPTED_SESSION))
+
+    def test_should_keep_the_prompted_session_when_a_subagent_submits_a_prompt(self, resume: Resume) -> None:
+        assert_that(resume.after_subagent_prompt).is_equal_to(claude_code.resume_command(PROMPTED_SESSION))

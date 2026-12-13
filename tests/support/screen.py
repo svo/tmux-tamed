@@ -1,0 +1,97 @@
+import shlex
+from collections.abc import Callable
+from pathlib import Path
+from typing import Self
+
+from tests.support.tmux import SESSION, TmuxServer
+
+BELL = "bell"
+ATTACH_TIMEOUT = 10.0
+GRACE = 2.0
+STATUS_TIMEOUT = 10.0
+
+
+def attach_command(inner: TmuxServer, session: str) -> str:
+    client = [inner.executable, "-u", "-L", inner.name, "attach-session", "-t", session]
+    return shlex.join(["env", "-u", "TMUX", "-u", "TMUX_PANE", *client])
+
+
+def settings_for(bells_file: Path) -> list[str]:
+    return [
+        "set -g status off",
+        "set -g monitor-bell on",
+        "set -g bell-action any",
+        f"set-hook -g alert-bell 'run-shell \"echo {BELL} >> {bells_file}\"'",
+    ]
+
+
+class Screen:
+    def __init__(self, inner: TmuxServer, outer: TmuxServer, pane: str, client: str, bells_file: Path) -> None:
+        self.inner = inner
+        self.outer = outer
+        self.pane = pane
+        self.client = client
+        self.bells_file = bells_file
+
+    @classmethod
+    def attach(cls, inner: TmuxServer, session: str = SESSION) -> Self:
+        outer = TmuxServer(inner.work, inner.home)
+        bells_file = inner.work / f"{outer.name}.bells"
+        outer.start(attach_command(inner, session), settings_for(bells_file))
+        pane = outer.display("#{pane_id}")
+        client = outer.display("#{pane_tty}", pane)
+        if not inner.wait_until(lambda: client in inner.tmux("list-clients", "-F", "#{client_name}"), ATTACH_TIMEOUT):
+            raise TimeoutError(f"no client attached to {inner.name} from {client} within {ATTACH_TIMEOUT} seconds")
+        return cls(inner, outer, pane, client, bells_file)
+
+    @property
+    def terminal_pid(self) -> int:
+        return int(self.outer.display("#{pid}"))
+
+    @property
+    def shown_pane(self) -> str:
+        return self.inner.tmux("display-message", "-p", "-c", self.client, "#{pane_id}")
+
+    def show(self, target: str) -> None:
+        self.inner.tmux("switch-client", "-c", self.client, "-t", target)
+
+    def capture(self) -> str:
+        return "\n".join(self.outer.run("capture-pane", "-p", "-t", self.pane).stdout.splitlines())
+
+    def status_line(self) -> str:
+        return self.capture().rsplit("\n", 1)[-1]
+
+    def bells(self) -> int:
+        if not self.bells_file.exists():
+            return 0
+        return len(self.bells_file.read_text(encoding="utf-8").splitlines())
+
+    def wait_for_capture(self, accepted: Callable[[str], bool], timeout: float) -> str:
+        captures: list[str] = []
+
+        def settled() -> bool:
+            captures.append(self.capture())
+            return accepted(captures[-1])
+
+        self.outer.wait_until(settled, timeout)
+        return captures[-1]
+
+    def wait_for_text(self, text: str, timeout: float = 10.0) -> str:
+        return self.wait_for_capture(lambda capture: text in capture, timeout)
+
+    def wait_for_text_gone(self, text: str, timeout: float = 10.0) -> str:
+        return self.wait_for_capture(lambda capture: text not in capture, timeout)
+
+    def wait_for_bells(self, count: int, timeout: float = 10.0) -> int:
+        self.outer.wait_until(lambda: self.bells() >= count, timeout)
+        return self.bells()
+
+    def settled_bells(self, expected: int, timeout: float = 10.0, grace: float = GRACE) -> int:
+        self.wait_for_bells(expected, timeout)
+        return self.wait_for_bells(expected + 1, grace)
+
+    def send(self, *keys: str) -> None:
+        self.outer.tmux("send-keys", "-t", self.pane, *keys)
+
+    def kill(self) -> None:
+        self.outer.kill()

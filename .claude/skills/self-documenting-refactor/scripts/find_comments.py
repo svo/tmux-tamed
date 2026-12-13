@@ -11,7 +11,7 @@ HASH_COMMENT_SUFFIXES = frozenset(
 HASH_AND_SLASH_COMMENT_SUFFIXES = frozenset({".hcl"})
 HASH_COMMENT_FILE_NAMES = frozenset({"Vagrantfile", ".gitignore", ".shellcheckrc", "requirements.txt"})
 SKIPPED_DIRECTORY_NAMES = frozenset(
-    {".git", ".tox", ".venv", "venv", ".vagrant", "__pycache__", "build", ".mypy_cache", ".pytest_cache"}
+    {".git", ".tox", ".venv", "venv", ".vagrant", "__pycache__", "build", ".mypy_cache", ".pytest_cache", ".hypothesis"}
 )
 SHEBANG = "#!"
 HASH_MARKER = ("#",)

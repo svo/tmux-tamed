@@ -211,8 +211,9 @@ Until the layout change lands, the four imported files sit at the repository roo
 ### Framework
 
 - pytest, run through tox; `tox` is the only way to run the Python checks, `pytest` alone skips the gates
-- Each scenario class gets its own tmux server (`TmuxServer` in `tests/support/tmux.py`, the class-scoped `server` fixture in `tests/conftest.py`): a random `-L` name under a temporary `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, a fake `HOME`, killed afterwards. Tests never touch the user's own tmux server
+- Each scenario class gets its own tmux server (`TmuxServer` in `tests/support/tmux.py`, the class-scoped `server` fixture in `tests/conftest.py`): a random `-L` name under a temporary `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, a fake `HOME`, killed afterwards; `@pytest.mark.server_environment(...)` on the class adds environment variables to it. Tests never touch the user's own tmux server
 - `tests/support/plugin.py` is the only place that knows where the plugin's files are: `install(home)` links the commands into the fake home's `.local/bin` and `load(server)` sources the conf, because the imported conf calls `~/.local/bin/tmux-agent-status`. When the layout changes, that module changes and nothing else does
+- The other support modules: `agent.py` runs the fake agent in a pane (`start_in_window`, `start_in_session`, `start_in_split`, `start_in_shell`, `FakeAgent` and the `AgentState` it reads), `screen.py` reads the screen through a second server (`Screen`, the class-scoped `screen` fixture), `processes.py` wraps `ps` and `pgrep`, and `claude_code.py` holds everything the tests know about Claude Code: the label, depth and pattern of its `asking` hook, which a contract test checks against the hook filter, its title symbol, its resume command, and the events `start_session`, `prompt`, `stop`, `ask_permission` and `ask_question`. As in the plugin, the generic modules name no agent; `plugin.py` names the adapter only by its files
 
 ### Test Naming Convention
 
@@ -229,26 +230,26 @@ test_should_<expected_behaviour>_when_<condition>
 
 - Scenarios are slow: they start servers and wait for hooks. Run each scenario once in a **class-scoped fixture** and give each outcome its own one-assertion test. Tests only read; the fixture does all the acting
 - Tests are independent of each other and of their order: `pytest --random-order --random-order-bucket=class` shuffles within a class, so no test may depend on another test having run
-- Wait for asynchronous hooks with a `wait_until` that polls with a deadline; never a bare `sleep` and hope
-- Keep the quiet period short through the quiet option so that `quiet` scenarios take seconds, not minutes
+- Wait for asynchronous hooks with a `wait_until` that polls with a deadline. A bare `sleep` serves three purposes only: a check that nothing happened, sized from the delay it waits out; letting a new `@agent-watch` subscription take its first sample, which only sets the baseline and which tmux gives no sign of; and acting at a fixed offset on a scenario's clock, as `Timeline.at` in `tests/scenarios/test_sleep.py` does to write the wake time and to print during the quiet period
+- The quiet option does not exist yet, so `quiet` and `sleep` scenarios wait the real 15-second period; once it exists, keep the quiet period short through it so that they take seconds, not minutes
 
 ### The fake agent and the stubs
 
-- The fake agent, `tests/support/fake_agent.py`, is a Python 3 program that runs in a pane and reads commands from a fifo (`--control`): `print [n]`, `title <words>` (OSC 2, the first word is the symbol), `symbol <s>`, `busy` and `busy off` (the footer line), `dialog`, `hook <event> [agent_id] -- <wrapper arguments>` (runs the hook command with the JSON Claude Code would send: `session_id`, `hook_event_name`, `agent_id`), `exit [code]`. It stops on SIGTSTP and continues on SIGCONT like any process
+- The fake agent, `tests/support/fake_agent.py`, is a Python 3 program that runs in a pane and reads commands from a fifo (`--control`; `--pid-file` receives its pid, `--hook-command` names the wrapper): `print [n]`, `title <words>` (OSC 2, the first word is the symbol), `symbol <s>`, `busy` and `busy off` (the footer line), `dialog`, `session <id>` (the `session_id` later hooks send), `hook <event> [agent_id] -- <wrapper arguments>` (runs the hook command with the JSON Claude Code would send: `session_id`, `hook_event_name`, `agent_id`), `exit [code]`. It stops on SIGTSTP and continues on SIGCONT like any process
 - It is Python because of `pane_current_command`: on macOS a `#!/bin/sh` script shows as `bash`, which tamed reads as a shell in front (agent gone). Python shows as `Python` on macOS and `python3` on Linux
-- Stubs for `lsappinfo` and `sysctl` live in `tests/support/stubs/` and go first on the server's `PATH`; `FAKE_FRONT_PID` and `FAKE_WAKE_SEC` in the environment the server was started with decide what the frontmost application and the last wake time are; unset, they behave as Linux and a machine without `kern.waketime` do
+- Stubs for `lsappinfo` and `sysctl` live in `tests/support/stubs/` and go first on the server's `PATH`. They read the frontmost application's pid and the last wake time from the files `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` name, which every `TmuxServer` points into its work folder and `set_front_pid` and `set_wake_time` write, and otherwise from `FAKE_FRONT_PID` and `FAKE_WAKE_SEC` in the environment the server was started with; unset or empty, they behave as Linux and a machine without `kern.waketime` do
 
 ### Reading outcomes
 
 - Pane and global options: `tmux display-message -p -t <pane> '#{@agent_waiting}'`, or the formats through `#{E:@agent_window_suffix}`
-- What only shows on screen (status line, window names, menus, messages, bells): attach a client from a second tmux server to the first one and `capture-pane` it, logging bells with `bell-action any`, `monitor-bell on` and an `alert-bell` hook on the second server
+- What only shows on screen (status line, window names, menus, messages, bells): the `screen` fixture (`tests/support/screen.py`) attaches a client from a second tmux server to the first one and `capture-pane`s it, logging bells with `bell-action any`, `monitor-bell on` and an `alert-bell` hook on the second server
 
 ### Coverage
 
 There is no line-coverage target: most of the logic is tmux formats that tmux evaluates, and the scripts run from tmux's hooks. Instead:
 
 - every command, every value of the observe condition, every option and every hook event has at least one test
-- a test reads that list from the source and fails when an item has none
+- `tests/test_coverage.py` reads that list from the source (the core's `case $1 in` labels, the words of its `condition` format, the keys of `ours` in the hook filter; options join once `tamed.tmux` reads them) and fails when no other test module names an item in a test function's name or a string constant
 
 ### Other test kinds
 

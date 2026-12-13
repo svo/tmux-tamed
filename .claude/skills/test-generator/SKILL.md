@@ -67,13 +67,17 @@ Reuse these and extend them; do not redefine them in a test module.
 
 | Where | What |
 | --- | --- |
-| `tests/support/tmux.py` | `TmuxServer(work, home)`: a private server with a random `-L` name under its own `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, `HOME` pointed at the fake home, and `PATH` starting with `tests/support/stubs` and `<home>/.local/bin`. Methods: `start()`, `tmux(*arguments)`, `display(fmt, target)`, `source(path)`, `wait_until(predicate, timeout, interval)`, `kill()` |
-| `tests/support/plugin.py` | The only place that knows where the plugin's files are: `install(home)` links the commands into `<home>/.local/bin`, `load(server)` sources the conf. `ROOT`, `CORE_FILES`, `ADAPTER_FILES` for boundary and contract tests |
-| `tests/conftest.py` | Class-scoped `home` and `server` fixtures: a fake home with the plugin installed, and a started server with the plugin loaded, killed after the class |
-| `tests/support/fake_agent.py` | The fake agent, a Python 3 program run in a pane with `--control <fifo>`; it reads one command per line |
-| `tests/support/stubs/` | `lsappinfo` and `sysctl`, first on the server's `PATH`, driven by `FAKE_FRONT_PID` and `FAKE_WAKE_SEC` |
+| `tests/support/tmux.py` | `TmuxServer(work, home, variables)`: a private server with a random `-L` name, its sockets in `<work>/sockets` as `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, `HOME` pointed at the fake home, `PATH` starting with `tests/support/stubs` and `<home>/.local/bin`, and `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` pointed at files in `work`. Methods: `start(command, settings)` (the session `SESSION`, 200 by 50, `default-shell /bin/sh`), `run(*arguments)`, `tmux(*arguments)`, `display(fmt, target)` (stripped), `expand(fmt, target)` (keeps leading spaces), `source(path)`, `wait_until(predicate, timeout, interval)`, `hook_fire_count(hook, session)`, `global_hook_fire_count(hook, window_scope)`, `set_front_pid(pid)`, `set_wake_time(seconds)`, `kill()` |
+| `tests/support/plugin.py` | The only place that knows where the plugin's files are: `ROOT`, `SCRIPT`, `CONF`, `ADAPTER`, `HOOK_FILTER`, `CORE_FILES`; `install(home)` links the commands into `<home>/.local/bin`, `load(server)` sources the conf, `run(server, *arguments, pane=...)` runs the installed core command through `run-shell`, and `run_together(server, copies, *arguments, pane=...)` starts several copies of it at once from one tmux call, as several sessions' subscriptions do. What the core and the conf show: `WATCH_HOOK`, `TITLE_HOOK`, `WINDOW_SUFFIX`, `WAITING_SUFFIX`, `WAITING_SESSION`, `MESSAGE_MARK`, `QUIET_SECONDS`, `CHECK_DELAY`. `observations(server, session)`, `observation_counts(server, sessions)` and `observers_since(server, before, timeout)` count the `observe` runs of each session's `@agent-watch` subscription, `watch_hooks(server, session)` counts the subscriptions, and `pids_running(server, subcommand)`, `watcher_pids(server)`, `watched_tokens(pids)` and `wait_for_watchers(server, count, timeout)` find the approval watchers |
+| `tests/support/agent.py` | The fake agent in a pane. `start_in_window(server, name)`, `start_in_session(server, session)`, `start_in_split(server, target, name)` and `start_in_shell(server, name, pane)`, which types it into a shell for Ctrl-Z scenarios, return a `FakeAgent` once it is in front. `FakeAgent` sends the fake agent's commands (`print`, `title`, `symbol`, `busy`, `dialog`, `session`, `hook`, `exit`) and the keys `suspend()` and `foreground()`, reads with `option(name)`, `expanded(name)`, `marks()`, `state()` (an `AgentState`: the marks, the open request and the approval watchers) and `shows(text)`, and waits with `wait_for_option(name)`, `print_and_wait(lines)`, `retitle(title)` and `suspend_until_parked()`. Also `new_shell_window`, `marks_of`, `is_shell`, `WINDOW`, `WAITING_WINDOW` and `EPOCH` |
+| `tests/support/screen.py` | `Screen.attach(server)`: a second server whose only pane is a client of the scenario's server, with its bells logged to a file. `show(target)`, `shown_pane`, `capture()`, `status_line()`, `bells()`, `wait_for_text(text, timeout)`, `wait_for_text_gone(text, timeout)`, `wait_for_bells(count, timeout)`, `settled_bells(expected)`, `send(*keys)`, `terminal_pid`; `GRACE` and `STATUS_TIMEOUT` |
+| `tests/support/processes.py` | `command_of(pid)`, `state_of(pid)` (empty once the process is gone) and `pids_matching(pattern)`, through `ps` and `pgrep` in forms BSD and procps both accept |
+| `tests/support/claude_code.py` | Everything the tests know about Claude Code: `LABEL`, `DEPTH` and `PATTERN`, the arguments of its `asking` hook, which `tests/contracts/test_claude_code.py` checks against the hook filter; `REQUEST` (what `@agent_asking` matches), `MESSAGE`, `SYMBOL` and `titled(text)` for its titles, `resume_command(session_id)`, and the events `start_session(fake)`, `prompt(fake, agent_id)`, `stop(fake, label)`, `ask_permission(fake)` and `ask_question(fake)`, each fired through the wrapper and returning the mark it waited for |
+| `tests/conftest.py` | Class-scoped fixtures: `home`, a fake home with the plugin installed; `server`, a started server with the plugin loaded, killed after the class, started with the variables of the class's `@pytest.mark.server_environment(...)`; `screen`, a `Screen` attached to it |
+| `tests/support/fake_agent.py` | The fake agent, a Python 3 program run in a pane with `--control <fifo>`, `--pid-file <file>` and `--hook-command <wrapper>`; it reads one command per line |
+| `tests/support/stubs/` | `lsappinfo` and `sysctl`, first on the server's `PATH`, driven by the files `set_front_pid` and `set_wake_time` write, or by `FAKE_FRONT_PID` and `FAKE_WAKE_SEC` |
 
-The fake agent's commands: `print [n]` prints `n` lines; `title <words>` sets the pane title with OSC 2 (the first word is the symbol); `symbol <s>` changes only the symbol; `busy` and `busy off` show and erase the footer line `Working... (esc to interrupt)`; `dialog` prints a permission dialog; `hook <event> [agent_id] -- <wrapper arguments>` runs the hook command with the JSON Claude Code would send (`session_id`, `hook_event_name`, `agent_id`); `exit [code]` ends it. It stops on SIGTSTP and continues on SIGCONT like any process, so a Ctrl-Z scenario starts it from a shell in the pane with `send-keys`, not with `exec`, so that the shell comes to the front when it stops.
+The fake agent's commands: `print [n]` prints `line 1` to `line n`; `title <words>` sets the pane title with OSC 2 (the first word is the symbol); `symbol <s>` changes only the symbol; `busy` and `busy off` show and erase the footer line `Working... (esc to interrupt)`; `dialog` prints a permission dialog; `session <id>` changes the `session_id` later hooks send; `hook <event> [agent_id] -- <wrapper arguments>` runs the hook command with the JSON Claude Code would send (`session_id`, `hook_event_name`, `agent_id`); `exit [code]` ends it. It stops on SIGTSTP and continues on SIGCONT like any process, so a Ctrl-Z scenario starts it with `agent.start_in_shell`, which types it into the pane's shell instead of running it with `exec`, so that the shell comes to the front when it stops.
 
 ## The Shape of a Scenario
 
@@ -86,52 +90,52 @@ Scenarios are slow: each starts a tmux server, loads the plugin, runs the fake a
 
 ```python
 @dataclass(frozen=True)
-class HookObservations:
+class SessionStart:
     waiting: str
     label: str
     working: str
 
 
-class TestFakeAgentHook:
+class TestSessionStart:
     @pytest.fixture(scope="class")
-    def observations(self, server: TmuxServer) -> HookObservations:
-        control = server.work / "control"
-        pane = start_fake_agent(server, control)
-        send(control, "hook SessionStart -- ready 'Claude Code'")
-        server.wait_until(lambda: server.display("#{@agent_waiting}", pane) != "")
-        waiting = server.display("#{@agent_waiting}", pane)
-        label = server.display("#{@agent_label}", pane)
-        send(control, "hook UserPromptSubmit -- working")
-        server.wait_until(lambda: server.display("#{@agent_working}", pane) != "")
-        return HookObservations(waiting, label, server.display("#{@agent_working}", pane))
+    @classmethod
+    def started(cls, server: TmuxServer) -> SessionStart:
+        fake = agent.start_in_window(server)
+        waiting = claude_code.start_session(fake)
+        label = fake.option("@agent_label")
+        return SessionStart(waiting, label, claude_code.prompt(fake))
 
-    def test_should_mark_the_pane_waiting_when_the_session_starts(self, observations: HookObservations) -> None:
-        assert_that(observations.waiting).matches(r"^\d+$")
+    def test_should_mark_the_pane_waiting_when_the_session_starts(self, started: SessionStart) -> None:
+        assert_that(started.waiting).matches(EPOCH)
 ```
 
-`start_fake_agent()` makes a fifo, opens a window running `python3 tests/support/fake_agent.py --control <fifo>` and waits until `pane_current_command` is no longer a shell; `send()` writes one command line to the fifo. They live in `tests/test_smoke.py` today; move them to `tests/support/` when a second module needs them.
+`agent.start_in_window()` makes the fifo, opens a window that runs `fake_agent.py` with `exec` and returns a `FakeAgent` once the agent, not a shell, is in front. `claude_code.start_session()` and `claude_code.prompt()` fire the hooks through the Claude Code wrapper and return the mark they waited for. Event names, the label and the approval pattern come only from `tests/support/claude_code.py`; `tmux.py`, `agent.py`, `screen.py` and `processes.py` name no agent, and `plugin.py` names the adapter only by its files, just as the core names no agent.
 
 ## Waiting for Hooks
 
-Hooks and `observe` run asynchronously (`run-shell -b`, delayed checks, the approval watcher's polls). A test that sleeps a fixed time is either slow or flaky. Poll a condition with a deadline instead, with `server.wait_until(predicate, timeout, interval)`. Wait for the state you expect, record it in the snapshot, then move on. When the expected outcome is that nothing changes (no bell, marks untouched after a symbol animation), wait for the thing that would have changed it to finish, then read. Record the boolean `wait_until` returns when "it happened in time" is itself the outcome.
+Hooks and `observe` run asynchronously (`run-shell -b`, delayed checks, the approval watcher's polls, the `@agent-watch` monitor that samples once a second). A test that sleeps a fixed time is either slow or flaky. Poll a condition with a deadline instead, with `server.wait_until(predicate, timeout, interval)` or the helpers that already do: `FakeAgent.wait_for_option`, `print_and_wait`, `retitle` and `suspend_until_parked`, the `claude_code` events, `Screen.wait_for_text`, `wait_for_text_gone`, `wait_for_bells` and `settled_bells`, `plugin.wait_for_watchers`, and `plugin.observation_counts` before an action with `plugin.observers_since` after it, to know that every session holding the pane has observed the change. Wait for the state you expect, record it in the snapshot, then move on. When the expected outcome is that nothing changes (no bell, marks untouched after a symbol animation), wait for the thing that would have changed it to finish, then read; a bare `sleep` fits that case, sized from the delay it waits out, and the two cases below, and no other. Record the boolean `wait_until` returns when "it happened in time" is itself the outcome.
+
+The monitor takes its first sample of a pane one period after it is subscribed, or after the pane joins one of its windows, and that sample only sets the baseline: a change made before it is never reported, and tmux shows no sign that the sample was taken. A scenario that needs every session to report a change therefore lets the new subscriptions take their first sample before it acts, as `let_the_new_subscriptions_take_their_first_sample` in `tests/scenarios/test_grouped.py` does. A scenario about time itself acts at fixed offsets on its own clock: `Timeline.at` in `tests/scenarios/test_sleep.py` sleeps until `WAKE_AT` to write the wake time and until `LATER_OUTPUT_AT` to print again, because when those steps happen is what the scenario tests, and there is no state to wait for; its reads at `WITHIN_THE_PERIOD_AT` and `PAST_THE_PERIOD_AT` are nothing-happened checks on the same clock. Those are the only bare sleeps: a check that nothing happened, the first-sample delay, and an action at a fixed offset on a scenario's clock.
 
 ## The Stubs
 
-- `lsappinfo` answers only when `FAKE_FRONT_PID` is set: `front` prints an application serial number and `info` prints `pid = $FAKE_FRONT_PID`. Unset, it prints nothing, which is also what Linux sees: a client that shows the pane counts as looking at it, so no bell. Set it to `1` to make every client count as outside the frontmost application, so bells ring; set it to a client's ancestor pid to make that client count as looking.
-- `sysctl -n kern.waketime` prints `{ sec = $FAKE_WAKE_SEC, usec = 0 } ...` when `FAKE_WAKE_SEC` is set and fails otherwise, which is what a machine without `kern.waketime` does.
-- The stubs read the environment the tmux server was started with. The `server` fixture starts without these variables, so a scenario that needs them builds its own `TmuxServer(work, home)`, sets them in `server.environment` before `server.start()`, and loads the plugin with `plugin.load(server)`.
-- Keep the quiet period short through the quiet option so that `quiet` and `sleep` scenarios take seconds.
+- `lsappinfo` answers only when a front pid is set: `front` prints an application serial number and `info` prints `pid = <front pid>`. Unset, it prints nothing, which is also what Linux sees: a client that shows the pane counts as looking at it, so no bell. Set it to `1` to make every client count as outside the frontmost application, so bells ring; set it to `screen.terminal_pid` to make the attached client count as looking.
+- `sysctl -n kern.waketime` prints `{ sec = <wake time>, usec = 0 } ...` when a wake time is set and fails otherwise, which is what a machine without `kern.waketime` does.
+- The stubs read the files `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` name first. Every `TmuxServer` points them at `front_pid` and `wake` in its work folder, and `server.set_front_pid(pid)` and `server.set_wake_time(seconds)` write them, so a fixture changes the answer while the server runs; `None` writes an empty file, which counts as unset. Without the files they read `FAKE_FRONT_PID` and `FAKE_WAKE_SEC` from the environment the server was started with: put `@pytest.mark.server_environment(FAKE_FRONT_PID="1")` on the class and the `server` fixture starts with it.
+- The quiet option does not exist yet, so `quiet` and `sleep` scenarios wait the real 15-second period plus `observe`'s two-second second look; once `@tamed_quiet` exists, set it short in the fixture so that they take seconds.
 
 ## Reading Outcomes
 
-- **Options and formats**: `server.display("#{@agent_waiting}", pane)`; a global format through `#{E:@agent_window_suffix}`; the keys with `server.tmux("list-keys", "-T", "prefix", "a")`; the hooks with `show-hooks`.
-- **Screen only** (status line, window names, menus, messages, bells): start a second `TmuxServer` whose first pane runs `env -u TMUX TMUX_TMPDIR=<inner sockets> tmux -L <inner name> attach`, then `capture-pane -p` that pane. Log bells on the second server with `bell-action any`, `monitor-bell on` and an `alert-bell` hook that appends to a file.
+- **Options and formats**: `fake.option("@agent_waiting")` or `server.display("#{@agent_waiting}", pane)`; a global format with `fake.expanded("@agent_window_suffix")` or `server.expand("#{E:@agent_window_suffix}", pane)`, which keep the leading spaces that `display` strips; the keys with `server.tmux("list-keys", "-T", "prefix", "a")`; the hooks with `show-hooks`, `server.hook_fire_count` and `server.global_hook_fire_count`.
+- **Screen only** (status line, window names, menus, messages, bells): take the `screen` fixture. `Screen.attach` starts a second `TmuxServer` in the same work folder and home whose only pane runs `env -u TMUX -u TMUX_PANE tmux -u -L <inner name> attach-session -t main`, with the status line off, `monitor-bell on`, `bell-action any` and an `alert-bell` hook that appends to a file; `capture()` and `status_line()` read its pane and `bells()` counts the file's lines.
+- **Processes**: `plugin.watcher_pids(server)`, `plugin.watched_tokens(pids)` and `plugin.wait_for_watchers(server, count)` for the approval watcher, `processes.state_of(pid)` and `processes.command_of(pid)` for anything else.
 - **Exit statuses and output** of the core command and of the hook filter: `subprocess.run` with `capture_output=True`.
 
 ## Other Test Kinds
 
 - **Contract tests**: the exact bytes of the title protocol (`\033[22;2t\033]2;tamed waiting <label>\033\\\033[23;2t`, and the same with the old `tmux-agent-status` prefix), the hook input fields and event names tamed relies on (checked against saved samples with home paths, folder names and session IDs replaced), and the options and formats other tools read.
-- **Boundary tests** (`tests/test_boundaries.py`): the core names no agent, no tracked file has comments, every shell file is POSIX sh and executable, no machine paths; add the README check and the coverage list there: a test reads every command, observe value, option and hook event from the source and fails when one has no test.
+- **Boundary tests** (`tests/test_boundaries.py`): the core names no agent, no tracked file has comments, every shell file is POSIX sh and executable, no machine paths; add the README check there.
+- **Coverage** (`tests/test_coverage.py`): reads the commands from the core's `case $1 in` block, the observe values from its `condition` format and the hook events from the keys of `ours` in the jq filter, and fails for any item that no other test module names as a word of a test function's name or of a string constant; a helper or variable name does not count. Give a new item a test whose name says it, or a string that holds it.
 - **Properties of the hook filter**, with Hypothesis: idempotent, leaves other hooks alone, prints nothing when nothing changes, leaves no hook calling an old path. One assertion per property; set `deadline=None` because each example runs jq.
 
 ## Test Checklist
@@ -141,7 +145,7 @@ Before completing test generation, verify:
 - [ ] Each test has exactly ONE assertpy assertion and no bare `assert`
 - [ ] Test names follow `test_should_<behaviour>_when_<condition>`
 - [ ] The scenario runs once in a class-scoped fixture; tests only read a frozen snapshot
-- [ ] Hooks are awaited with `server.wait_until`, never a bare `sleep`
+- [ ] Hooks are awaited with `server.wait_until` or a helper that does; a bare `sleep` only checks that nothing happened, lets new `@agent-watch` subscriptions take their first sample, or places an action at a fixed offset on a scenario's clock
 - [ ] The server comes from the `server` fixture or is built the same way, and is killed afterwards
 - [ ] The plugin is loaded through `tests/support/plugin.py`
 - [ ] The fake agent is driven, not the `@agent_*` options
@@ -165,4 +169,4 @@ Before completing test generation, verify:
 
 ## References
 
-See the `references/` directory for complete examples: a scenario class with its snapshot, a second server for screen checks, the stubs, a boundary test that reads the source, and a Hypothesis property.
+See `references/scenario-test-examples.md` for complete examples written with the support modules: a scenario class with its snapshot, a Ctrl-Z scenario, the screen through the `screen` fixture, the stubs, the coverage test that reads the source, and a Hypothesis property.

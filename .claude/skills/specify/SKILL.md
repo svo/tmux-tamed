@@ -26,7 +26,7 @@ The full description is available as `$ARGUMENTS`.
    - `scripts/tamed`: the format variables at the top (`title`, `gone`, `quiet`, `condition`, ...), the named functions, and the subcommands in the `case $1 in` block
    - `tamed.tmux`: the options it reads, the formats, keys and hooks it sets, the title protocol
    - `scripts/tamed-claude` and `share/claude-code-hooks.jq`: the hook table and what the wrapper reads from the hook input
-   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `fake_agent.py`, `stubs/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
+   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `fake_agent.py`, `stubs/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
    - `.specs/`: earlier specs for consistency and conflicts
 
    Until the layout change lands, the plugin's files sit at the repository root under their imported names: `tmux-agent-status`, `tmux-agent-status.conf`, `tmux-agent-status-claude` and `claude-code-hooks.jq`.
