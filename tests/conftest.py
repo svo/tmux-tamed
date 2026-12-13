@@ -11,6 +11,7 @@ from tests.support.tmux import TmuxServer
 
 SERVER_ENVIRONMENT = "server_environment"
 SERVER_SETTINGS = "server_settings"
+PREVIOUS_SETUP = "previous_setup"
 PLUGIN_LOAD_MAY_FAIL = "plugin_load_may_fail"
 LOADED_AT_START = "loaded_at_start"
 
@@ -22,6 +23,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{SERVER_SETTINGS}(*lines): configuration lines the class's tmux server reads before the plugin loads",
+    )
+    config.addinivalue_line(
+        "markers", f"{PREVIOUS_SETUP}: the class's tmux server loads the configuration tamed replaces, not the plugin"
     )
     config.addinivalue_line(
         "markers", f"{PLUGIN_LOAD_MAY_FAIL}: the class's tmux server keeps running when loading the plugin fails"
@@ -57,6 +61,8 @@ def loaded_already(server: TmuxServer) -> None:
 
 
 def loader_of(request: pytest.FixtureRequest) -> Callable[[TmuxServer], object]:
+    if request.node.get_closest_marker(PREVIOUS_SETUP) is not None:
+        return plugin.load_previous
     if request.node.get_closest_marker(LOADED_AT_START) is not None:
         return loaded_already
     if request.node.get_closest_marker(PLUGIN_LOAD_MAY_FAIL) is not None:

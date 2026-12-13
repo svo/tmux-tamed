@@ -37,8 +37,8 @@ def control_files(server: TmuxServer, name: str) -> tuple[Path, Path]:
     return control, server.work / f"{name}.pid"
 
 
-def command_line(server: TmuxServer, control: Path, pid_file: Path) -> str:
-    hook_command = plugin.installed(server.home, plugin.ADAPTER_COMMAND)
+def command_line(server: TmuxServer, control: Path, pid_file: Path, adapter: str = plugin.ADAPTER_COMMAND) -> str:
+    hook_command = plugin.installed(server.home, adapter)
     words = ["python3", str(FAKE_AGENT), "--control", str(control), "--pid-file", str(pid_file)]
     return shlex.join([*words, "--hook-command", str(hook_command)])
 
@@ -180,9 +180,9 @@ class FakeAgent:
         self.server.tmux("send-keys", "-t", self.pane, "fg", "Enter")
 
 
-def start_in_window(server: TmuxServer, name: str = WINDOW) -> FakeAgent:
+def start_in_window(server: TmuxServer, name: str = WINDOW, adapter: str = plugin.ADAPTER_COMMAND) -> FakeAgent:
     control, pid_file = control_files(server, name)
-    command = f"exec {command_line(server, control, pid_file)}"
+    command = f"exec {command_line(server, control, pid_file, adapter)}"
     pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, command)
     return FakeAgent.running(server, pane, control, pid_file)
 
