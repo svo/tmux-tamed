@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- The subscriptions and the approval watcher run when the core's path holds a `'`, `#`, `$` or `"`; before, the panes stopped changing state and approvals went unnoticed, with no error
+- The subscriptions and the approval watcher run when the core's path holds a `'`, `#`, `$`, `"` or `\`; before, the panes stopped changing state and approvals went unnoticed, with no error
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
 
 [Unreleased]: https://github.com/svo/tmux-tamed/commits/main

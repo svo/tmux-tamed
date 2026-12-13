@@ -125,7 +125,7 @@ class TestQuickApproval(AskedBehaviour, ApprovalBehaviour):
 
 
 @pytest.mark.loaded_through_link
-class TestApprovalThroughALinkWithQuotesAHashAndADollar(AskedBehaviour, ApprovalBehaviour):
+class TestApprovalThroughALinkWithCharactersShAndTmuxReadSpecially(AskedBehaviour, ApprovalBehaviour):
     @pytest.fixture(scope="class")
     @classmethod
     def scenario(cls, server: TmuxServer) -> Approval:

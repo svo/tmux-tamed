@@ -43,7 +43,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{LOADED_THROUGH_LINK}: the class's tmux server loads the plugin through a link to its folder whose name holds "
-        "quotes, a hash and a dollar",
+        "quotes, a hash, a dollar, a backslash and the characters of a glob pattern",
     )
 
 

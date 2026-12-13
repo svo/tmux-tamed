@@ -33,7 +33,7 @@ QUIET_SECONDS = 15
 CHECK_DELAY = 2.0
 OBSERVE_TIMEOUT = 5.0
 WATCHER_TIMEOUT = 10.0
-LINKED_FOLDER = 'it\'s #S "$HOME"'
+LINKED_FOLDER = 'it\'s #S "$HOME" \\ [a]*?'
 
 
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:

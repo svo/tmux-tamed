@@ -56,6 +56,10 @@ literal() {
     esac
 }
 
+exact_glob() {
+    printf '%s\n' "$1" | sed 's/[][*?\\]/\\&/g'
+}
+
 enabled() {
     [ "$(setting "$1" on)" != off ]
 }
@@ -114,7 +118,7 @@ menu_key=$(literal "$(setting @tamed_menu_key S)")
 
 set -- set-option -g @tamed_command "$root/scripts/tamed" \; \
     set-option -g @tamed_quiet "$quiet" \; \
-    source-file "$root/share/tamed.conf"
+    source-file "$(exact_glob "$root/share/tamed.conf")"
 
 if enabled @tamed_window_names; then
     for format in window-status-format window-status-current-format; do
