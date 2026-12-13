@@ -14,7 +14,8 @@ from tests.support.tmux import TmuxServer
 SIGNALLED_LABEL = "Container Agent"
 MARK_TIMEOUT = 10.0
 MARK_PREFIX = "@agent_"
-TITLE_FORMAT = r"\033[22;2t\033]2;tmux-agent-status %s\033\\\033[23;2t"
+TAMED_TITLE_FORMAT = r"\033[22;2t\033]2;tamed %s\033\\\033[23;2t"
+OLD_TITLE_FORMAT = r"\033[22;2t\033]2;tmux-agent-status %s\033\\\033[23;2t"
 CONSUMER_SCRIPT = plugin.ROOT / "infrastructure" / "ansible" / "roles" / "claude-code" / "files" / "tmux-agent-status"
 TREE_FORMAT = "#{E:@agent_session_tree_format}"
 WAITING_STATE = "(waiting 0m)"
@@ -31,8 +32,8 @@ def marks(server: TmuxServer, pane: str) -> tuple[str, ...]:
     return tuple(line.split(" ", 1)[0] for line in lines if line.startswith(MARK_PREFIX))
 
 
-def title_command(signal: str) -> str:
-    return f"printf '{TITLE_FORMAT}' {shlex.quote(signal)}"
+def title_command(title_format: str, signal: str) -> str:
+    return f"printf '{title_format}' {shlex.quote(signal)}"
 
 
 @dataclass(frozen=True)
@@ -54,10 +55,16 @@ class PaneState:
         )
 
 
-def signal_title(server: TmuxServer, pane: str, signal: str, settled: Callable[[], bool]) -> PaneState:
-    server.tmux("send-keys", "-t", pane, title_command(signal), "Enter")
-    server.wait_until(settled, MARK_TIMEOUT)
-    return PaneState.read(server, pane)
+@dataclass(frozen=True)
+class TitleSignals:
+    server: TmuxServer
+    pane: str
+    title_format: str
+
+    def send(self, signal: str, settled: Callable[[], bool]) -> PaneState:
+        self.server.tmux("send-keys", "-t", self.pane, title_command(self.title_format, signal), "Enter")
+        self.server.wait_until(settled, MARK_TIMEOUT)
+        return PaneState.read(self.server, self.pane)
 
 
 @dataclass(frozen=True)
@@ -66,28 +73,19 @@ class TitleProtocol:
     after_waiting: PaneState
     after_working: PaneState
     after_clear: PaneState
-    consumer_script: str
 
 
-class TestTitleProtocol:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def protocol(cls, server: TmuxServer) -> TitleProtocol:
-        pane = agent.new_shell_window(server, "typed")
-        title_before = server.display("#{pane_title}", pane)
-        after_waiting = signal_title(
-            server, pane, f"waiting {SIGNALLED_LABEL}", lambda: marked(server, pane, "@agent_waiting")
-        )
-        after_working = signal_title(server, pane, "working", lambda: marked(server, pane, "@agent_working"))
-        after_clear = signal_title(server, pane, "clear", lambda: marks(server, pane) == ())
-        script = CONSUMER_SCRIPT.read_text(encoding="utf-8")
-        return TitleProtocol(title_before, after_waiting, after_working, after_clear, script)
+def exercise_title_protocol(server: TmuxServer, title_format: str) -> TitleProtocol:
+    pane = agent.new_shell_window(server, "typed")
+    title_before = server.display("#{pane_title}", pane)
+    signals = TitleSignals(server, pane, title_format)
+    after_waiting = signals.send(f"waiting {SIGNALLED_LABEL}", lambda: marked(server, pane, "@agent_waiting"))
+    after_working = signals.send("working", lambda: marked(server, pane, "@agent_working"))
+    after_clear = signals.send("clear", lambda: marks(server, pane) == ())
+    return TitleProtocol(title_before, after_waiting, after_working, after_clear)
 
-    def test_should_type_the_bytes_the_consumer_script_writes_when_the_title_protocol_is_exercised(
-        self, protocol: TitleProtocol
-    ) -> None:
-        assert_that(protocol.consumer_script).contains(f"printf '{TITLE_FORMAT}'")
 
+class TitleProtocolBehaviour:
     def test_should_mark_the_pane_waiting_when_the_title_signals_waiting(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_waiting.waiting).matches(EPOCH)
 
@@ -111,6 +109,30 @@ class TestTitleProtocol:
 
     def test_should_restore_the_pane_title_when_the_title_signals_clear(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_clear.title).is_equal_to(protocol.title_before)
+
+
+class TestTamedTitleProtocol(TitleProtocolBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def protocol(cls, server: TmuxServer) -> TitleProtocol:
+        return exercise_title_protocol(server, TAMED_TITLE_FORMAT)
+
+
+class TestOldTitleProtocol(TitleProtocolBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def protocol(cls, server: TmuxServer) -> TitleProtocol:
+        return exercise_title_protocol(server, OLD_TITLE_FORMAT)
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def consumer_script(cls) -> str:
+        return CONSUMER_SCRIPT.read_text(encoding="utf-8")
+
+    def test_should_type_the_bytes_the_consumer_script_writes_when_the_old_prefix_is_exercised(
+        self, consumer_script: str
+    ) -> None:
+        assert_that(consumer_script).contains(f"printf '{OLD_TITLE_FORMAT}'")
 
 
 @dataclass(frozen=True)
