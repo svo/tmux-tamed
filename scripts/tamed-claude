@@ -1,6 +1,7 @@
 #!/bin/sh
 
 script=${0%-claude}
+link_limit=40
 
 usage() {
     printf 'usage: %s install [--remove PATH]... [SETTINGS]\n' "${0##*/}" >&2
@@ -14,7 +15,10 @@ refuse() {
 
 resolved() {
     path=$1
+    hops=0
     while [ -L "$path" ]; do
+        [ "$hops" -lt "$link_limit" ] || return 1
+        hops=$((hops + 1))
         target=$(readlink "$path")
         case $target in
         /*) path=$target ;;
@@ -34,7 +38,7 @@ install_hooks() {
     /*) hook=$0 ;;
     *) hook=$PWD/${0#./} ;;
     esac
-    target=$(resolved "$hook")
+    target=$(resolved "$hook") || refuse "could not follow more than $link_limit links from $hook"
     filter=$(dirname "$target")/../share/claude-code-hooks.jq
     folder=$(cd "$(dirname "$target")" 2>/dev/null && pwd) || folder=$(dirname "$target")
     core=$folder/${target##*/}
@@ -59,7 +63,9 @@ install_hooks() {
             ;;
         esac
     done
-    settings=$(resolved "${settings:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}")
+    named=${settings:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}
+    settings=$(resolved "$named") ||
+        refuse "could not follow more than $link_limit links from $named, which is left as it was"
     command -v jq >/dev/null || refuse "installing the hooks needs jq"
     input=$settings
     [ -e "$input" ] || input=/dev/null

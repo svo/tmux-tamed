@@ -50,6 +50,8 @@ QUOTED_FOLDER = "agent's tools"
 SHELL = "/bin/sh"
 HOOK_INPUT = b"{}"
 RESOLVED_CORE = str(plugin.SCRIPT)
+INSTALL_TIMEOUT = 10.0
+LOOPING_NAME = "loop.json"
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,7 @@ def run_install(place: Place, command: str, arguments: Sequence[str], cwd: Path 
         check=False,
         capture_output=True,
         encoding="utf-8",
+        timeout=INSTALL_TIMEOUT,
     )
     return Run(completed.returncode, completed.stdout, completed.stderr)
 
@@ -665,6 +668,37 @@ class TestInstallingIntoLinkedSettings:
         self, target: SettingsFile
     ) -> None:
         assert_that(target.neighbours).is_equal_to((LINKED_NAME,))
+
+
+class TestInstallingIntoSettingsThatLinkInALoop:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place) -> Installed:
+        place.settings.parent.mkdir(parents=True, exist_ok=True)
+        place.settings.symlink_to(LOOPING_NAME)
+        (place.settings.parent / LOOPING_NAME).symlink_to(SETTINGS_NAME)
+        return attempt_install(place)
+
+    def test_should_fail_when_the_settings_file_is_a_link_in_a_loop(self, installed: Installed) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_name_the_settings_file_in_the_error_when_it_is_a_link_in_a_loop(
+        self, place: Place, installed: Installed
+    ) -> None:
+        assert_that(installed.run.errors).contains(str(place.settings))
+
+    def test_should_keep_the_link_when_the_settings_file_is_a_link_in_a_loop(self, installed: Installed) -> None:
+        assert_that(installed.after.linked).is_true()
+
+    def test_should_leave_the_folder_as_it_was_when_the_settings_file_is_a_link_in_a_loop(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.neighbours).is_equal_to((LOOPING_NAME, SETTINGS_NAME))
+
+    def test_should_print_nothing_on_standard_output_when_the_settings_file_is_a_link_in_a_loop(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.output).is_empty()
 
 
 class TestInstallingWithoutAPathToRemove:
