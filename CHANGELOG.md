@@ -36,6 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The command names `tmux-agent-status` and `tmux-agent-status-claude` keep working through links to `scripts/tamed` and `scripts/tamed-claude` for this release, and go after it
 
+### Removed
+
+- The cleanup of state left by earlier versions of the setup: marks kept as window options, which `scripts/tamed` moved to their pane; the `@agent_orphans` and `@agent_now` formats and the `window-layout-changed[0]` hook that used them; and the window names kept in `@agent_name` and `@agent_auto`, which loading the configuration restored. No running server held such state any more. A server that still holds some keeps it until it restarts: marks kept as window options show on every pane of their window, a window renamed by such a version keeps that name, and the old `window-layout-changed` hook keeps running `tmux-agent-status clear`. To clear it without a restart, unset the window options with `set-option -wu` and the hook with `set-hook -gu window-layout-changed[0]`
+
 ### Fixed
 
 - The subscriptions and the approval watcher run when the core's path holds a `'`, `#`, `$`, `"` or `\`; before, the panes stopped changing state and approvals went unnoticed, with no error
