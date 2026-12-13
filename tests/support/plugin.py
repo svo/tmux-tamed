@@ -1,4 +1,5 @@
 import shlex
+import subprocess
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -6,14 +7,21 @@ from tests.support import processes
 from tests.support.tmux import SESSION, TmuxServer
 
 ROOT = Path(__file__).resolve().parents[2]
-CORE_COMMAND = "tmux-agent-status"
-ADAPTER_COMMAND = "tmux-agent-status-claude"
-SCRIPT = ROOT / CORE_COMMAND
-CONF = ROOT / "tmux-agent-status.conf"
-ADAPTER = ROOT / ADAPTER_COMMAND
-HOOK_FILTER = ROOT / "claude-code-hooks.jq"
-CORE_FILES = (SCRIPT.name, CONF.name)
-COMMANDS = (CORE_COMMAND, ADAPTER_COMMAND)
+CORE_COMMAND = "tamed"
+ADAPTER_COMMAND = "tamed-claude"
+OLD_CORE_COMMAND = "tmux-agent-status"
+OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
+ENTRY = ROOT / "tamed.tmux"
+ENTRY_COMMAND = shlex.quote(str(ENTRY))
+TMUX_QUOTE_ESCAPES = {ord(char): "\\" + char for char in '\\"$'}
+SCRIPT = ROOT / "scripts" / CORE_COMMAND
+ADAPTER = ROOT / "scripts" / ADAPTER_COMMAND
+CONF = ROOT / "share" / "tamed.conf"
+HOOK_FILTER = ROOT / "share" / "claude-code-hooks.jq"
+PREVIOUS_CONF = Path(__file__).resolve().parent / "previous" / "tmux-agent-status.conf"
+CORE_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, CONF))
+PLUGIN_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, ADAPTER, CONF, HOOK_FILTER))
+LINKS = {CORE_COMMAND: SCRIPT, ADAPTER_COMMAND: ADAPTER, OLD_CORE_COMMAND: SCRIPT, OLD_ADAPTER_COMMAND: ADAPTER}
 WATCH_HOOK = "@agent-watch"
 TITLE_HOOK = "pane-title-changed"
 WINDOW_SUFFIX = "#{E:@agent_window_suffix}"
@@ -25,6 +33,7 @@ QUIET_SECONDS = 15
 CHECK_DELAY = 2.0
 OBSERVE_TIMEOUT = 5.0
 WATCHER_TIMEOUT = 10.0
+LINKED_FOLDER = 'it\'s #S "$HOME" \\ [a]*?'
 
 
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:
@@ -32,15 +41,48 @@ def installed(home: Path, command: str = CORE_COMMAND) -> Path:
 
 
 def install(home: Path) -> None:
-    for command in COMMANDS:
+    for command, target in LINKS.items():
         link = installed(home, command)
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink():
-            link.symlink_to(ROOT / command)
+            link.symlink_to(target)
 
 
 def load(server: TmuxServer) -> None:
-    server.source(CONF)
+    server.tmux("run-shell", ENTRY_COMMAND)
+
+
+def run_shell_word(path: Path) -> str:
+    return shlex.quote(str(path)).replace("#", "##")
+
+
+def linked_root(server: TmuxServer) -> Path:
+    return server.work / LINKED_FOLDER
+
+
+def through_link(server: TmuxServer, path: Path) -> Path:
+    return linked_root(server) / path.relative_to(ROOT)
+
+
+def load_through_link(server: TmuxServer) -> None:
+    linked_root(server).symlink_to(ROOT, target_is_directory=True)
+    server.tmux("run-shell", run_shell_word(through_link(server, ENTRY)))
+
+
+def configuration_line() -> str:
+    return f'run-shell "{ENTRY_COMMAND.translate(TMUX_QUOTE_ESCAPES)}"'
+
+
+def try_load(server: TmuxServer) -> subprocess.CompletedProcess[str]:
+    return server.run("run-shell", ENTRY_COMMAND, check=False)
+
+
+def load_previous(server: TmuxServer) -> None:
+    server.source(PREVIOUS_CONF)
+
+
+def run_entry(environment: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(ENTRY)], env=dict(environment), check=False, capture_output=True, encoding="utf-8")
 
 
 def shell_command(server: TmuxServer, arguments: Iterable[str], pane: str | None) -> str:
@@ -78,8 +120,38 @@ def watch_hooks(server: TmuxServer, session: str = SESSION) -> int:
     return server.tmux("show-hooks", "-t", session, "-F", "#{option_name}").split().count(WATCH_HOOK)
 
 
+def subscriptions(server: TmuxServer, session: str = SESSION) -> list[str]:
+    lines = server.tmux("show-hooks", "-B", "-t", session).splitlines()
+    return [line for line in lines if line.startswith(f"{WATCH_HOOK}:")]
+
+
+def subscription_command(server: TmuxServer, session: str = SESSION) -> str:
+    lines = server.tmux("show-hooks", "-t", session).splitlines()
+    return "\n".join(line for line in lines if line.startswith(f"{WATCH_HOOK} "))
+
+
+def old_core_paths(server: TmuxServer) -> tuple[Path, ...]:
+    return (installed(Path("~"), OLD_CORE_COMMAND), installed(server.home, OLD_CORE_COMMAND))
+
+
+def core_paths(server: TmuxServer) -> tuple[Path, ...]:
+    return (installed(server.home), installed(server.home, OLD_CORE_COMMAND), SCRIPT, through_link(server, SCRIPT))
+
+
+def job_parents(server: TmuxServer) -> tuple[int, ...]:
+    server_pid = int(server.display("#{pid}"))
+    return (server_pid, *processes.children_of(server_pid))
+
+
+def pids_running_as(server: TmuxServer, paths: Iterable[Path], subcommand: str) -> list[int]:
+    parents = job_parents(server)
+    return [
+        pid for path in paths for pid in processes.pids_matching(processes.literal(f"{path} {subcommand}"), parents)
+    ]
+
+
 def pids_running(server: TmuxServer, subcommand: str) -> list[int]:
-    return processes.pids_matching(f"{installed(server.home)} {subcommand}")
+    return pids_running_as(server, core_paths(server), subcommand)
 
 
 def watcher_pids(server: TmuxServer) -> list[int]:

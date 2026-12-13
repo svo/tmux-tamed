@@ -1,14 +1,28 @@
 import re
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from itertools import groupby
 from pathlib import Path
 
+import pytest
 from assertpy import assert_that
 
-from tests.support import plugin
+from tests.support import plugin, source
 
 ROOT = plugin.ROOT
+README = ROOT / "README.md"
+TABLE_LINE = re.compile(r"^\|.*\|$")
+CELL_BORDER = re.compile(r"(?<!\\)\|")
+CODE_SPAN = re.compile(r"`([^`]+)`")
+TABLE_BODY = 2
+DOCUMENTED: dict[str, tuple[tuple[str, ...], Callable[[], list[str]]]] = {
+    "command": (("Command", "Run by", "Effect"), source.commands),
+    "option": (("Option", "Default", "Effect"), source.options),
+    "format": (("Format", "Shows"), source.formats),
+    "pane option": (("Pane option", "Holds"), source.pane_options),
+    "hook event": (("Event", "Matcher", "Command"), source.hook_events),
+}
 SKILLS = ".claude/skills/"
 POSIX_SHEBANG = "#!/bin/sh"
 SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
@@ -16,6 +30,7 @@ COMMENT_MARKERS = ("#",)
 HCL_COMMENT_MARKERS = ("#", "//")
 EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
+INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
 
 
 def git(*arguments: str) -> str:
@@ -73,6 +88,37 @@ def comment_lines(name: str, text: str) -> list[str]:
     return [f"{name}:{number}" for number, line in enumerate(text.splitlines(), 1) if is_comment(line, number, markers)]
 
 
+def is_table_line(line: str) -> bool:
+    return TABLE_LINE.match(line) is not None
+
+
+def cells(line: str) -> tuple[str, ...]:
+    return tuple(cell.strip() for cell in CELL_BORDER.split(line[1:-1]))
+
+
+def tables(markdown: str) -> Iterator[list[tuple[str, ...]]]:
+    for is_table, lines in groupby(markdown.splitlines(), is_table_line):
+        if is_table:
+            yield [cells(line) for line in lines]
+
+
+def table_headed(header: tuple[str, ...]) -> list[tuple[str, ...]]:
+    found = [rows for rows in tables(README.read_text(encoding="utf-8")) if rows[0] == header]
+    if len(found) != 1:
+        raise ValueError(f"{README.name} needs one table headed {' | '.join(header)}, found {len(found)}")
+    return found[0][TABLE_BODY:]
+
+
+def documented(kind: str) -> set[str]:
+    header, _ = DOCUMENTED[kind]
+    return {span.split()[0] for row in table_headed(header) for span in CODE_SPAN.findall(row[0])}
+
+
+def defined(kind: str) -> set[str]:
+    _, items = DOCUMENTED[kind]
+    return set(items())
+
+
 def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
     mentions = [name for name in plugin.CORE_FILES if "claude" in (ROOT / name).read_text().lower()]
 
@@ -106,3 +152,33 @@ def test_should_mention_no_machine_path_when_a_file_is_tracked() -> None:
     offenders = [name for name, text in outside_skills() if any(marker in text for marker in MACHINE_PATHS)]
 
     assert_that(offenders).is_empty()
+
+
+def test_should_name_no_install_path_when_a_file_belongs_to_the_plugin() -> None:
+    offenders = [
+        name
+        for name in plugin.PLUGIN_FILES
+        if any(marker in (ROOT / name).read_text(encoding="utf-8") for marker in INSTALL_PATHS)
+    ]
+
+    assert_that(offenders).is_empty()
+
+
+@pytest.mark.parametrize("kind", DOCUMENTED)
+def test_should_name_every_item_the_source_defines_when_the_readme_lists_a_kind(kind: str) -> None:
+    missing = sorted(defined(kind) - documented(kind))
+
+    assert_that(missing).described_as(f"{kind}s the README does not name").is_empty()
+
+
+@pytest.mark.parametrize("kind", DOCUMENTED)
+def test_should_name_only_items_the_source_defines_when_the_readme_lists_a_kind(kind: str) -> None:
+    unknown = sorted(documented(kind) - defined(kind))
+
+    assert_that(unknown).described_as(f"{kind}s the README names but the source does not define").is_empty()
+
+
+def test_should_show_the_usage_of_the_install_command_when_the_readme_explains_the_hooks() -> None:
+    usage = f"{plugin.ADAPTER_COMMAND} {source.adapter_usage()}"
+
+    assert_that(README.read_text(encoding="utf-8")).contains(usage)

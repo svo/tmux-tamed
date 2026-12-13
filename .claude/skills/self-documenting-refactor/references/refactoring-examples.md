@@ -90,8 +90,9 @@ $(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty} #{@agent_command}')
 EOF
     [ -n "$tty" ] && [ -n "$command" ] &&
         ps -o pid=,pgid=,stat=,ucomm= -t "${tty#/dev/}" |
-        awk -v command="$command" '
-            $1 == $2 && $3 ~ /^T/ && index($4, command) == 1 { pid = $1; found++ }
+        awk -v command="$command" -v cut=15 '
+            function starts(text, prefix) { return index(text, prefix) == 1 }
+            $1 == $2 && $3 ~ /^T/ && (starts($4, command) || (length($4) >= cut && starts(command, $4))) { pid = $1; found++ }
             END { if (found != 1) exit 1; print pid }
         '
 }
@@ -99,7 +100,8 @@ EOF
 
 **Why This Works:**
 - `if pid=$(stopped); then park "$pid"; else forget; fi` reads as the rule it implements
-- The awk condition spells out the three facts that make a process the stopped agent: it leads its process group, its state starts with `T`, its name starts with the recorded command
+- The awk condition spells out the three facts that make a process the stopped agent: it leads its process group, its state starts with `T`, and its name and the recorded command start the same way, whichever of the two the system cut
+- `starts` names the prefix test that `index(...) == 1` hides, and `cut` names the length at which `ps` may have cut the name
 
 **What This Replaces:** a comment explaining how Ctrl-Z differs from an exit. That explanation lives in the commit message and in `.claude/CLAUDE.md`.
 

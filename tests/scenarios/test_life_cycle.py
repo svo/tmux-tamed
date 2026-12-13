@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code
+from tests.support import agent, claude_code, tmux
 from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE
 from tests.support.screen import STATUS_TIMEOUT, Screen
@@ -136,6 +136,38 @@ class TestLifeCycleOtherWindow(LifeCycleBehaviour):
         return run_life_cycle(screen, fake, 1)
 
     def test_should_ring_a_bell_when_the_agent_stops_in_a_window_the_client_does_not_show(
+        self, life_cycle: LifeCycle
+    ) -> None:
+        assert_that(life_cycle.stopped.bells).is_equal_to(1)
+
+
+@pytest.mark.server_without(*tmux.MACOS_ONLY_COMMANDS)
+class TestLifeCycleSeenWithoutLsappinfo(LifeCycleBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def life_cycle(cls, server: TmuxServer, screen: Screen) -> LifeCycle:
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        return run_life_cycle(screen, fake, 0)
+
+    def test_should_find_no_lsappinfo_when_the_server_leaves_out_the_macos_only_commands(
+        self, server: TmuxServer
+    ) -> None:
+        assert_that(server.finds("lsappinfo")).is_false()
+
+    def test_should_ring_no_bell_when_the_agent_stops_on_screen_without_lsappinfo(self, life_cycle: LifeCycle) -> None:
+        assert_that(life_cycle.stopped.bells).is_equal_to(0)
+
+
+@pytest.mark.server_without(*tmux.MACOS_ONLY_COMMANDS)
+class TestLifeCycleOtherWindowWithoutLsappinfo(LifeCycleBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def life_cycle(cls, server: TmuxServer, screen: Screen) -> LifeCycle:
+        fake = agent.start_in_window(server, WINDOW)
+        return run_life_cycle(screen, fake, 1)
+
+    def test_should_ring_a_bell_when_the_agent_stops_in_a_window_the_client_does_not_show_without_lsappinfo(
         self, life_cycle: LifeCycle
     ) -> None:
         assert_that(life_cycle.stopped.bells).is_equal_to(1)

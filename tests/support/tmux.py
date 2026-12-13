@@ -5,16 +5,23 @@ import secrets
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 
 TMUX = shutil.which("tmux")
 MINIMUM_VERSION = (3, 8)
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 STUBS = Path(__file__).resolve().parent / "stubs"
+RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
+VERSION_VARIABLE = "FAKE_TMUX_VERSION"
+FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
+CALLS_VARIABLE = "FAKE_TMUX_CALLS"
+ATTACHED_VARIABLE = "FAKE_TMUX_ATTACHED"
+REAL_TMUX_VARIABLE = "FAKE_TMUX_REAL"
+MACOS_ONLY_COMMANDS = ("lsappinfo", "sysctl")
 DEFAULT_SHELL = "set -g default-shell /bin/sh"
 SESSION = "main"
 WIDTH = "200"
@@ -50,6 +57,46 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 10.0, interval: f
         time.sleep(interval)
 
 
+def recording_path() -> str:
+    return os.pathsep.join([str(RECORDING), os.environ["PATH"]])
+
+
+def recording_environment(
+    calls: Path, version: str, format_version: str | None = None, attached: int = 0
+) -> dict[str, str]:
+    environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
+    environment["PATH"] = recording_path()
+    environment[VERSION_VARIABLE] = version
+    environment[CALLS_VARIABLE] = str(calls)
+    environment[ATTACHED_VARIABLE] = str(attached)
+    if format_version is not None:
+        environment[FORMAT_VERSION_VARIABLE] = format_version
+    return environment
+
+
+def reporting_environment(version: str) -> dict[str, str]:
+    return {"PATH": recording_path(), VERSION_VARIABLE: version, REAL_TMUX_VARIABLE: TMUX or ""}
+
+
+def provides(directory: str, commands: Collection[str]) -> bool:
+    return any(shutil.which(command, path=directory) for command in commands)
+
+
+def mirror_without(directory: str, commands: Collection[str], mirror: Path) -> str:
+    mirror.mkdir(parents=True)
+    for entry in os.scandir(directory):
+        if entry.name not in commands:
+            (mirror / entry.name).symlink_to(entry.path)
+    return str(mirror)
+
+
+def path_without(directories: Sequence[str], commands: Collection[str], mirrors: Path) -> list[str]:
+    return [
+        mirror_without(directory, commands, mirrors / str(index)) if provides(directory, commands) else directory
+        for index, directory in enumerate(directories)
+    ]
+
+
 def display_arguments(fmt: str, target: str | None) -> list[str]:
     arguments = ["display-message", "-p"]
     if target is not None:
@@ -57,11 +104,18 @@ def display_arguments(fmt: str, target: str | None) -> list[str]:
     return [*arguments, fmt]
 
 
+def argument(word: str) -> str:
+    return word.removesuffix(";") + "\\;" if word.endswith(";") else word
+
+
 class TmuxServer:
-    def __init__(self, work: Path, home: Path, variables: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self, work: Path, home: Path, variables: Mapping[str, str] | None = None, missing: Collection[str] = ()
+    ) -> None:
         self.executable = require_tmux()
         self.work = work
         self.home = home
+        self.missing = tuple(missing)
         self.sockets = work / "sockets"
         self.sockets.mkdir(parents=True, exist_ok=True)
         self.name = f"tamed-{secrets.token_hex(4)}"
@@ -73,7 +127,8 @@ class TmuxServer:
         environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
         environment["HOME"] = str(self.home)
         environment["TMUX_TMPDIR"] = str(self.sockets)
-        environment["PATH"] = os.pathsep.join([str(STUBS), str(self.home / ".local" / "bin"), os.environ["PATH"]])
+        directories = [str(STUBS), str(self.home / ".local" / "bin"), *os.environ["PATH"].split(os.pathsep)]
+        environment["PATH"] = os.pathsep.join(path_without(directories, self.missing, self.work / "path"))
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
@@ -88,11 +143,11 @@ class TmuxServer:
             arguments.append(command)
         self.tmux(*arguments)
 
-    def run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+    def run(self, *arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [self.executable, "-L", self.name, *arguments],
             env=self.environment,
-            check=True,
+            check=check,
             capture_output=True,
             encoding="utf-8",
         )
@@ -109,8 +164,38 @@ class TmuxServer:
     def source(self, path: Path) -> None:
         self.tmux("source-file", str(path))
 
+    def global_option(self, name: str) -> str:
+        return self.run("show-options", "-g", "-v", name).stdout.removesuffix("\n")
+
+    def binding(self, key: str) -> str:
+        try:
+            return self.tmux("list-keys", "-T", "prefix", argument(key))
+        except subprocess.CalledProcessError:
+            return ""
+
+    def bindings(self) -> str:
+        return self.tmux("list-keys", "-T", "prefix")
+
+    def default_option(self, name: str) -> str:
+        bare = TmuxServer(self.work, self.home)
+        output = bare.run("-f", os.devnull, "start-server", ";", "show-options", "-g", "-v", name).stdout
+        return output.removesuffix("\n")
+
     def wait_until(self, predicate: Callable[[], bool], timeout: float = 10.0, interval: float = 0.1) -> bool:
         return wait_until(predicate, timeout, interval)
+
+    def control_output(self, until: str, timeout: float = 10.0) -> str:
+        log = self.work / f"{self.name}.control"
+        arguments = [self.executable, "-L", self.name, "-C", "attach-session"]
+        with log.open("w", encoding="utf-8") as output, subprocess.Popen(
+            arguments, env=self.environment, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT
+        ) as client:
+            self.wait_until(lambda: until in log.read_text(encoding="utf-8"), timeout)
+            client.communicate(timeout=timeout)
+        return log.read_text(encoding="utf-8")
+
+    def finds(self, command: str) -> bool:
+        return shutil.which(command, path=self.environment["PATH"]) is not None
 
     def fire_count(self, hook: str, *scope: str) -> int:
         lines = self.tmux("show-hooks", *scope, "-F", FIRE_COUNTS).splitlines()

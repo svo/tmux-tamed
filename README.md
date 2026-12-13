@@ -8,7 +8,266 @@
 
 tamed marks the panes where coding agents such as Claude Code are working or waiting, and shows the marks in the status line, window names, trees and a sessions menu. It needs tmux 3.8 or later and runs on macOS and Linux.
 
-## Prerequisites
+## What tamed Shows
+
+An agent's pane is either working or waiting for you. The agent's hooks tell tamed which, and tamed notices by itself when a working agent goes quiet, exits or is stopped with Ctrl-Z.
+
+- **Status line**: `status-right` starts with ` waiting: <sessions> ` in black on orange, naming every session with a waiting agent, followed by `<n> working`
+- **Window names**: a window with a waiting agent shows ` (<title> waiting...)` after its name, or ` (2 waiting...)` when two of its panes wait
+- **Trees** on `prefix s` and `prefix w`: every pane shows its agent's state and age, such as `(waiting 3m)` or `(working 1h05m)`, every window the titles of its waiting agents, and every session is orange while an agent in it waits and green while one works
+- **Sessions menu** on `prefix S`: the sessions with waiting agents first, longest waiting first, then those with working agents, then the rest; picking one switches to it, onto the pane of its agent
+- **Next waiting agent** on `prefix a`: goes through the waiting agents in the order they started waiting, skipping the current pane. From a pane that is not waiting it goes to the agent that has waited longest, from a waiting one to the agent that started waiting after it, and from the newest back to the longest waiting. With no other agent waiting, it says `No other agents waiting`
+- **Messages and bells**: when an agent's hook says it is waiting, every client shows `<label> waiting: <session> › <window>` for five seconds, followed by ` › <title>` when the window has more than one pane, and rings its terminal's bell. A client that is already looking at the pane gets no bell: it shows the pane's window, the pane is not hidden behind a zoomed pane, and on macOS its terminal is the frontmost application. An agent that has just started, or that went quiet, is marked waiting without a message or a bell
+
+## Requirements
+
+- `tmux`: 3.8 or later
+- macOS or Linux, with `/bin/sh`, `ps`, `sed`, `awk` and `date` as the system provides them
+- `jq`: 1.6 or later, for the Claude Code hooks
+
+## Installation
+
+### With TPM
+
+Add tamed to the plugins in `~/.tmux.conf`, with any options before TPM's `run` line:
+
+```
+set -g @plugin 'svo/tmux-tamed'
+```
+
+Then press `prefix I` to fetch and load it.
+
+### Without TPM
+
+Clone the repository into any folder:
+
+```bash
+git clone https://github.com/svo/tmux-tamed ~/.tmux/plugins/tmux-tamed
+```
+
+and run its entry point from `~/.tmux.conf`, after any options:
+
+```
+run-shell ~/.tmux/plugins/tmux-tamed/tamed.tmux
+```
+
+tamed finds its own folder, so its hooks and keys work wherever it is. Sourcing `~/.tmux.conf` again adds nothing twice. On a tmux server older than 3.8, tamed changes nothing and shows `tamed needs tmux 3.8 or later, found tmux <version>`. When it loads as the server starts, before any client is attached, the message waits up to a minute for the first client. The version is the running server's, so after upgrading tmux, restart the server with `tmux kill-server` before tamed can load.
+
+### The Claude Code Hooks
+
+```
+tamed-claude install [--remove PATH]... [SETTINGS]
+```
+
+merges one hook per event into Claude Code's settings, `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json` unless `SETTINGS` names another file:
+
+```bash
+~/.tmux/plugins/tmux-tamed/scripts/tamed-claude install
+```
+
+- Other hooks and settings stay as they are. The hooks of an earlier install through the same path are replaced, and so are those of an install through the plugin's folder when you install through a link to it
+- A missing file is created, with its folder
+- The hooks run the `tamed` next to the path you ran `tamed-claude` as, the name without `-claude`. When that is not an executable file, or is `tamed-claude` itself through a link or a copy, or the name does not end in `-claude`, it changes nothing and exits with an error, since the hooks would fail where nobody sees them
+- When the hooks are already there, it says so and leaves the file untouched
+- It writes a temporary file next to the settings and moves it into place, keeping the file's mode; when the settings are not valid JSON, hold more than one JSON value, or lie behind more than 40 links, as a loop of links does, it changes nothing and exits with an error. It never leaves the file empty
+- `--remove PATH` also removes every hook whose command contains `PATH`, such as the hooks of an earlier name (see [Upgrading from tmux-agent-status](#upgrading-from-tmux-agent-status))
+
+The hooks call `tamed-claude` by the path you ran it as, quoted when that path has spaces or other characters the shell would split or expand. To keep them working when the plugin's folder changes, link both commands into a folder of your own and install through the link; `tamed-claude` runs the `tamed` next to it, and the install replaces the hooks you installed through the plugin's folder:
+
+```bash
+ln -s ~/.tmux/plugins/tmux-tamed/scripts/tamed ~/.local/bin/tamed
+ln -s ~/.tmux/plugins/tmux-tamed/scripts/tamed-claude ~/.local/bin/tamed-claude
+~/.local/bin/tamed-claude install
+```
+
+The other way round, an install through the plugin's folder cannot tell which links lead to it, so it keeps the hooks you installed through a link; name the link to replace them:
+
+```bash
+~/.tmux/plugins/tmux-tamed/scripts/tamed-claude install --remove ~/.local/bin/tamed
+```
+
+| Event | Matcher | Command |
+| --- | --- | --- |
+| `SessionStart` | `startup\|resume\|clear` | `ready 'Claude Code'` |
+| `UserPromptSubmit` | | `working` |
+| `PreToolUse` | `AskUserQuestion\|ExitPlanMode` | `waiting 'Claude Code'` |
+| `PermissionRequest` | | `asking 'Claude Code' 2 'esc to interrupt'` |
+| `PostToolBatch` | | `working` |
+| `Notification` | `permission_prompt\|idle_prompt\|elicitation_dialog\|elicitation_url_dialog` | `waiting 'Claude Code'` |
+| `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
+| `SessionEnd` | | `clear` |
+
+Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume`.
+
+## Options
+
+tamed reads its options when `tamed.tmux` runs, so set them before it loads:
+
+```
+set -g @tamed_quiet 30
+set -g @tamed_next_key N
+set -g @tamed_trees off
+```
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `@tamed_quiet` | `15` | Seconds without output after which a working agent counts as waiting; a change acts at once. Anything but a positive whole number without a leading zero counts as `15`, and tamed writes back the value it uses when it loads |
+| `@tamed_next_key` | `a` | Prefix key for the next waiting agent; empty binds no key |
+| `@tamed_menu_key` | `S` | Prefix key for the sessions menu; empty binds no key |
+| `@tamed_trees` | `on` | `off` leaves `s` and `w` as they are instead of binding them to the trees with agent states |
+| `@tamed_status` | `on` | `off` leaves `status-right` and `status-right-length` as they are |
+| `@tamed_window_names` | `on` | `off` leaves `window-status-format` and `window-status-current-format` as they are |
+| `@tamed_tree_pane_prefix` | empty | A format shown in front of every pane in the trees |
+| `@tamed_tree_window_prefix` | empty | A format shown in front of every window in the trees |
+| `@tamed_tree_session_prefix` | empty | A format shown in front of every session in the trees |
+| `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
+
+Turning a part off or emptying a key never unbinds or resets anything you set yourself. A changed key takes effect the next time tamed loads; the key it bound before stays bound until the server restarts or you unbind it. A key tmux does not know, such as `Ctrl-s` for `C-s`, binds nothing: the rest of tamed still loads, and tmux's messages (`prefix ~`) name the key.
+
+### Keys
+
+| Key | Opens | Option |
+| --- | --- | --- |
+| `prefix a` | The next waiting agent | `@tamed_next_key` |
+| `prefix S` | The session tree with the sessions menu over it | `@tamed_menu_key` |
+| `prefix s` | The session tree with agent states | `@tamed_trees` |
+| `prefix w` | The window tree with agent states | `@tamed_trees` |
+
+`prefix ?` lists them with a note each.
+
+### What tamed Adds to Your Formats
+
+- `status-right` gets `#{E:@agent_status_right}` in front, unless it already names `@agent_status_right` or `@agent_session_waiting`. `status-right-length` grows to 120 when it is shorter and never shrinks
+- `window-status-format` and `window-status-current-format` get `#{E:@agent_window_suffix}` right after their first `#W` or `#{window_name}`, or at the end when they have neither, unless they already contain it
+
+To place tamed's parts yourself, put `#{E:@agent_status_right}` and `#{E:@agent_window_suffix}` where you want them before tamed loads, and it leaves them there. The [formats](#formats) below build other layouts.
+
+## For Adapters and Other Tools
+
+tamed's core names no agent. An adapter tells it what an agent is doing by running its commands from the agent's hooks; `scripts/tamed-claude` and `share/claude-code-hooks.jq` are the adapter for Claude Code. The commands, the title protocol, the pane options and the formats below are the contract: they change only with a way for existing users to keep working, noted in [`CHANGELOG.md`](CHANGELOG.md).
+
+### Commands
+
+Commands run as `tamed <command>`, which is `scripts/tamed`. They act on the pane in `TMUX_PANE`, need `TMUX` and, except for `watch` and `check`, `TMUX_PANE`, and print nothing.
+
+| Command | Run by | Effect |
+| --- | --- | --- |
+| `waiting [label]` | the agent's hooks | Marks the pane waiting, keeping an earlier waiting time. When the pane starts waiting, it shows the message and rings the bell described above. The label, `Agent` by default, names the agent in the message |
+| `asking <label> <depth> <pattern>` | the agent's hooks | Does what `waiting` does, then watches the pane for the request to be answered |
+| `working` | the agent's hooks | Marks the pane working, keeping an earlier start time |
+| `ready [label]` | the agent's hooks | Forgets the pane, then marks it waiting without a message or a bell |
+| `clear` | the agent's hooks | Forgets the pane |
+| `watch [session]` | `tamed.tmux` and the `session-created` hook | Subscribes the session, or every session, to the state of its panes, so that every change runs `observe`; without a session it also runs `check` two seconds later |
+| `check [session]` | `watch` and tmux's hooks when windows are linked, unlinked or swapped | Runs `observe` for every marked pane of the session, or of the server |
+| `observe <value>` | the subscriptions, `check` and the `pane-moved` hook | Acts on a pane's state: forgets a pane whose agent has gone, parks the marks of an agent stopped with Ctrl-Z and restores them with their times when it is back in front, and marks a working pane that has been quiet for `@tamed_quiet` seconds waiting from its last output, without a message or a bell |
+| `answered <token>` | `asking` | The watcher `asking` starts; not for adapters |
+| `next <client>` | the next key | Switches the client to the next waiting agent |
+| `sessions <client>` | the menu key | Opens the sessions menu on the client |
+
+### An Agent's Life
+
+| When the agent | Run |
+| --- | --- |
+| starts, or clears or resumes its conversation | `ready <label>` |
+| receives a prompt | `working` |
+| asks a question or presents a plan | `waiting <label>` |
+| asks for permission | `asking <label> <depth> <pattern>` |
+| carries on after its tools have run | `working` |
+| needs attention, finishes its turn or fails | `waiting <label>` |
+| ends its session | `clear` |
+
+tamed handles the rest itself: a working agent that prints nothing for `@tamed_quiet` seconds counts as waiting, an agent that exits or is killed is forgotten, and one stopped with Ctrl-Z keeps its marks out of sight until `fg` brings it back. On macOS, an agent that was quiet across a sleep gets the full quiet period after the wake.
+
+### Depth and Pattern
+
+Agents often run no hook when a request is approved, and Claude Code runs none. `asking <label> <depth> <pattern>` therefore starts a watcher. While the pane waits on that request, the watcher looks at it every second for the first minute and every five seconds after that. Each time, it takes the last `depth` lines of the pane, counted up from the last line that is not blank, and when one of them matches `pattern`, an extended regular expression as the system's `awk` reads it, it runs `working`. Keep to what every `awk` reads alike: the `awk` of Debian 12, mawk 1.3.4 20200120, takes the braces of an interval expression such as `{3}` as plain characters, so a pattern with one matches on macOS and never on Debian.
+
+Choose a pattern the agent shows only while it works and hides while it asks. The Claude Code adapter uses a depth of `2` and `esc to interrupt`, which Claude Code's footer shows while it is busy. The watcher stops once the pane no longer waits, or when a newer `asking` takes over. A depth of `0` or an empty pattern makes `asking` the same as `waiting`.
+
+### The Title Protocol
+
+A process that cannot run tamed's commands, such as an agent inside a container, can set its pane's title instead. A title of `tamed waiting <label>`, `tamed working` or `tamed clear` runs that command for the pane; the label is letters, digits and spaces. The old prefix works the same, as `tmux-agent-status waiting <label>`, `tmux-agent-status working` and `tmux-agent-status clear`, and stays accepted with no end date.
+
+Saving the title before and restoring it afterwards gives the pane its own title back:
+
+```bash
+printf '\033[22;2t\033]2;tamed waiting %s\033\\\033[23;2t' 'Container Agent'
+```
+
+### Pane Options
+
+Read them with `tmux display-message -p -t <pane> '#{@agent_waiting}'`.
+
+| Pane option | Holds |
+| --- | --- |
+| `@agent_waiting` | Epoch seconds since the pane has been waiting; only one of `@agent_waiting` and `@agent_working` is set |
+| `@agent_working` | Epoch seconds since the pane has been working |
+| `@agent_label` | Who is waiting, such as `Claude Code` |
+| `@agent_title` | The agent's title without its leading symbol |
+| `@agent_command` | The pane's command when it was marked; a shell in front instead means the agent has gone |
+| `@agent_asking` | `<token> <depth> <pattern>` while the watcher of `asking` runs |
+| `@agent_suspended` | `<pid> <working\|waiting> <since> [label]` while the agent is stopped with Ctrl-Z |
+| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation |
+
+### Formats
+
+Global options to expand with `#{E:...}`, as in `#{E:@agent_window_suffix}`.
+
+| Format | Shows |
+| --- | --- |
+| `@agent_status_right` | tamed's part of `status-right`: the sessions with waiting agents and the number of working ones |
+| `@agent_window_suffix` | ` (<title> waiting...)`, or ` (<n> waiting...)` when several panes of the window wait; tamed puts it after window names |
+| `@agent_session_waiting` | Not empty when the session has a waiting agent |
+| `@agent_session_working` | Not empty when the session has a working agent |
+| `@agent_window_waiting` | The number of waiting agents in the window |
+| `@agent_working_count` | The number of working agents on the server, counting a window that several sessions share once |
+| `@agent_minutes` | Whole minutes since the pane started waiting or working |
+| `@agent_age` | Those minutes as `5m` or `1h05m` |
+| `@agent_tree_state` | ` (waiting <age>)` or ` (working <age>)` for the pane |
+| `@agent_tree_waiting` | ` (<title> waiting <age>)` for a waiting pane |
+| `@agent_tree_working` | ` (<title> working <age>)` for a working pane |
+| `@agent_session_tree_format` | The format of tamed's trees, for `choose-tree -F '#{E:@agent_session_tree_format}'` |
+
+## Linux
+
+tamed behaves the same on Linux, apart from two checks that ask macOS and the `awk` that reads `asking`'s pattern. For the checks, tamed looks for the commands rather than at the system, so the same holds wherever they are missing:
+
+- Without `lsappinfo`, a client that shows the pane's window counts as looking at the pane, so it gets no bell even when its terminal is in the background
+- Without `sysctl -n kern.waketime`, there is no wake to account for: a working agent that printed nothing across a sleep counts as waiting soon after the wake, instead of getting the full quiet period
+
+The approval watcher matches `asking`'s pattern with the system's `awk`. On Debian 12 that is mawk 1.3.4 20200120, which reads no interval expressions such as `{3}`, so a pattern without them is the one that works the same everywhere (see [Depth and Pattern](#depth-and-pattern)).
+
+## Known Limitations
+
+- After a denied request, the watcher keeps checking until the next prompt or tool batch, or until the agent exits
+- A second Claude Code started in the same shell while one is suspended takes over the suspended one's marks
+- `esc to interrupt` is Claude Code's footer text; if Claude Code changes it, the pattern in `share/claude-code-hooks.jq` changes with it
+- Not ringing the bell for a pane on screen relies on macOS `lsappinfo`; on Linux, a client that shows the pane counts as looking at it
+- tamed sets the global `pane-title-changed` hook, which replaces any `pane-title-changed` hooks set before it loads; its other hooks use index 42 and leave yours alone
+
+## Upgrading from tmux-agent-status
+
+tamed grew out of a configuration with the commands `tmux-agent-status` and `tmux-agent-status-claude` in `~/.local/bin` and the settings of `tmux-agent-status.conf` in `~/.tmux.conf`. A setup wrote those settings there as a block between `# BEGIN ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS` and `# END ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS`; a configuration made by hand may source the file instead. To move to tamed:
+
+1. Remove those settings from `~/.tmux.conf`, the whole block or the line that sources `tmux-agent-status.conf`, and stop whatever wrote the block from writing it again. Load tamed through TPM or `run-shell` instead, and reload. On a running server tamed replaces the old configuration's hooks and subscriptions and keeps the marks
+2. Install the hooks under the new name, through the links described in [The Claude Code Hooks](#the-claude-code-hooks), and remove the old ones. `--remove` matches any part of a command, so the old core's path also removes the hooks that call `tmux-agent-status-claude`; give the path as your settings spell it:
+
+   ```bash
+   ~/.local/bin/tamed-claude install --remove ~/.local/bin/tmux-agent-status
+   ```
+
+3. Point the old names at the new commands, for anything else that still calls them. They keep working through links for this release:
+
+   ```bash
+   ln -sf ~/.tmux/plugins/tmux-tamed/scripts/tamed ~/.local/bin/tmux-agent-status
+   ln -sf ~/.tmux/plugins/tmux-tamed/scripts/tamed-claude ~/.local/bin/tmux-agent-status-claude
+   ```
+
+Containers that set titles with the `tmux-agent-status` prefix need no change. See [`CHANGELOG.md`](CHANGELOG.md) for everything that changed.
+
+## Development
+
+### Prerequisites
 
 - `tmux`: 3.8
 - `docker`: 29 (any engine, for example colima)
@@ -16,9 +275,7 @@ tamed marks the panes where coding agents such as Claude Code are working or wai
 - `ansible`: 2.21 (`ansible-core` with `community.general`), for provisioning the development box
 - `packer`: 1.16, only for building the images by hand
 
-## Quick Start
-
-For development:
+### Quick Start
 
 ```bash
 vagrant up
@@ -27,8 +284,6 @@ bin/test
 ```
 
 The box has every tool `bin/test` needs. On the host, `./test.sh` runs the same gate in the builder image and needs only Docker.
-
-## Usage
 
 ### Run the Quality Gate
 

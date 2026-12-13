@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from assertpy import assert_that
@@ -48,8 +49,8 @@ class Denial(Requested):
     status_after: str
 
 
-def start_busy_agent(server: TmuxServer) -> FakeAgent:
-    fake = agent.start_in_window(server, WINDOW)
+def start_busy_agent(server: TmuxServer, adapter: Path | None = None) -> FakeAgent:
+    fake = agent.start_in_window(server, WINDOW, adapter)
     claude_code.start_session(fake)
     claude_code.prompt(fake)
     fake.busy()
@@ -118,6 +119,17 @@ class TestQuickApproval(AskedBehaviour, ApprovalBehaviour):
     @classmethod
     def scenario(cls, server: TmuxServer) -> Approval:
         fake = start_busy_agent(server)
+        asked = open_dialog(fake)
+        fake.busy()
+        return Approval(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT))
+
+
+@pytest.mark.loaded_through_link
+class TestApprovalThroughALinkWithCharactersShAndTmuxReadSpecially(AskedBehaviour, ApprovalBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Approval:
+        fake = start_busy_agent(server, plugin.through_link(server, plugin.ADAPTER))
         asked = open_dialog(fake)
         fake.busy()
         return Approval(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT))
