@@ -82,7 +82,13 @@ Running `./test.sh` needs only Docker.
 ./test.sh
 ```
 
-On macOS, `bin/test` also runs directly, given tmux, shellcheck, shfmt, jq, ansible, ansible-lint and tox (all in Homebrew). It is the only way to exercise the macOS-only parts (`lsappinfo`, the wake check, BSD `ps`, `sed` and `date`), so run it as well when you touch them:
+On macOS, `bin/test` also runs directly, given tmux, shellcheck, shfmt, jq, ansible-lint and tox (all in Homebrew) and the `community.general` collection that the playbooks use. Homebrew's ansible-lint runs its own Ansible, which does not see the collections of Homebrew's `ansible`, so install the collection with the `ansible-galaxy` that comes with ansible-lint:
+
+```bash
+"$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install community.general
+```
+
+`bin/test` is the only way to exercise the macOS-only parts (`lsappinfo`, the wake check, BSD `ps`, `sed` and `date`), so run it as well when you touch them:
 
 ```bash
 bin/test
