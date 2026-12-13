@@ -36,4 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The command names `tmux-agent-status` and `tmux-agent-status-claude` keep working through links to `scripts/tamed` and `scripts/tamed-claude` for this release, and go after it
 
+### Fixed
+
+- The subscriptions and the approval watcher run when the core's path holds a `'`, `#`, `$` or `"`; before, the panes stopped changing state and approvals went unnoticed, with no error
+
 [Unreleased]: https://github.com/svo/tmux-tamed/commits/main

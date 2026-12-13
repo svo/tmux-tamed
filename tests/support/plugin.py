@@ -33,6 +33,7 @@ QUIET_SECONDS = 15
 CHECK_DELAY = 2.0
 OBSERVE_TIMEOUT = 5.0
 WATCHER_TIMEOUT = 10.0
+LINKED_FOLDER = 'it\'s #S "$HOME"'
 
 
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:
@@ -49,6 +50,23 @@ def install(home: Path) -> None:
 
 def load(server: TmuxServer) -> None:
     server.tmux("run-shell", ENTRY_COMMAND)
+
+
+def run_shell_word(path: Path) -> str:
+    return shlex.quote(str(path)).replace("#", "##")
+
+
+def linked_root(server: TmuxServer) -> Path:
+    return server.work / LINKED_FOLDER
+
+
+def through_link(server: TmuxServer, path: Path) -> Path:
+    return linked_root(server) / path.relative_to(ROOT)
+
+
+def load_through_link(server: TmuxServer) -> None:
+    linked_root(server).symlink_to(ROOT, target_is_directory=True)
+    server.tmux("run-shell", run_shell_word(through_link(server, ENTRY)))
 
 
 def configuration_line() -> str:
@@ -117,7 +135,7 @@ def old_core_paths(server: TmuxServer) -> tuple[Path, ...]:
 
 
 def core_paths(server: TmuxServer) -> tuple[Path, ...]:
-    return (installed(server.home), installed(server.home, OLD_CORE_COMMAND), SCRIPT)
+    return (installed(server.home), installed(server.home, OLD_CORE_COMMAND), SCRIPT, through_link(server, SCRIPT))
 
 
 def job_parents(server: TmuxServer) -> tuple[int, ...]:
@@ -127,7 +145,9 @@ def job_parents(server: TmuxServer) -> tuple[int, ...]:
 
 def pids_running_as(server: TmuxServer, paths: Iterable[Path], subcommand: str) -> list[int]:
     parents = job_parents(server)
-    return [pid for path in paths for pid in processes.pids_matching(f"{path} {subcommand}", parents)]
+    return [
+        pid for path in paths for pid in processes.pids_matching(processes.literal(f"{path} {subcommand}"), parents)
+    ]
 
 
 def pids_running(server: TmuxServer, subcommand: str) -> list[int]:

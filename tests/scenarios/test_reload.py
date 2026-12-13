@@ -236,7 +236,7 @@ class TestUpgrade:
     @classmethod
     def upgraded(cls, server: TmuxServer) -> Upgrade:
         settle_first_load(server)
-        fake = agent.start_in_window(server, WINDOW, plugin.OLD_ADAPTER_COMMAND)
+        fake = agent.start_in_window(server, WINDOW, plugin.installed(server.home, plugin.OLD_ADAPTER_COMMAND))
         claude_code.start_session(fake)
         add_session(server, LATER_SESSION)
         settle(server)

@@ -1,6 +1,9 @@
+import re
 import shutil
 import subprocess
 from collections.abc import Sequence
+
+EXTENDED_REGEX_SPECIALS = re.compile(r"[.\[\\()*+?{|^$]")
 
 
 def executable(name: str) -> str:
@@ -25,6 +28,10 @@ def state_of(pid: int) -> str:
 
 def children_of(parent: int) -> list[int]:
     return [int(pid) for pid in output_of("pgrep", "-P", str(parent)).split()]
+
+
+def literal(text: str) -> str:
+    return EXTENDED_REGEX_SPECIALS.sub(lambda special: f"\\{special.group()}", text)
 
 
 def pids_matching(pattern: str, parents: Sequence[int] = ()) -> list[int]:

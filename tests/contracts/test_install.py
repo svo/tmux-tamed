@@ -695,7 +695,7 @@ class TestHooksThroughTheOldWrapperName:
     @pytest.fixture(scope="class")
     @classmethod
     def hooked(cls, server: TmuxServer) -> OldNameHooks:
-        fake = agent.start_in_window(server, WINDOW, plugin.OLD_ADAPTER_COMMAND)
+        fake = agent.start_in_window(server, WINDOW, plugin.installed(server.home, plugin.OLD_ADAPTER_COMMAND))
         fake.session(SESSION_ID)
         waiting = claude_code.start_session(fake)
         label = fake.option("@agent_label")

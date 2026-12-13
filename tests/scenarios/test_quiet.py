@@ -138,6 +138,20 @@ class TestShortQuietWithoutSysctl(ShortQuietBehaviour):
         assert_that(server.finds("sysctl")).is_false()
 
 
+@pytest.mark.loaded_through_link
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestShortQuietThroughALinkWithQuotesAHashAndADollar(ShortQuietBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def short_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet(server)
+
+    def test_should_run_the_core_through_the_link_when_the_plugin_folder_name_has_quotes_a_hash_and_a_dollar(
+        self, server: TmuxServer
+    ) -> None:
+        assert_that(server.global_option("@tamed_command")).is_equal_to(str(plugin.through_link(server, plugin.SCRIPT)))
+
+
 class TestQuietShortenedAfterLoading(ShortQuietBehaviour):
     @pytest.fixture(scope="class")
     @classmethod

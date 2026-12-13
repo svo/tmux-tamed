@@ -50,9 +50,22 @@ EOF
     tmux "$@"
 }
 
+shell_quoted() {
+    printf "'%s'\n" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+escape_formats() {
+    sed 's/#/##/g'
+}
+
+escape_double_quotes() {
+    sed 's/[\\"$]/\\&/g'
+}
+
 subscribe() {
+    observer=$(shell_quoted "$self" | escape_formats | escape_formats | escape_double_quotes)
     tmux set-hook -t "$1" -B "@agent-watch:%*:$condition" \
-        "run-shell -b \"TMUX_PANE=#{hook_pane} '$self' observe #{hook_value}\""
+        "run-shell -b \"TMUX_PANE=#{hook_pane} $observer observe #{hook_value}\""
 }
 
 start_waiting() {
@@ -85,7 +98,7 @@ forget() {
 ask() {
     tmux show-options -p -v -t "$TMUX_PANE" @agent_waiting \; \
         set-option -p -t "$TMUX_PANE" @agent_asking "$$ $1" \; \
-        run-shell -b "TMUX_PANE=$TMUX_PANE '$self' answered $$"
+        run-shell -b "TMUX_PANE=$TMUX_PANE $(shell_quoted "$self" | escape_formats) answered $$"
 }
 
 stopped() {

@@ -15,6 +15,7 @@ PREVIOUS_SETUP = "previous_setup"
 SERVER_WITHOUT = "server_without"
 PLUGIN_LOAD_MAY_FAIL = "plugin_load_may_fail"
 LOADED_AT_START = "loaded_at_start"
+LOADED_THROUGH_LINK = "loaded_through_link"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -38,6 +39,11 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{LOADED_AT_START}: the class's tmux server loads the plugin from its startup configuration, after the settings",
+    )
+    config.addinivalue_line(
+        "markers",
+        f"{LOADED_THROUGH_LINK}: the class's tmux server loads the plugin through a link to its folder whose name holds "
+        "quotes, a hash and a dollar",
     )
 
 
@@ -77,6 +83,8 @@ def loader_of(request: pytest.FixtureRequest) -> Callable[[TmuxServer], object]:
         return plugin.load_previous
     if request.node.get_closest_marker(LOADED_AT_START) is not None:
         return loaded_already
+    if request.node.get_closest_marker(LOADED_THROUGH_LINK) is not None:
+        return plugin.load_through_link
     if request.node.get_closest_marker(PLUGIN_LOAD_MAY_FAIL) is not None:
         return plugin.try_load
     return plugin.load
