@@ -196,7 +196,7 @@ Keep these documented in the README rather than working around them in the core:
 | `bin/` | Development scripts: `test` (the one quality gate), `create-image`, `setup-image-requirements`, `run-local` |
 | `*.sh` | Run the development scripts in the builder image: `test.sh`, `build.sh`, `push.sh`, `create-latest.sh` |
 | `infrastructure/` | Packer templates and Ansible playbooks and roles for the builder and development images |
-| `Vagrantfile` | The development box, Vagrant's docker provider, ssh on port 2320 only |
+| `Vagrantfile` | The development box, Vagrant's docker provider, ssh on port 2327 only |
 | `.claude/` | This file and the project skills (`skills/README.md`) |
 | `.github/workflows/` | `test.yml`, `builder.yml`, `development.yml` |
 | `tox.ini`, `requirements.txt` | The Python test tools; there is no Python package to build |
