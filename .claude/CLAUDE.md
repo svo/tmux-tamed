@@ -116,14 +116,13 @@ The condition format evaluates, per pane, to one of these values. `observe` rece
 
 ### The settings the plugin applies
 
-`tamed.tmux` checks the server's version and reads the options and the user's formats, then, in one `tmux` call, writes `@tamed_command` (the absolute path of `scripts/tamed`) and the effective `@tamed_quiet`, sources `share/tamed.conf`, adds tamed's parts to the user's formats, binds `s` and `w` and starts `watch`. It binds `@tamed_menu_key` and `@tamed_next_key` afterwards, each in a call of its own, so that a key tmux does not know costs only its own binding. `share/tamed.conf` holds what depends on no option: the formats, the hooks and the cleanup of earlier versions. Hooks and keys call the command as `#{q:@tamed_command}`, which `run-shell` expands and quotes when it runs.
+`tamed.tmux` checks the server's version and reads the options and the user's formats, then, in one `tmux` call, writes `@tamed_command` (the absolute path of `scripts/tamed`) and the effective `@tamed_quiet`, sources `share/tamed.conf`, adds tamed's parts to the user's formats, binds `s` and `w` and starts `watch`. It binds `@tamed_menu_key` and `@tamed_next_key` afterwards, each in a call of its own, so that a key tmux does not know costs only its own binding. `share/tamed.conf` holds what depends on no option: the formats and the hooks. Hooks and keys call the command as `#{q:@tamed_command}`, which `run-shell` expands and quotes when it runs.
 
 - **Formats**, as global options other tools read: `@agent_session_waiting`, `@agent_session_working`, `@agent_window_waiting`, `@agent_window_suffix`, `@agent_working_count`, `@agent_status_right`, `@agent_minutes`, `@agent_age`, `@agent_tree_waiting`, `@agent_tree_working`, `@agent_tree_state`, `@agent_session_tree_format`. The tree format shows `#{E:@tamed_tree_pane_prefix}`, `#{E:@tamed_tree_window_prefix}` and `#{E:@tamed_tree_session_prefix}` in front of each pane, window and session
 - **Window names**: unless `@tamed_window_names` is `off`, both window-status formats get `#{E:@agent_window_suffix}` right after their first `#W` or `#{window_name}`, or at the end, unless they already contain it; it shows ` (<title> waiting...)` or ` (2 waiting...)`
 - **Status line**: unless `@tamed_status` is `off`, `status-right` gets `#{E:@agent_status_right}`, the sessions that have waiting agents (orange) and the working count, in front, unless it already names `@agent_status_right` or `@agent_session_waiting`; `status-right-length` is raised to 120 when it is lower
 - **Key bindings**: unless `@tamed_trees` is `off`, `s` and `w` open session and window trees that show agent states; `@tamed_menu_key` (`S`) opens the sessions menu and `@tamed_next_key` (`a`) goes to the next waiting agent, and an empty key binds nothing. Nothing the user set is ever unbound or reset
 - **Hooks**: `pane-title-changed` implements the title protocol and tracks the agent's title; `session-created` runs `watch`; `pane-created` clears marks a new pane inherits; `pane-moved` re-observes the moved pane after two seconds; `window-linked`, `window-unlinked` and `after-swap-window` run `check` after two seconds. All but `pane-title-changed` sit at index 42
-- A few lines clean up state left by earlier versions (`migrate`, `@agent_orphans`, `@agent_now`, `@agent_name`, `@agent_auto`, the `window-layout-changed[0]` cleanup); they go once no running server needs them
 
 ### The Claude Code adapter
 
@@ -206,7 +205,7 @@ Keep these documented in the README rather than working around them in the core:
 | `tamed.tmux` | Entry point. TPM runs it, or `run-shell <dir>/tamed.tmux` does. Checks the version, reads the options, sources `share/tamed.conf`, adds to the formats, starts `watch`, binds the keys |
 | `scripts/tamed` | The core command with all subcommands |
 | `scripts/tamed-claude` | The Claude Code hook wrapper and its `install` command |
-| `share/tamed.conf` | The `@agent_*` formats, the hooks and the cleanup of earlier versions, sourced by `tamed.tmux` |
+| `share/tamed.conf` | The `@agent_*` formats and the hooks, sourced by `tamed.tmux` |
 | `share/claude-code-hooks.jq` | Merges tamed's hooks into Claude Code's `settings.json` |
 | `tests/` | pytest suite: scenarios, contracts, boundaries, coverage, the hook filter's properties; `tests/support/` holds the helpers, the fake agent and the stubs |
 | `bin/` | Development scripts: `test` (the one quality gate), `create-image`, `setup-image-requirements`, `run-local` |

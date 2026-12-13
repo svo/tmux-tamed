@@ -18,10 +18,6 @@ quiet="#{e|>:#{t/d:pane_last_output_time},$silence}"
 back='#{&&:#{!:#{pane_dead}},#{==:#{pane_current_command},#{@agent_command}}}'
 condition="#{?@agent_working,#{?$gone,gone,#{?$quiet,quiet,live}},#{?@agent_waiting,#{?$gone,gone,waiting},#{?@agent_suspended,#{?$back,resumed,suspended},}}}"
 marked='#{||:#{||:#{@agent_waiting},#{@agent_working}},#{@agent_suspended}}'
-fields='^@agent_(waiting|working|label|title|command)$'
-legacy='#{O/w:#{?#{m/r:^@agent_(pane|waiting|working|label|title|command)$,#{option_name}},#{option_name} ,}}'
-filled="#{O/w:#{?#{&&:#{m/r:$fields,#{option_name}},#{option_value}},#{option_name} ,}}"
-owned="#{O/p:#{?#{m/r:$fields,#{option_name}},1,}}"
 
 inspect() {
     read -r window waiting labelled covered since period state <<EOF
@@ -29,25 +25,6 @@ $(tmux display-message -p -t "$TMUX_PANE" \
         "#{window_id} #{?@agent_waiting,1,0} #{?@agent_label,1,0} #{&&:#{window_zoomed_flag},#{&&:#{!:#{pane_zoomed_flag}},#{!:#{pane_floating_flag}}}} #{?pane_last_output_time,#{pane_last_output_time},0} $silence $condition")
 EOF
     [ -n "$window" ]
-}
-
-migrate() {
-    read -r window owner lists <<EOF
-$(tmux display-message -p -t "$1" "#{window_id} #{?#{@agent_pane},#{@agent_pane},-} $filled|$legacy")
-EOF
-    names=${lists#*|}
-    [ -n "$names" ] || return 0
-    set -- show-options -w -v -t "$window" "${names%% *}" \;
-    if [ "$owner" != - ] && [ "$(tmux display-message -p -t "$owner" '#{window_id}')" = "$window" ] &&
-        [ -z "$(tmux display-message -p -t "$owner" "$owned")" ]; then
-        for name in ${lists%%|*}; do
-            set -- "$@" set-option -p -o -q -t "$owner" -F "$name" "#{$name}" \;
-        done
-    fi
-    for name in $names; do
-        set -- "$@" set-option -w -u -q -t "$window" "$name" \;
-    done
-    tmux "$@"
 }
 
 shell_quoted() {
@@ -172,8 +149,6 @@ announce() {
     done
 }
 
-[ -z "$TMUX_PANE" ] || migrate "$TMUX_PANE"
-
 case $1 in
 waiting | asking)
     inspect || exit 0
@@ -254,9 +229,6 @@ watch)
     fi
     sessions=$(tmux list-sessions -F '#{session_id}')
     [ -n "$sessions" ] || exit 0
-    tmux list-windows -a -f "$legacy" -F '#{window_id}' | sort -u | while read -r window; do
-        migrate "$window"
-    done
     tmux list-panes -a -f '#{O/p:#{?#{==:#{option_name},@agent-watch},1,}}' -F '#{pane_id}' | sort -u | while read -r pane; do
         tmux set-hook -p -t "$pane" -u -B "@agent-watch:$pane:" \; set-hook -p -t "$pane" -u @agent-watch
     done
