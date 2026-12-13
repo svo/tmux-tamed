@@ -1,8 +1,93 @@
 #!/bin/sh
 
-exec >/dev/null 2>&1
-
 script=${0%-claude}
+
+usage() {
+    printf 'usage: %s install [--remove PATH]... [SETTINGS]\n' "${0##*/}" >&2
+    exit 2
+}
+
+refuse() {
+    printf '%s: %s\n' "${0##*/}" "$1" >&2
+    exit 1
+}
+
+resolved() {
+    path=$1
+    while [ -L "$path" ]; do
+        target=$(readlink "$path")
+        case $target in
+        /*) path=$target ;;
+        *) path=$(dirname "$path")/$target ;;
+        esac
+    done
+    printf '%s\n' "$path"
+}
+
+merge() {
+    jq --null-input --arg script "${hook%-claude}" --arg hook "$hook" \
+        --from-file "$filter" --args -- "$@"
+}
+
+install_hooks() {
+    case $0 in
+    /*) hook=$0 ;;
+    *) hook=$PWD/${0#./} ;;
+    esac
+    target=$(resolved "$hook")
+    filter=$(dirname "$target")/../share/claude-code-hooks.jq
+    folder=$(cd "$(dirname "$target")" 2>/dev/null && pwd) || folder=$(dirname "$target")
+    core=$folder/${target##*/}
+    settings=
+    count=$#
+    while [ "$count" -gt 0 ]; do
+        case $1 in
+        --remove)
+            [ "$count" -gt 1 ] || usage
+            set -- "$@" "$2"
+            shift 2
+            count=$((count - 2))
+            ;;
+        -*)
+            usage
+            ;;
+        *)
+            [ -z "$settings" ] || usage
+            settings=$1
+            shift
+            count=$((count - 1))
+            ;;
+        esac
+    done
+    settings=$(resolved "${settings:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}")
+    command -v jq >/dev/null || refuse "installing the hooks needs jq"
+    input=$settings
+    [ -e "$input" ] || input=/dev/null
+    merged=$(merge "$@" "${core%-claude}" <"$input") ||
+        refuse "could not merge the hooks into $settings, which is left as it was"
+    if [ -z "$merged" ]; then
+        printf 'The tamed hooks are already installed in %s\n' "$settings"
+        exit 0
+    fi
+    mkdir -p "$(dirname "$settings")" &&
+        temporary=$(mktemp "$settings.XXXXXX") ||
+        refuse "could not write next to $settings, which is left as it was"
+    if { [ ! -e "$settings" ] || cp -p "$settings" "$temporary"; } &&
+        printf '%s\n' "$merged" >"$temporary" &&
+        mv -f "$temporary" "$settings"; then
+        printf 'Installed the tamed hooks in %s\n' "$settings"
+        exit 0
+    fi
+    rm -f "$temporary"
+    refuse "could not write $settings, which is left as it was"
+}
+
+[ "$1" != install ] || {
+    shift
+    install_hooks "$@"
+}
+
+exec >/dev/null 2>&1
 
 [ -n "$TMUX" ] && [ -n "$TMUX_PANE" ] && [ ! -t 0 ] || exec "$script" "$@"
 

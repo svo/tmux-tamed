@@ -1,5 +1,9 @@
+def as_shell_word: if test("^[A-Za-z0-9_./+:,@%-]+$") then . else @sh end;
+
+def spellings: ., (@sh | .[1:-1]);
+
 def run($arguments):
-  {hooks: [{type: "command", command: "\($hook) \($arguments)", timeout: 5}]};
+  {hooks: [{type: "command", command: "\($hook | as_shell_word) \($arguments)", timeout: 5}]};
 
 def waiting: run("waiting 'Claude Code'");
 
@@ -26,22 +30,29 @@ def ours:
     SessionEnd: [clear]
   };
 
-def calls_script: (.command? // "") | tostring | contains($script);
+def replaced: [$script, ($ARGS.positional[] | select(length > 0))];
 
-def without_ours:
+def calls_replaced:
+  ((.command? // "") | tostring) as $command
+  | any(replaced[] | spellings; . as $path | $command | contains($path));
+
+def without_replaced:
   map(
-    if any(.hooks[]?; calls_script)
-    then .hooks |= map(select(calls_script | not)) | select(.hooks | length > 0)
+    if any(.hooks[]?; calls_replaced)
+    then .hooks |= map(select(calls_replaced | not)) | select(.hooks | length > 0)
     else .
     end
   );
 
-(first(inputs) // {}) as $settings
+def only_value:
+  if length > 1 then error("the settings hold more than one JSON value") else first // {} end;
+
+([inputs] | only_value) as $settings
 | ($settings.hooks // {}) as $existing
 | $settings
 | .hooks = (
     reduce (ours | to_entries[]) as $entry
-      ($existing | map_values(without_ours); .[$entry.key] += $entry.value)
+      ($existing | map_values(without_replaced); .[$entry.key] += $entry.value)
     | with_entries(select((.value | length > 0) or ($existing[.key] | length == 0)))
   )
 | if . == $settings then empty else . end

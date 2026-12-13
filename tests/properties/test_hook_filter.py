@@ -1,7 +1,10 @@
 import json
+import shlex
 import shutil
 import string
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from assertpy import assert_that
@@ -19,8 +22,12 @@ HookPair = tuple[object, object]
 HOOK_FILTER = plugin.HOOK_FILTER
 JQ = shutil.which("jq")
 INSTALL = Path("/opt/agents/bin")
+FOLDER = str(INSTALL)
 SCRIPT = str(INSTALL / plugin.CORE_COMMAND)
 HOOK = str(INSTALL / plugin.ADAPTER_COMMAND)
+PREVIOUS_INSTALL = Path("/opt/previous agents/bin")
+OLD_PATHS = (str(INSTALL / plugin.OLD_CORE_COMMAND), str(PREVIOUS_INSTALL / plugin.OLD_CORE_COMMAND))
+REMOVAL = ("--args", "--")
 TIMEOUT = 5
 TABLE: tuple[tuple[str, str | None, str], ...] = (
     ("Stop", None, f"waiting '{LABEL}'"),
@@ -63,16 +70,33 @@ OURS = {event: our_group(matcher, arguments) for event, matcher, arguments in TA
 OUR_COMMANDS = sorted((event, f"{HOOK} {arguments}") for event, _, arguments in TABLE)
 
 
+def paths_in(folder: str) -> tuple[str, str]:
+    return f"{folder}/{plugin.CORE_COMMAND}", f"{folder}/{plugin.ADAPTER_COMMAND}"
+
+
+def spellings(path: str) -> tuple[str, str]:
+    return path, path.replace("'", "'\\''")
+
+
 def require_jq() -> str:
     if JQ is None:
         raise FileNotFoundError("jq is not on PATH")
     return JQ
 
 
-def filter_output(document: JsonObject) -> str:
-    arguments = ["--null-input", "--arg", "script", SCRIPT, "--arg", "hook", HOOK, "--from-file", str(HOOK_FILTER)]
+def removal_of(removed: Sequence[str]) -> list[str]:
+    return [*REMOVAL, *removed] if removed else []
+
+
+def filter_output(document: JsonObject, removed: Sequence[str] = (), folder: str = FOLDER) -> str:
+    script, hook = paths_in(folder)
+    arguments = ["--null-input", "--arg", "script", script, "--arg", "hook", hook, "--from-file", str(HOOK_FILTER)]
     completed = subprocess.run(
-        [require_jq(), *arguments], input=json.dumps(document), check=True, capture_output=True, encoding="utf-8"
+        [require_jq(), *arguments, *removal_of(removed)],
+        input=json.dumps(document),
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
     )
     return completed.stdout
 
@@ -81,8 +105,8 @@ def as_object(value: object) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
-def merged(document: JsonObject) -> JsonObject:
-    output = filter_output(document)
+def merged(document: JsonObject, removed: Sequence[str] = (), folder: str = FOLDER) -> JsonObject:
+    output = filter_output(document, removed, folder)
     return as_object(json.loads(output)) if output else document
 
 
@@ -107,16 +131,21 @@ def command_of(hook: object) -> str:
     return command if isinstance(command, str) else ""
 
 
-def calls_script(hook: object) -> bool:
-    return SCRIPT in command_of(hook)
+def calls_any(hook: object, paths: Sequence[str]) -> bool:
+    return any(calls(command_of(hook), path) for path in paths)
 
 
-def others_in(groups: list[object]) -> list[HookPair]:
-    return [(matcher_of(group), hook) for group in groups for hook in hooks_in(group) if not calls_script(hook)]
+def calls(command: str, path: str) -> bool:
+    return any(spelling in command for spelling in spellings(path))
 
 
-def other_hooks_of(document: JsonObject) -> dict[str, list[HookPair]]:
-    kept = {event: others_in(groups) for event, groups in table_of(document).items()}
+def others_in(groups: list[object], removed: Sequence[str]) -> list[HookPair]:
+    replaced = (SCRIPT, *removed)
+    return [(matcher_of(group), hook) for group in groups for hook in hooks_in(group) if not calls_any(hook, replaced)]
+
+
+def other_hooks_of(document: JsonObject, removed: Sequence[str] = ()) -> dict[str, list[HookPair]]:
+    kept = {event: others_in(groups, removed) for event, groups in table_of(document).items()}
     return {event: pairs for event, pairs in kept.items() if pairs}
 
 
@@ -131,6 +160,24 @@ def script_commands_of(document: JsonObject) -> list[tuple[str, str]]:
     return sorted(pair for pair in commands_of(document) if SCRIPT in pair[1])
 
 
+def old_commands_of(document: JsonObject, removed: Sequence[str]) -> list[tuple[str, str]]:
+    return [pair for pair in commands_of(document) if any(calls(pair[1], path) for path in removed)]
+
+
+def invocations_of(document: JsonObject, folder: str) -> list[tuple[str, list[str]]]:
+    script, _ = paths_in(folder)
+    return sorted((event, shlex.split(command)) for event, command in commands_of(document) if calls(command, script))
+
+
+def first_words_of(document: JsonObject, folder: str) -> set[str]:
+    return {words[0] for _, words in invocations_of(document, folder)}
+
+
+def table_invocations(folder: str) -> list[tuple[str, list[str]]]:
+    _, hook = paths_in(folder)
+    return sorted((event, [hook, *shlex.split(arguments)]) for event, _, arguments in TABLE)
+
+
 def last_groups_of(document: JsonObject) -> dict[str, object]:
     return {event: groups[-1] for event, groups in table_of(document).items() if event in OURS and groups}
 
@@ -143,8 +190,8 @@ def without_hooks(document: JsonObject) -> JsonObject:
     return {key: value for key, value in document.items() if key != "hooks"}
 
 
-def words(max_size: int = 24) -> SearchStrategy[str]:
-    return st.text(alphabet=TEXT, max_size=max_size)
+def words(max_size: int = 24, min_size: int = 0) -> SearchStrategy[str]:
+    return st.text(alphabet=TEXT, min_size=min_size, max_size=max_size)
 
 
 def other_commands() -> SearchStrategy[str]:
@@ -221,6 +268,58 @@ def documents_without_script_hooks() -> SearchStrategy[JsonObject]:
     return documents(other_hooks())
 
 
+def outside_our_commands(path: str) -> bool:
+    return not any(calls(command, path) for _, command in OUR_COMMANDS)
+
+
+def old_paths() -> SearchStrategy[str]:
+    return st.one_of(st.sampled_from(OLD_PATHS), words(min_size=4)).filter(outside_our_commands)
+
+
+def old_path_commands(removed: Sequence[str]) -> SearchStrategy[str]:
+    around = st.tuples(words(12), st.sampled_from(removed), words(12)).map("".join)
+    previous = st.tuples(st.sampled_from(removed), st.sampled_from(PREVIOUS_ARGUMENTS)).map(
+        lambda parts: f"{parts[0]}-claude {parts[1]}"
+    )
+    return st.one_of(around, previous)
+
+
+@dataclass(frozen=True)
+class Placement:
+    folder: str
+    document: JsonObject
+
+
+def install_folders() -> SearchStrategy[str]:
+    return words(min_size=1).map(lambda folder: f"/{folder}")
+
+
+def placements_in(folder: str) -> SearchStrategy[Placement]:
+    script, hook = paths_in(folder)
+    others = command_hooks(words(48).filter(lambda command: not calls(command, script)))
+    stale = command_hooks(st.sampled_from(PREVIOUS_ARGUMENTS).map(lambda arguments: f"{hook} {arguments}"))
+    return st.builds(Placement, st.just(folder), documents(st.one_of(others, prompt_hooks(), stale)))
+
+
+def placements() -> SearchStrategy[Placement]:
+    return install_folders().flatmap(placements_in)
+
+
+@dataclass(frozen=True)
+class Upgrade:
+    document: JsonObject
+    removed: tuple[str, ...]
+
+
+def upgrades_from(removed: list[str]) -> SearchStrategy[Upgrade]:
+    hooks = st.one_of(other_hooks(), stale_hooks(), command_hooks(old_path_commands(removed)))
+    return st.builds(Upgrade, documents(hooks), st.just(tuple(removed)))
+
+
+def upgrades() -> SearchStrategy[Upgrade]:
+    return st.lists(old_paths(), min_size=1, max_size=3, unique=True).flatmap(upgrades_from)
+
+
 class TestHookFilter:
     @PROPERTY
     @given(document=documents_with_stale_hooks())
@@ -265,3 +364,75 @@ class TestHookFilter:
     @given(document=documents_with_stale_hooks())
     def test_should_leave_no_empty_event_behind_when_it_removes_stale_hooks(self, document: JsonObject) -> None:
         assert_that(empty_events_of(merged(document))).is_subset_of(empty_events_of(document))
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_leave_no_hook_calling_an_old_path_when_old_paths_are_removed(self, upgrade: Upgrade) -> None:
+        assert_that(old_commands_of(merged(upgrade.document, upgrade.removed), upgrade.removed)).is_empty()
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_leave_the_other_hooks_as_they_were_when_old_paths_are_removed(self, upgrade: Upgrade) -> None:
+        after = merged(upgrade.document, upgrade.removed)
+
+        assert_that(other_hooks_of(after, upgrade.removed)).is_equal_to(
+            other_hooks_of(upgrade.document, upgrade.removed)
+        )
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_keep_the_other_settings_when_old_paths_are_removed(self, upgrade: Upgrade) -> None:
+        after = merged(upgrade.document, upgrade.removed)
+
+        assert_that(without_hooks(after)).is_equal_to(without_hooks(upgrade.document))
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_add_every_hook_of_the_table_when_old_paths_are_removed(self, upgrade: Upgrade) -> None:
+        assert_that(last_groups_of(merged(upgrade.document, upgrade.removed))).is_equal_to(OURS)
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_give_the_same_settings_when_the_filter_runs_twice_with_old_paths(self, upgrade: Upgrade) -> None:
+        once = merged(upgrade.document, upgrade.removed)
+
+        assert_that(merged(once, upgrade.removed)).is_equal_to(once)
+
+    @PROPERTY
+    @given(upgrade=upgrades())
+    def test_should_print_nothing_when_the_filter_runs_again_with_the_same_old_paths(self, upgrade: Upgrade) -> None:
+        once = merged(upgrade.document, upgrade.removed)
+
+        assert_that(filter_output(once, upgrade.removed)).is_empty()
+
+    @PROPERTY
+    @given(placement=placements())
+    def test_should_call_the_wrapper_as_the_first_shell_word_when_the_install_folder_is_generated(
+        self, placement: Placement
+    ) -> None:
+        once = merged(placement.document, folder=placement.folder)
+
+        assert_that(first_words_of(once, placement.folder)).is_equal_to({paths_in(placement.folder)[1]})
+
+    @PROPERTY
+    @given(placement=placements())
+    def test_should_run_only_the_table_through_the_wrapper_when_the_install_folder_is_generated(
+        self, placement: Placement
+    ) -> None:
+        once = merged(placement.document, folder=placement.folder)
+
+        assert_that(invocations_of(once, placement.folder)).is_equal_to(table_invocations(placement.folder))
+
+    @PROPERTY
+    @given(placement=placements())
+    def test_should_print_nothing_when_the_filter_runs_again_for_a_generated_install_folder(
+        self, placement: Placement
+    ) -> None:
+        once = merged(placement.document, folder=placement.folder)
+
+        assert_that(filter_output(once, folder=placement.folder)).is_empty()
+
+    @PROPERTY
+    @given(document=documents_with_stale_hooks())
+    def test_should_merge_as_without_old_paths_when_a_removed_path_is_empty(self, document: JsonObject) -> None:
+        assert_that(merged(document, ("",))).is_equal_to(merged(document))
