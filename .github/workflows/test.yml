@@ -84,7 +84,8 @@ jobs:
       - id: tools-install
         name: Tools:Install
         run: |
-          brew install tmux shellcheck shfmt jq ansible ansible-lint tox
+          brew install tmux shellcheck shfmt jq ansible-lint tox
+          "$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install community.general
 
       - id: test
         name: Test
