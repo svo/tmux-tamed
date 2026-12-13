@@ -58,7 +58,7 @@ class TestQuiet:
 - Two outcomes, two tests, one scenario run
 - The snapshot is frozen: a test cannot change what another test reads, so random order within the class is safe
 - `print_and_wait()` returns `pane_last_output_time` once the printed line is on screen
-- The quiet option does not exist yet, so the wait is the full 15-second period plus `observe`'s two-second second look, which is why the timeout is explicit
+- Without `@tamed_quiet` the wait is the full 15-second period plus `observe`'s two-second second look, which is why the timeout is explicit; a class marked `@pytest.mark.server_settings("set -g @tamed_quiet 3")` takes seconds instead, and only the class that pins the default should wait the full period
 
 ## A Ctrl-Z Scenario Starts the Agent from a Shell
 
@@ -158,10 +158,14 @@ class TestStopOnScreen:
 The coverage list is read from the source, so a new command without a test fails the build instead of going unnoticed.
 
 ```python
-def words_of(path: Path) -> set[str]:
-    module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    texts = [*names_of_tests(module), *quoted_strings(module)]
-    return {found.group() for text in texts for found in WORD.finditer(text)}
+def mention_of(item: str) -> re.Pattern[str]:
+    name = re.escape(item.removeprefix(OPTION_SIGIL))
+    return re.compile(rf"(?<![{ALPHANUMERIC}]){name}(?![{ALPHANUMERIC}])")
+
+
+def mentions(path: Path, item: str) -> bool:
+    mention = mention_of(item)
+    return any(mention.search(text) for text in texts_of(path))
 
 
 @pytest.mark.parametrize(("kind", "item"), ITEMS)
@@ -170,10 +174,10 @@ def test_should_have_a_test_when_the_source_defines_an_item(kind: str, item: str
 ```
 
 **Observations:**
-- `tests/test_coverage.py` reads the items from the source: the commands from the labels of the core's `case $1 in` block, the observe values from the literal words of its `condition` format, the hook events from the keys of `ours` in the jq filter
-- An item counts as tested when another test module has it as a word of a test function's name or of a string constant; helper and variable names do not count, so `kill_and_check` does not cover `check`
-- Options (`@tamed_*` read in `tamed.tmux`) join the list once `tamed.tmux` reads them
-- Paths come from `tests/support/plugin.py` (`plugin.SCRIPT`, `plugin.HOOK_FILTER`), so the test survives the layout change
+- `tests/test_coverage.py` reads the items from the source through `tests/support/source.py`: the commands from the labels of the core's `case $1 in` block, the observe values from the literal words of its `condition` format, the hook events from the keys of `ours` in the jq filter, and the `@tamed_*` options that `tamed.tmux`, `share/tamed.conf` and `scripts/tamed` name
+- An item counts as tested when another test module has it, with no letter or digit next to it, in a test function's name or a string constant; helper and variable names do not count, so `kill_and_check` does not cover `check`
+- An option counts without its `@`, so the test name `test_should_keep_the_quiet_period_when_tamed_quiet_is_a_positive_whole_number` covers `@tamed_quiet`
+- Paths come from `tests/support/plugin.py` through `tests/support/source.py`, so the test survives a layout change
 
 ## A Property of the Hook Filter
 

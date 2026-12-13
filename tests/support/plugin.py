@@ -20,6 +20,7 @@ CONF = ROOT / "share" / "tamed.conf"
 HOOK_FILTER = ROOT / "share" / "claude-code-hooks.jq"
 PREVIOUS_CONF = Path(__file__).resolve().parent / "previous" / "tmux-agent-status.conf"
 CORE_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, CONF))
+PLUGIN_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, ADAPTER, CONF, HOOK_FILTER))
 LINKS = {CORE_COMMAND: SCRIPT, ADAPTER_COMMAND: ADAPTER, OLD_CORE_COMMAND: SCRIPT, OLD_ADAPTER_COMMAND: ADAPTER}
 WATCH_HOOK = "@agent-watch"
 TITLE_HOOK = "pane-title-changed"

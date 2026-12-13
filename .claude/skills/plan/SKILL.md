@@ -29,7 +29,7 @@ Where `<spec-name>` matches a directory under `.specs/`. The argument is availab
    - in the adapters, the hook table is data in the jq filter and the wrapper only adds what the core cannot know
    - in `tests/`, a scenario is a class with a class-scoped fixture that drives the fake agent once and returns a frozen snapshot, and tests that only read it; the `server` fixture comes from `tests/conftest.py` and the helpers from `tests/support/` (`tmux.py`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `fake_agent.py`, `stubs/`)
 
-   Until the layout change lands, the plugin's files sit at the repository root under their imported names.
+   The `@agent_*` formats and the hooks live in `share/tamed.conf`, which `tamed.tmux` sources; what depends on an option lives in `tamed.tmux`. A new command, option, format, pane option or hook event also needs its row in the README's tables, which a boundary test compares with the source.
 
 4. **Produce a plan document** saved to `.specs/$spec-name/PLAN.md` with this structure:
 

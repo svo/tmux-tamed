@@ -14,13 +14,13 @@ Be sure to include:
 
 - the output of `tmux -V`
 - your operating system and its version (macOS or Linux, and the distribution)
-- the agent and the adapter in use (for example Claude Code with `scripts/tamed-claude`)
+- the agent and the adapter in use (for example Claude Code with `scripts/tamed-claude`), and how tamed is loaded (TPM or `run-shell`) with any `@tamed_*` options you set
 - steps to reproduce, and what you saw in the status line, window names, trees or messages
 - a minimal `tmux.conf` that shows the problem, if possible
 
 ## Documentation Improvements
 
-The documentation is Markdown: `README.md`, this file, `CHANGELOG.md` and the guidance under `.claude/`. Submit changes through GitHub's web editor or from a local checkout. The README's commands, options and formats are checked against the source by a boundary test, so a documentation change that names a new command needs the command too.
+The documentation is Markdown: `README.md`, this file, `CHANGELOG.md` and the guidance under `.claude/`. Submit changes through GitHub's web editor or from a local checkout. A boundary test holds the README's tables to the source: the commands, the `@tamed_*` options, the `@agent_*` formats and pane options, and the Claude Code hook events must all be named in their table, and everything the tables name must exist in the source. A documentation change that names a new command needs the command too, and a new option needs its row.
 
 ## Code Contributions
 
@@ -66,13 +66,15 @@ Running `./test.sh` needs only Docker.
 
 2. For a new feature, write the specification and the plan first: `/specify <feature-description>` produces `.specs/<feature>/SPEC.md` and `/plan <feature>` produces `.specs/<feature>/PLAN.md`.
 
-3. Write the failing scenario test first, then make it pass. The plugin stays POSIX sh (it runs under dash on Debian and bash-as-sh on macOS), names no agent in its core, and has no hard-coded install paths.
+3. Write the failing scenario test first, then make it pass. The plugin stays POSIX sh (it runs under dash on Debian and bash-as-sh on macOS), names no agent in its core (`tamed.tmux`, `scripts/tamed`, `share/tamed.conf`), and has no hard-coded install paths: hooks and keys call the command through `@tamed_command`.
 
 4. No comments in any code or configuration file, and no suppression comments. Explain the why in the commit message instead.
 
 5. Exactly one assertpy assertion per test, named `test_should_<behaviour>_when_<condition>`, independent of order.
 
-6. Changes to the contract (the commands and their arguments, the title protocol, the `@agent_*` options and formats) come with a compatibility path, a contract test for both forms and a `CHANGELOG.md` entry.
+6. Changes to the contract (the commands and their arguments, the title protocol, the `@agent_*` options and formats, the old command names) come with a compatibility path, a contract test for both forms and a `CHANGELOG.md` entry under `Unreleased`.
+
+7. Every new command, observe value, `@tamed_*` option and hook event needs a test that names it; `tests/test_coverage.py` reads them from the source and fails for any without one.
 
 ### Testing
 
@@ -119,7 +121,7 @@ Changes to behaviour also deserve a live check with a real agent in a private tm
 
 ## Release Process (Maintainers Only)
 
-1. Make sure `CHANGELOG.md` has a section for the version.
+1. Rename the `Unreleased` section of `CHANGELOG.md` to the version and its date, and start a new, empty `Unreleased` section above it.
 
 2. Tag the release and push the tag:
 

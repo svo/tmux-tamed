@@ -21,7 +21,7 @@ These rules are **MANDATORY** and violations will break the project:
 ### 3. POSIX SH FOR THE PLUGIN
 - `tamed.tmux`, `scripts/tamed`, `scripts/tamed-claude`, `bin/*` and `*.sh` start with `#!/bin/sh` and use nothing beyond POSIX sh
 - They run under dash on Debian (the builder image, the development box) and under bash-as-sh on macOS. A bashism that works on the Mac fails in `./test.sh`
-- `ps`, `sed`, `awk` and `date` differ between BSD and GNU; use only the forms both accept
+- `ps`, `sed`, `awk` and `date` differ between BSD and GNU; use only the forms both accept. Debian's `awk` is mawk 1.3.4 20200120, which takes the braces of an interval expression such as `{3}` as plain characters, so a regular expression for `awk` has none
 - Every shell file passes `shellcheck -x` and is formatted exactly as `shfmt -i 4 -ln posix` wants (4-space indent, `case` labels not indented)
 
 ### 4. NO HARD-CODED INSTALL PATHS
@@ -80,7 +80,7 @@ Commands run as `tamed <command>`. They need `TMUX`, and `TMUX_PANE` for everyth
 | Command | Effect |
 | --- | --- |
 | `waiting [label]` | Marks the pane waiting, keeping an earlier waiting time. When the pane becomes waiting it announces it: every client gets a five-second message, `<label> waiting: <session> › <window>[ › <title>]`, and every client's terminal gets a bell, unless that client shows the window, the pane is not hidden behind a zoomed pane, and the client runs inside the frontmost application (macOS `lsappinfo`) |
-| `asking <label> <depth> <pattern>` | Does what `waiting` does, then starts an approval watcher (`answered`). The watcher checks every second for the first minute, then every five seconds; each time it looks for `pattern` in the last `depth` lines, counted up from the last non-blank one. It runs `working` as soon as the pattern shows, and stops once the pane is no longer waiting on that request |
+| `asking <label> <depth> <pattern>` | Does what `waiting` does, then starts an approval watcher (`answered`). The watcher checks every second for the first minute, then every five seconds; each time it looks for `pattern`, an extended regular expression as the system's `awk` reads it, in the last `depth` lines, counted up from the last non-blank one. It runs `working` as soon as the pattern shows, and stops once the pane is no longer waiting on that request |
 | `working` | Marks the pane working, keeping an earlier start time |
 | `ready [label]` | Forgets the pane, then marks it waiting without announcing |
 | `clear` | Forgets the pane |
@@ -97,7 +97,7 @@ Commands run as `tamed <command>`. They need `TMUX`, and `TMUX_PANE` for everyth
 
 | Command | Key | Effect |
 | --- | --- | --- |
-| `next <client>` | `prefix a` | Goes to the next waiting pane: longest waiting first, skipping the current pane, wrapping around; says `No other agents waiting` when there is none |
+| `next <client>` | `prefix a` | Goes through the waiting panes in the order they started waiting, skipping the current pane: from a pane that is not waiting to the longest waiting, from a waiting pane to the one that started waiting after it, from the newest back to the longest waiting; says `No other agents waiting` when there is none |
 | `sessions <client>` | `prefix S` | Opens a menu of sessions: those with waiting agents first, then those with working agents, then the rest. Picking one switches to its agent pane |
 
 ### What observe acts on
@@ -107,7 +107,7 @@ The condition format evaluates, per pane, to one of these values. `observe` rece
 | Value | Meaning | What `observe` does |
 | --- | --- | --- |
 | `gone` | The pane is dead, or a shell other than the agent's recorded command is in front | If the agent's process is stopped on the pane's terminal, parks the marks in `@agent_suspended`; otherwise forgets the pane |
-| `quiet` | Working, but no output for the quiet period (15 seconds today) | Waits two seconds, looks again, then marks the pane waiting from its last output time, without announcing |
+| `quiet` | Working, but no output for `@tamed_quiet` seconds (15 by default) | Waits two seconds, looks again, then marks the pane waiting from its last output time, without announcing |
 | `live` | Working, with recent output | Nothing |
 | `waiting` | Waiting, with the agent still in front | Nothing |
 | `suspended` | Parked, with the shell still in front | Forgets the pane if the parked process has died; otherwise nothing |
@@ -116,13 +116,13 @@ The condition format evaluates, per pane, to one of these values. `observe` rece
 
 ### The settings the plugin applies
 
-Today these live in the imported conf; `tamed.tmux` will apply them.
+`tamed.tmux` checks the server's version and reads the options and the user's formats, then, in one `tmux` call, writes `@tamed_command` (the absolute path of `scripts/tamed`) and the effective `@tamed_quiet`, sources `share/tamed.conf`, adds tamed's parts to the user's formats, binds `s` and `w` and starts `watch`. It binds `@tamed_menu_key` and `@tamed_next_key` afterwards, each in a call of its own, so that a key tmux does not know costs only its own binding. `share/tamed.conf` holds what depends on no option: the formats, the hooks and the cleanup of earlier versions. Hooks and keys call the command as `#{q:@tamed_command}`, which `run-shell` expands and quotes when it runs.
 
-- **Formats**, as global options other tools read: `@agent_session_waiting`, `@agent_session_working`, `@agent_window_waiting`, `@agent_window_suffix`, `@agent_working_count`, `@agent_minutes`, `@agent_age`, `@agent_tree_waiting`, `@agent_tree_working`, `@agent_tree_state`, `@agent_session_tree_format`
-- **Window names**: both window-status formats carry `#{E:@agent_window_suffix}` after `#W`, which shows ` (<title> waiting...)` or ` (2 waiting...)`
-- **Status line**: `status-right` starts with the sessions that have waiting agents (orange) and the working count; `status-right-length` leaves room for it
-- **Key bindings**: `s` and `w` open session and window trees that show agent states, `S` opens the sessions menu, `a` goes to the next waiting agent
-- **Hooks**: `pane-title-changed` implements the title protocol and tracks the agent's title; `session-created` runs `watch`; `pane-created` clears marks a new pane inherits; `pane-moved` re-observes the moved pane after two seconds; `window-linked`, `window-unlinked` and `after-swap-window` run `check` after two seconds
+- **Formats**, as global options other tools read: `@agent_session_waiting`, `@agent_session_working`, `@agent_window_waiting`, `@agent_window_suffix`, `@agent_working_count`, `@agent_status_right`, `@agent_minutes`, `@agent_age`, `@agent_tree_waiting`, `@agent_tree_working`, `@agent_tree_state`, `@agent_session_tree_format`. The tree format shows `#{E:@tamed_tree_pane_prefix}`, `#{E:@tamed_tree_window_prefix}` and `#{E:@tamed_tree_session_prefix}` in front of each pane, window and session
+- **Window names**: unless `@tamed_window_names` is `off`, both window-status formats get `#{E:@agent_window_suffix}` right after their first `#W` or `#{window_name}`, or at the end, unless they already contain it; it shows ` (<title> waiting...)` or ` (2 waiting...)`
+- **Status line**: unless `@tamed_status` is `off`, `status-right` gets `#{E:@agent_status_right}`, the sessions that have waiting agents (orange) and the working count, in front, unless it already names `@agent_status_right` or `@agent_session_waiting`; `status-right-length` is raised to 120 when it is lower
+- **Key bindings**: unless `@tamed_trees` is `off`, `s` and `w` open session and window trees that show agent states; `@tamed_menu_key` (`S`) opens the sessions menu and `@tamed_next_key` (`a`) goes to the next waiting agent, and an empty key binds nothing. Nothing the user set is ever unbound or reset
+- **Hooks**: `pane-title-changed` implements the title protocol and tracks the agent's title; `session-created` runs `watch`; `pane-created` clears marks a new pane inherits; `pane-moved` re-observes the moved pane after two seconds; `window-linked`, `window-unlinked` and `after-swap-window` run `check` after two seconds. All but `pane-title-changed` sit at index 42
 - A few lines clean up state left by earlier versions (`migrate`, `@agent_orphans`, `@agent_now`, `@agent_name`, `@agent_auto`, the `window-layout-changed[0]` cleanup); they go once no running server needs them
 
 ### The Claude Code adapter
@@ -140,9 +140,11 @@ Today these live in the imported conf; `tamed.tmux` will apply them.
 | `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
 | `SessionEnd` | | `clear` |
 
-The filter is idempotent: it removes earlier hooks whose command contains the script's path, adds its own, leaves other hooks alone, and prints nothing when the result equals the input. Any install command must therefore never replace `settings.json` with empty output.
+The filter is idempotent: it removes earlier hooks whose command contains the script's path or any path given after `--args`, as given or as `@sh` writes it between its quotes, adds its own, leaves other hooks alone, and prints nothing when the result equals the input. Any install command must therefore never replace `settings.json` with empty output. It writes the wrapper's path as it is when it holds only `A-Za-z0-9_./+:,@%-`, so ordinary paths keep their bytes, and through `@sh` otherwise, so that a folder with a space or a quote still gives the shell one word. It reads every value of its input and fails when there is more than one, as jq fails on input that is not JSON, so nothing after the first value is lost.
 
 The wrapper, `scripts/tamed-claude`, reads `session_id`, `hook_event_name` and `agent_id` from the JSON on stdin when it runs inside tmux. On `SessionStart` and `UserPromptSubmit` from the main agent (no `agent_id`) it sets `@agent_resume` to `claude <session id>`. It then runs the core command with the same arguments, finding it by dropping `-claude` from its own path, so links under the old names keep working.
+
+`tamed-claude install [--remove PATH]... [SETTINGS]` runs the filter for the user and is the only part of the wrapper that prints. The hooks call the wrapper by the absolute path it was run as, links kept; the filter is found next to its resolved location. Besides the `--remove` paths it removes the hooks of the core next to that resolved location, its folder spelled by `cd` and `pwd`, which drop a relative link's `..` but keep the links of the folders above, as a path typed by hand does. An install through a link therefore replaces one through the plugin's folder; the other way round it cannot know the links and needs `--remove`. It reads a missing file as `{}`, says the hooks are already installed when the filter prints nothing, writes through a temporary file next to the settings that keeps their mode, and changes nothing and exits 1 when jq fails.
 
 The core (`scripts/tamed`, `tamed.tmux`) names no agent. Anything agent-specific lives in an adapter.
 
@@ -155,6 +157,35 @@ The core (`scripts/tamed`, `tamed.tmux`) names no agent. Anything agent-specific
 5. **Claude Code's hooks and screen.** No hook fires when a permission request is approved: `PermissionRequest` fires when the dialog opens and `PostToolBatch` only once the tool has finished. `esc to interrupt` is in the last two lines (the footer) only while Claude Code is busy and is hidden while the dialog is open; that is what `asking`'s depth and pattern look for. The `Notification` hook's `permission_prompt` does not fire after a quick approval. After `claude --resume` the title appears only once the session has started.
 6. **Output activity cannot detect an approval.** The permission dialog redraws about twice a second, so output alone cannot tell an open dialog from work. Hence the footer pattern.
 7. **Ctrl-Z looks like an exit.** It brings the shell to the front, exactly as the agent exiting does. The difference shows only as a stopped process-group leader on the pane's terminal, which is what `gone` checks before parking the marks.
+8. **One subscription name.** Subscribing a session again under `@agent-watch` replaces both the condition and the command, so `watch` keeps exactly one subscription per session across reloads and upgrades from the old command path. The condition reads the quiet period as `#{?#{m/r:^[1-9][0-9]*$,#{@tamed_quiet}},#{@tamed_quiet},15}` when tmux evaluates it, and `inspect` reads the same format for the wake arithmetic, so a changed `@tamed_quiet` acts at once, a value set after loading that is not a positive whole number without a leading zero counts as 15 rather than stopping the shell arithmetic (`08` is no number there), and the core works without `tamed.tmux`.
+9. **`set-hook` without an index replaces the whole array.** `share/tamed.conf` sets `pane-title-changed` that way, which drops any `pane-title-changed` hook set before it; the other hooks use index 42.
+10. **A trailing `;` ends a command.** tmux reads an argument that ends in `;` as the end of a command and drops the `;`, and one that ends in `\;` as ending in a plain `;`. `tamed.tmux` therefore passes every key and format it got from the user through `literal`, which turns a trailing `;` into `\;`; without it, a key such as `M-;` stops the whole load and a format loses its last character. The tests' `binding(key)` does the same.
+11. **Unset options and the message log.** `show-options -gv` fails on an unset option and tmux logs `invalid option` in the server's messages (`prefix ~`), even with standard error discarded. `show-options -gq NAME` prints nothing for an unset option, `NAME ''` for an empty one, and logs nothing, so `tamed.tmux` asks it first and reads the value with `-gqv` only when the option is set.
+12. **A message needs an attached client.** `display-message` with no client attached shows nothing and keeps nothing, and tmux runs its startup configuration before the first client attaches. Below 3.8, `tamed.tmux` therefore shows its message from a background job that polls `list-sessions -F '#{session_attached}'` once a second, for up to a minute, until a session has a client; tmux 3.3a's `list-clients` fails with `no current target` until the first session exists. A control-mode client receives the message as `%message <text>` on tmux 3.8, which is how the scenario sees it; tmux 3.3a sends control clients nothing.
+13. **`run-shell` waits for whoever holds its job's output.** It finishes only once the job's standard input and output, one socket, are closed everywhere. dash keeps the caller's descriptors open while it runs a function with redirections, so `function >/dev/null &` keeps `run-shell`, and with it a server's start, waiting for the whole function. `tamed.tmux` points its own descriptors at `/dev/null` with `exec` before it starts the job.
+
+### Options
+
+Read when `tamed.tmux` runs, with the earlier behaviour as the defaults. `@tamed_trees`, `@tamed_status` and `@tamed_window_names` are on unless set to `off`, and an empty key binds nothing; either way, nothing the user set is unbound or reset. The README's option table must name every one of them:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `@tamed_quiet` | `15` | Quiet seconds; anything but a positive whole number without a leading zero counts as 15, and the effective value is written back |
+| `@tamed_next_key` | `a` | Prefix key for `next` |
+| `@tamed_menu_key` | `S` | Prefix key for the sessions menu |
+| `@tamed_trees` | on | Agent trees on `s` and `w` |
+| `@tamed_status` | on | Add tamed to `status-right` |
+| `@tamed_window_names` | on | Add tamed to window names |
+| `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix`, `@tamed_tree_session_prefix` | empty | Formats in front of each pane, window and session in the trees |
+| `@tamed_command` | written by `tamed.tmux` | Read-only: the absolute path of `scripts/tamed` |
+
+### Loading
+
+- **Version check**: below tmux 3.8 (`#{version}`, or `tmux -V` where the format is empty; `next-` and a letter suffix are understood, an unparsable version such as `master` counts as new enough), `tamed.tmux` shows `tamed needs tmux 3.8 or later, found tmux <version>` and does nothing else. The version is the server's, not the client's. The message comes from a background job that waits up to a minute for an attached client and holds none of `run-shell`'s descriptors, so a load at server start shows it to the first client and does not hold up the start (hard-won facts 12 and 13)
+- **Idempotent**: running `tamed.tmux` again adds nothing twice, keeps the marks and keeps one subscription per session
+- **A key tmux does not know**, such as `Ctrl-s` for `C-s`, in `@tamed_menu_key` or `@tamed_next_key`, binds nothing; everything else still loads, `watch` included, and `tamed.tmux` exits 1 after printing tmux's message, which also stays in the server's messages (`prefix ~`)
+- **Linux, by capability**: `announce` runs `lsappinfo` only when `command -v` finds it, otherwise a client that shows the pane counts as looking at it; `woke` runs `sysctl -n kern.waketime` only when `command -v` finds it, and empty output means no wake. The checks look for the commands, not at `uname`, so the stub-based scenarios test the same rules on both systems
+- **Sleep handling**: a pane that is quiet across a wake gets the full quiet period after the wake
 
 ### Known limitations
 
@@ -164,35 +195,18 @@ Keep these documented in the README rather than working around them in the core:
 - A second Claude Code started in the same shell while one is suspended takes over the suspended one's marks
 - The busy text is Claude Code's footer text; if it changes, the pattern in the hook table changes with it. It is data, not code
 - Not ringing the bell for a pane that is on screen relies on macOS `lsappinfo`; Linux treats a client that shows the pane as looking at it
-
-### Target design
-
-- **Options**, read when `tamed.tmux` runs, with today's behaviour as the defaults; an empty key turns its binding off:
-
-  | Setting | Default | Option |
-  | --- | --- | --- |
-  | Quiet seconds | `15` | `@tamed_quiet` |
-  | Key for the next waiting agent | `a` | `@tamed_next_key` |
-  | Key for the sessions menu | `S` | `@tamed_menu_key` |
-  | Agent trees on `s` and `w` | on | `@tamed_trees` |
-  | Add tamed to `status-right` | on | `@tamed_status` |
-  | Add tamed to window names | on | `@tamed_window_names` |
-- **Add to the user's formats instead of overwriting them**: tamed's part goes at the start of `status-right` and after `#W` in both window-status formats, idempotently, so sourcing `~/.tmux.conf` again adds nothing twice; the formats stay exposed for users who place them themselves
-- **One subscription**: `watch` removes earlier `@agent-watch` subscriptions whose condition differs, so two never run at once after the quiet option changes or an upgrade
-- **Version check**: on tmux older than 3.8, show one message and do nothing else
-- **Linux**: skip `lsappinfo` and the wake check; everything else behaves the same
-- **Sleep handling**: a pane that is quiet across a wake gets the full quiet period after the wake (`sysctl -n kern.waketime` on macOS; where it does not exist, behave as before)
-- **Hook filter**: it also removes hooks that call other given paths, such as the old command names, so an upgrade never leaves both
+- The global `pane-title-changed` hook replaces any the user set before tamed loads
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
-| `tamed.tmux` | Entry point. TPM runs it, or `run-shell <dir>/tamed.tmux` does. Reads the options, applies formats, keys and hooks, starts `watch` |
+| `tamed.tmux` | Entry point. TPM runs it, or `run-shell <dir>/tamed.tmux` does. Checks the version, reads the options, sources `share/tamed.conf`, adds to the formats, starts `watch`, binds the keys |
 | `scripts/tamed` | The core command with all subcommands |
-| `scripts/tamed-claude` | The Claude Code hook wrapper |
+| `scripts/tamed-claude` | The Claude Code hook wrapper and its `install` command |
+| `share/tamed.conf` | The `@agent_*` formats, the hooks and the cleanup of earlier versions, sourced by `tamed.tmux` |
 | `share/claude-code-hooks.jq` | Merges tamed's hooks into Claude Code's `settings.json` |
-| `tests/` | pytest suite: scenarios, contracts, boundaries, the hook filter's properties; `tests/support/` holds the helpers, the fake agent and the stubs |
+| `tests/` | pytest suite: scenarios, contracts, boundaries, coverage, the hook filter's properties; `tests/support/` holds the helpers, the fake agent and the stubs |
 | `bin/` | Development scripts: `test` (the one quality gate), `create-image`, `setup-image-requirements`, `run-local` |
 | `*.sh` | Run the development scripts in the builder image: `test.sh`, `build.sh`, `push.sh`, `create-latest.sh` |
 | `infrastructure/` | Packer templates and Ansible playbooks and roles for the builder and development images |
@@ -204,16 +218,17 @@ Keep these documented in the README rather than working around them in the core:
 
 The commands live in `scripts/`, as in most TPM plugins, so a user who puts them on `PATH` does not get `bin/test` with them.
 
-Until the layout change lands, the four imported files sit at the repository root under their old names: `tmux-agent-status` (becomes `scripts/tamed`), `tmux-agent-status.conf` (the settings `tamed.tmux` applies), `tmux-agent-status-claude` (becomes `scripts/tamed-claude`) and `claude-code-hooks.jq` (becomes `share/claude-code-hooks.jq`). Tests reach them only through `tests/support/plugin.py`, the one place that changes with the layout.
+The four imported files moved with their history: `tmux-agent-status` to `scripts/tamed`, `tmux-agent-status-claude` to `scripts/tamed-claude`, `claude-code-hooks.jq` to `share/claude-code-hooks.jq` and `tmux-agent-status.conf` to `share/tamed.conf`. The configuration as it was imported stays in `tests/support/previous/tmux-agent-status.conf` for the upgrade scenarios. Tests reach the plugin's files only through `tests/support/plugin.py`, the one place that changes with the layout.
 
 ## Testing Requirements
 
 ### Framework
 
 - pytest, run through tox; `tox` is the only way to run the Python checks, `pytest` alone skips the gates
-- Each scenario class gets its own tmux server (`TmuxServer` in `tests/support/tmux.py`, the class-scoped `server` fixture in `tests/conftest.py`): a random `-L` name under a temporary `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, a fake `HOME`, killed afterwards; `@pytest.mark.server_environment(...)` on the class adds environment variables to it. Tests never touch the user's own tmux server
-- `tests/support/plugin.py` is the only place that knows where the plugin's files are: `install(home)` links the commands into the fake home's `.local/bin` and `load(server)` sources the conf, because the imported conf calls `~/.local/bin/tmux-agent-status`. When the layout changes, that module changes and nothing else does
-- The other support modules: `agent.py` runs the fake agent in a pane (`start_in_window`, `start_in_session`, `start_in_split`, `start_in_shell`, `FakeAgent` and the `AgentState` it reads), `screen.py` reads the screen through a second server (`Screen`, the class-scoped `screen` fixture), `processes.py` wraps `ps` and `pgrep`, and `claude_code.py` holds everything the tests know about Claude Code: the label, depth and pattern of its `asking` hook, which a contract test checks against the hook filter, its title symbol, its resume command, and the events `start_session`, `prompt`, `stop`, `ask_permission` and `ask_question`. As in the plugin, the generic modules name no agent; `plugin.py` names the adapter only by its files
+- Each scenario class gets its own tmux server (`TmuxServer` in `tests/support/tmux.py`, the class-scoped `server` fixture in `tests/conftest.py`): a random `-L` name under a temporary `TMUX_TMPDIR`, `TMUX` and `TMUX_PANE` removed, a fake `HOME`, killed afterwards. Markers on the class shape it: `server_environment(...)` adds environment variables, `server_settings(*lines)` gives it configuration lines to read before the plugin loads, as a user's `tmux.conf` would, `server_without(*commands)` leaves commands off its `PATH`, stubs included, `previous_setup` makes it source the configuration tamed replaces instead of loading the plugin, `loaded_at_start` puts the plugin's `run-shell` line into its startup configuration after the settings, so that tamed loads before any session exists, as it does from a user's `tmux.conf`, and `plugin_load_may_fail` lets loading the plugin exit non-zero without failing the class. Tests never touch the user's own tmux server
+- `tests/support/plugin.py` is the only place that knows where the plugin's files are: `install(home)` links `tamed`, `tamed-claude` and both old names into the fake home's `.local/bin`, `load(server)` runs `run-shell <root>/tamed.tmux` as a user's configuration would, `try_load(server)` does the same and returns the result without failing, `configuration_line()` is that `run-shell` line quoted for a configuration file, `load_previous(server)` sources `tests/support/previous/tmux-agent-status.conf`, and `run_entry(environment)` runs `tamed.tmux` outside tmux. Approval watchers run under the link when an agent's hook starts them and under the checkout path when a tmux hook does, so its process lookups match every path of the command, counting only the jobs of the class's own server. When the layout changes, that module changes and nothing else does
+- The other support modules: `agent.py` runs the fake agent in a pane (`start_in_window`, which can fire the hooks through any linked adapter name, `start_in_session`, `start_in_split`, `start_in_shell`, `FakeAgent` and the `AgentState` it reads), `screen.py` reads the screen through a second server (`Screen`, the class-scoped `screen` fixture), `processes.py` wraps `ps` and `pgrep`, `source.py` reads what the plugin's source defines (the core's commands and observe values, the hook filter's events, the `@tamed_*` options, the `@agent_*` formats and pane options, the wrapper's usage) for the coverage and README tests, and `claude_code.py` holds everything the tests know about Claude Code: the label, depth and pattern of its `asking` hook, which a contract test checks against the hook filter, its title symbol, its resume command, and the events `start_session`, `prompt`, `stop`, `ask_permission` and `ask_question`. As in the plugin, the generic modules name no agent; `plugin.py` names the adapter only by its files
+- `tests/support/recording/tmux` is a stub `tmux` for `tamed.tmux` alone: it answers the version from `FAKE_TMUX_VERSION` (and `#{version}` from `FAKE_TMUX_FORMAT_VERSION` when set), answers `list-sessions` with the attached-client count in `FAKE_TMUX_ATTACHED` (0 when unset), and records every other call in the file `FAKE_TMUX_CALLS` names; `tmux.recording_environment(calls, version, format_version, attached)` puts it first on `PATH`, and no tmux server is started. With `FAKE_TMUX_REAL` set it answers only the version and passes every other call to that tmux: `tmux.reporting_environment(version)`, given to `server_environment`, makes a real server look like that version to `tamed.tmux`
 
 ### Test Naming Convention
 
@@ -231,7 +246,7 @@ test_should_<expected_behaviour>_when_<condition>
 - Scenarios are slow: they start servers and wait for hooks. Run each scenario once in a **class-scoped fixture** and give each outcome its own one-assertion test. Tests only read; the fixture does all the acting
 - Tests are independent of each other and of their order: `pytest --random-order --random-order-bucket=class` shuffles within a class, so no test may depend on another test having run
 - Wait for asynchronous hooks with a `wait_until` that polls with a deadline. A bare `sleep` serves three purposes only: a check that nothing happened, sized from the delay it waits out; letting a new `@agent-watch` subscription take its first sample, which only sets the baseline and which tmux gives no sign of; and acting at a fixed offset on a scenario's clock, as `Timeline.at` in `tests/scenarios/test_sleep.py` does to write the wake time and to print during the quiet period
-- The quiet option does not exist yet, so `quiet` and `sleep` scenarios wait the real 15-second period; once it exists, keep the quiet period short through it so that they take seconds, not minutes
+- Keep the quiet period short with `@pytest.mark.server_settings("set -g @tamed_quiet 3")`, so that `quiet` and `sleep` scenarios take seconds; only the classes that pin the default wait the real 15-second period
 
 ### The fake agent and the stubs
 
@@ -243,32 +258,33 @@ test_should_<expected_behaviour>_when_<condition>
 
 - Pane and global options: `tmux display-message -p -t <pane> '#{@agent_waiting}'`, or the formats through `#{E:@agent_window_suffix}`
 - What only shows on screen (status line, window names, menus, messages, bells): the `screen` fixture (`tests/support/screen.py`) attaches a client from a second tmux server to the first one and `capture-pane`s it, logging bells with `bell-action any`, `monitor-bell on` and an `alert-bell` hook on the second server
+- A message for a client that attaches later: `server.control_output(text, timeout)` attaches a control-mode client, which receives every message as `%message <text>` and needs no display time, and returns its output once `text` appears
 
 ### Coverage
 
 There is no line-coverage target: most of the logic is tmux formats that tmux evaluates, and the scripts run from tmux's hooks. Instead:
 
 - every command, every value of the observe condition, every option and every hook event has at least one test
-- `tests/test_coverage.py` reads that list from the source (the core's `case $1 in` labels, the words of its `condition` format, the keys of `ours` in the hook filter; options join once `tamed.tmux` reads them) and fails when no other test module names an item in a test function's name or a string constant
+- `tests/test_coverage.py` reads that list from the source through `tests/support/source.py` (the core's `case $1 in` labels, the words of its `condition` format, the keys of `ours` in the hook filter, and every `@tamed_*` option that `tamed.tmux`, `share/tamed.conf` and `scripts/tamed` name) and fails when no other test module names an item in a test function's name or a string constant, as a whole word or, for an option, without its `@` between underscores, as in `test_should_..._when_tamed_quiet_is_set`
 
 ### Other test kinds
 
-- **Boundaries**: the core names no agent; no file has comments; nothing in the plugin has a hard-coded install path; every command, option and format in the README exists and the other way round
+- **Boundaries** (`tests/test_boundaries.py`): the core names no agent; no file has comments; every shell file is POSIX sh and executable; nothing in the plugin has a hard-coded install path, so none of its files (`plugin.PLUGIN_FILES`: `tamed.tmux` and the files in `scripts/` and `share/`) names `~/`, `.local/`, `.tmux/` or `/usr/local/`; no tracked file outside the skills names a machine path, such as a home folder. The README check reads the README's tables, not its prose: the table headed `Command | Run by | Effect` must name exactly the core's commands, `Option | Default | Effect` the `@tamed_*` options, `Format | Shows` the `@agent_*` formats `share/tamed.conf` sets, `Pane option | Holds` the `@agent_*` options set with `set-option -p`, and `Event | Matcher | Command` the events of the hook filter; the first word of each code span in a row's first cell names an item, so one row can name several, as `Stop`, `StopFailure` does. The README must also show the wrapper's usage, `tamed-claude install [--remove PATH]... [SETTINGS]`
 - **Contracts**: tamed as a user of Claude Code (hook input fields, event names, matchers, checked against saved samples with home paths, folder names and session IDs replaced) and as a provider (the title protocol's exact bytes, the options and formats other tools read)
-- **Properties of the hook filter**, with Hypothesis: idempotent, leaves other hooks alone, prints nothing when nothing changes, leaves no hook calling an old path; still one assertion per test
+- **Properties of the hook filter**, with Hypothesis: idempotent, leaves other hooks alone, prints nothing when nothing changes, leaves no hook calling an old path, and, for generated install folders, calls the wrapper as the first shell word; still one assertion per test
 
 ## Development Workflow
 
 ### Before Starting Work
 1. Specify before building: a new feature first gets `.specs/<feature>/SPEC.md` through `/specify <feature-description>` and `.specs/<feature>/PLAN.md` through `/plan <feature>`
-2. Read `scripts/tamed` and `tamed.tmux` (today: the imported files) in full before changing behaviour
+2. Read `scripts/tamed`, `tamed.tmux` and `share/tamed.conf` in full before changing behaviour
 3. Find the scenario class the change belongs to, and the existing files to edit rather than new ones to create
 
 ### During Development
 1. Write the failing scenario test first (`test-driven-development`)
 2. Implement in POSIX sh, one `tmux` call per state change, lock first
 3. Keep the core agent-free; put agent knowledge in the adapter
-4. Add every new command, observe value, option and hook event to the coverage list and give it a test
+4. Give every new command, observe value, option and hook event a test, and every new command, option, format, pane option and hook event a row in the README's tables; the coverage and README tests read them from the source
 5. No comments; names carry the what, the commit message carries the why
 
 ### Before Completing Work
@@ -331,4 +347,4 @@ Work is complete when:
 - [ ] No hard-coded install paths; the core names no agent
 - [ ] Contract changes come with a compatibility path, a contract test and a `CHANGELOG.md` entry
 - [ ] A new feature has `.specs/<feature>/SPEC.md` and `PLAN.md`
-- [ ] The README's commands, options and formats match the source
+- [ ] The README's tables of commands, options, formats, pane options and hook events match the source

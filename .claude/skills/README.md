@@ -40,10 +40,10 @@ This directory contains the Claude Code skills tailored to this project's rules:
 **Key features:**
 - One assertion per test with assertpy (critical project rule)
 - A private tmux server per scenario class, loaded through `tests/support/plugin.py`
-- The support modules: `tmux.py`, `plugin.py`, `agent.py` (the fake agent in a pane), `screen.py` (the screen through a second server), `processes.py`, and `claude_code.py`, the one module that knows Claude Code
+- The support modules: `tmux.py`, `plugin.py`, `agent.py` (the fake agent in a pane), `screen.py` (the screen through a second server), `processes.py`, `source.py` (what the plugin's source defines), and `claude_code.py`, the one module that knows Claude Code
 - The fake agent and the `lsappinfo` and `sysctl` stubs
 - Options read with `display-message -p`, the screen through a second server
-- A coverage test that reads the commands, observe values and hook events from the source, boundary tests, and Hypothesis properties for the hook filter
+- A coverage test that reads the commands, observe values, hook events and `@tamed_*` options from the source, boundary tests that also hold the README's tables to the source, and Hypothesis properties for the hook filter
 
 **Supporting files:**
 - `references/scenario-test-examples.md` - Complete examples: a scenario class with its snapshot, a Ctrl-Z scenario, the screen through the `screen` fixture, the stubs, the coverage test, a property
