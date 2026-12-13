@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code, plugin
+from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, FakeAgent
 from tests.support.screen import GRACE, STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
@@ -124,6 +124,18 @@ class TestShortQuiet(ShortQuietBehaviour):
     @classmethod
     def short_quiet(cls, server: TmuxServer) -> WentQuiet:
         return go_quiet(server)
+
+
+@pytest.mark.server_without(*tmux.MACOS_ONLY_COMMANDS)
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestShortQuietWithoutSysctl(ShortQuietBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def short_quiet(cls, server: TmuxServer) -> WentQuiet:
+        return go_quiet(server)
+
+    def test_should_find_no_sysctl_when_the_server_leaves_out_the_macos_only_commands(self, server: TmuxServer) -> None:
+        assert_that(server.finds("sysctl")).is_false()
 
 
 class TestQuietShortenedAfterLoading(ShortQuietBehaviour):
