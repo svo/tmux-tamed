@@ -1,0 +1,16 @@
+assertpy
+bandit
+black
+flake8
+flake8-bugbear
+hypothesis
+mypy
+pep8-naming
+pip-audit
+pytest
+pytest-random-order
+pytest-timeout
+pytest-watch
+radon
+semgrep
+xenon

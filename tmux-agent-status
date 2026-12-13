@@ -26,7 +26,7 @@ owned="#{O/p:#{?#{m/r:$fields,#{option_name}},1,}}"
 inspect() {
     read -r window waiting labelled covered since state <<EOF
 $(tmux display-message -p -t "$TMUX_PANE" \
-    "#{window_id} #{?@agent_waiting,1,0} #{?@agent_label,1,0} #{&&:#{window_zoomed_flag},#{&&:#{!:#{pane_zoomed_flag}},#{!:#{pane_floating_flag}}}} #{?pane_last_output_time,#{pane_last_output_time},0} $condition")
+        "#{window_id} #{?@agent_waiting,1,0} #{?@agent_label,1,0} #{&&:#{window_zoomed_flag},#{&&:#{!:#{pane_zoomed_flag}},#{!:#{pane_floating_flag}}}} #{?pane_last_output_time,#{pane_last_output_time},0} $condition")
 EOF
     [ -n "$window" ]
 }

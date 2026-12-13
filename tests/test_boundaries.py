@@ -1,0 +1,108 @@
+import re
+import shutil
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+from assertpy import assert_that
+
+from tests.support import plugin
+
+ROOT = plugin.ROOT
+SKILLS = ".claude/skills/"
+POSIX_SHEBANG = "#!/bin/sh"
+SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
+COMMENT_MARKERS = ("#",)
+HCL_COMMENT_MARKERS = ("#", "//")
+EXECUTABLE_MODE = "100755"
+MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
+
+
+def git(*arguments: str) -> str:
+    executable = shutil.which("git")
+    if executable is None:
+        raise FileNotFoundError("git is not on PATH")
+    return subprocess.run([executable, *arguments], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def tracked_files() -> list[str]:
+    return [name for name in git("ls-files", "-z").split("\0") if name]
+
+
+def tracked_modes() -> dict[str, str]:
+    entries = [entry for entry in git("ls-files", "-s", "-z").split("\0") if entry]
+    return {entry.split("\t", 1)[1]: entry.split(" ", 1)[0] for entry in entries}
+
+
+def text_of(name: str) -> str | None:
+    try:
+        return (ROOT / name).read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def text_files() -> Iterator[tuple[str, str]]:
+    for name in tracked_files():
+        text = text_of(name)
+        if text is not None:
+            yield name, text
+
+
+def outside_skills() -> Iterator[tuple[str, str]]:
+    return ((name, text) for name, text in text_files() if not name.startswith(SKILLS))
+
+
+def is_prose(name: str) -> bool:
+    path = Path(name)
+    return path.suffix == ".md" or path.name.startswith("LICENSE")
+
+
+def first_line(text: str) -> str:
+    return text.partition("\n")[0]
+
+
+def is_comment(line: str, number: int, markers: tuple[str, ...]) -> bool:
+    stripped = line.lstrip()
+    if number == 1 and stripped.startswith("#!"):
+        return False
+    return stripped.startswith(markers)
+
+
+def comment_lines(name: str, text: str) -> list[str]:
+    markers = HCL_COMMENT_MARKERS if name.endswith(".hcl") else COMMENT_MARKERS
+    return [f"{name}:{number}" for number, line in enumerate(text.splitlines(), 1) if is_comment(line, number, markers)]
+
+
+def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
+    mentions = [name for name in plugin.CORE_FILES if "claude" in (ROOT / name).read_text().lower()]
+
+    assert_that(mentions).is_empty()
+
+
+def test_should_have_no_comment_when_a_tracked_file_is_code_or_configuration() -> None:
+    comments = [line for name, text in outside_skills() if not is_prose(name) for line in comment_lines(name, text)]
+
+    assert_that(comments).is_empty()
+
+
+def test_should_use_the_posix_shell_when_a_tracked_file_has_a_shell_shebang() -> None:
+    offenders = [
+        name
+        for name, text in outside_skills()
+        if SHELL_SHEBANG.match(first_line(text)) and first_line(text) != POSIX_SHEBANG
+    ]
+
+    assert_that(offenders).is_empty()
+
+
+def test_should_be_executable_when_a_tracked_file_has_a_shebang() -> None:
+    modes = tracked_modes()
+    offenders = [name for name, text in text_files() if text.startswith("#!") and modes[name] != EXECUTABLE_MODE]
+
+    assert_that(offenders).is_empty()
+
+
+def test_should_mention_no_machine_path_when_a_file_is_tracked() -> None:
+    offenders = [name for name, text in outside_skills() if any(marker in text for marker in MACHINE_PATHS)]
+
+    assert_that(offenders).is_empty()

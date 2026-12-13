@@ -1,0 +1,30 @@
+---
+- name: Play for creating project build environment
+  hosts: all
+
+  pre_tasks:
+    - name: Install procps for the process checks of the plugin
+      ansible.builtin.apt:
+        pkg: procps
+      become: true
+
+  roles:
+    - git
+    - python
+    - ansible
+    - docker
+    - packer
+    - tox
+    - shellcheck
+    - ansible-lint
+    - jq
+    - shfmt
+    - tmux
+
+  post_tasks:
+    - name: Set python3 as default python
+      community.general.alternatives:
+        name: python
+        link: /usr/bin/python
+        path: /usr/bin/python3
+      become: true

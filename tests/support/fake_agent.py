@@ -1,0 +1,139 @@
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+HOOK_TIMEOUT_SECONDS = 5
+BUSY_FOOTER = "Working... (esc to interrupt)\n"
+ERASE_PREVIOUS_LINE = "\033[1A\033[2K\r"
+DIALOG = (
+    "Permission required\n"
+    "Run the command: ./build.sh\n"
+    "1. Yes\n"
+    "2. Yes, and do not ask again for this command\n"
+    "3. No, and tell the agent what to do instead\n"
+)
+
+
+def number(arguments: list[str], default: int) -> int:
+    try:
+        return int(arguments[0])
+    except (IndexError, ValueError):
+        return default
+
+
+def split_hook(arguments: list[str]) -> tuple[str, str, list[str]]:
+    if "--" in arguments:
+        separator = arguments.index("--")
+        head, command = arguments[:separator], arguments[separator + 1 :]
+    else:
+        head, command = arguments, []
+    event = head[0] if head else ""
+    agent_id = head[1] if len(head) > 1 else ""
+    return event, agent_id, command
+
+
+class FakeAgent:
+    def __init__(self, hook_command: str, session: str) -> None:
+        self.hook_command = hook_command
+        self.session = session
+        self.title = ""
+        self.handlers: dict[str, Callable[[list[str]], None]] = {
+            "print": self.print_lines,
+            "title": self.set_title,
+            "symbol": self.set_symbol,
+            "busy": self.set_busy,
+            "dialog": self.show_dialog,
+            "hook": self.fire_hook,
+            "exit": self.quit,
+        }
+
+    def write(self, text: str) -> None:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    def run(self, line: str) -> None:
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            words = []
+        if not words:
+            return
+        handler = self.handlers.get(words[0])
+        if handler is None:
+            self.write(f"unknown command: {words[0]}\n")
+            return
+        handler(words[1:])
+
+    def print_lines(self, arguments: list[str]) -> None:
+        for line in range(1, number(arguments, 1) + 1):
+            self.write(f"line {line}\n")
+
+    def set_title(self, arguments: list[str]) -> None:
+        self.title = " ".join(arguments)
+        self.write(f"\033]2;{self.title}\033\\")
+
+    def set_symbol(self, arguments: list[str]) -> None:
+        symbol = arguments[0] if arguments else ""
+        text = self.title.partition(" ")[2] or self.title
+        self.set_title([symbol, text])
+
+    def set_busy(self, arguments: list[str]) -> None:
+        if arguments and arguments[0] == "off":
+            self.write(ERASE_PREVIOUS_LINE)
+        else:
+            self.write(BUSY_FOOTER)
+
+    def show_dialog(self, arguments: list[str]) -> None:
+        self.write(DIALOG)
+
+    def fire_hook(self, arguments: list[str]) -> None:
+        event, agent_id, command = split_hook(arguments)
+        payload = {"session_id": self.session, "hook_event_name": event}
+        if agent_id:
+            payload["agent_id"] = agent_id
+        try:
+            subprocess.run(
+                [self.hook_command, *command],
+                input=json.dumps(payload),
+                text=True,
+                check=False,
+                timeout=HOOK_TIMEOUT_SECONDS,
+            )
+        except (OSError, subprocess.TimeoutExpired) as failure:
+            self.write(f"hook failed: {failure}\n")
+
+    def quit(self, arguments: list[str]) -> None:
+        sys.exit(number(arguments, 0))
+
+
+def commands(control: Path | None) -> Iterator[str]:
+    if control is None:
+        yield from sys.stdin
+        return
+    with os.fdopen(os.open(control, os.O_RDWR), encoding="utf-8") as stream:
+        yield from stream
+
+
+def parse_arguments(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="A fake coding agent for tmux panes")
+    parser.add_argument("--control", type=Path, help="fifo to read commands from instead of stdin")
+    parser.add_argument("--hook-command", default="tmux-agent-status-claude", help="command that hook runs")
+    parser.add_argument("--session", default=str(uuid.uuid4()), help="session_id sent to hooks")
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    options = parse_arguments(sys.argv[1:])
+    agent = FakeAgent(options.hook_command, options.session)
+    for line in commands(options.control):
+        agent.run(line)
+
+
+if __name__ == "__main__":
+    main()

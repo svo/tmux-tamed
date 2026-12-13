@@ -1,0 +1,100 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: 20 14 * * 4
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: [ubuntu-latest]
+
+    steps:
+      - id: checkout
+        name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - id: builder-decide
+        name: Builder:Decide
+        run: |
+          rebuild=false
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              changed_files=$(git diff --name-only "origin/$GITHUB_BASE_REF"...HEAD)
+              for changed_file in $changed_files; do
+                  case $changed_file in
+                  infrastructure/* | bin/create-image | bin/setup-image-requirements | build.sh | test.sh)
+                      rebuild=true
+                      ;;
+                  esac
+              done
+          elif ! docker manifest inspect svanosselaer/tmux-tamed-builder:latest >/dev/null 2>&1; then
+              rebuild=true
+          fi
+          echo "rebuild=$rebuild" >>"$GITHUB_OUTPUT"
+
+      - id: builder-build
+        name: Builder:Build
+        if: ${{ steps.builder-decide.outputs.rebuild == 'true' }}
+        run: |
+          if ! docker manifest inspect svanosselaer/tmux-tamed-builder:amd64 >/dev/null 2>&1; then
+              export BUILDER=svanosselaer/python-sprint-zero-builder
+          fi
+          ./build.sh builder amd64
+
+      - id: test
+        name: Test
+        env:
+          REBUILD: ${{ steps.builder-decide.outputs.rebuild }}
+        run: |
+          if [ "$REBUILD" = true ]; then
+              BUILDER_TAG=amd64 ./test.sh
+          else
+              ./test.sh
+          fi
+
+      - id: pytest-upload
+        name: Pytest:Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pytest-linux
+          path: build/pytest.xml
+        if: ${{ always() }}
+
+  macos:
+    runs-on: [macos-latest]
+
+    steps:
+      - id: checkout
+        name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - id: tools-install
+        name: Tools:Install
+        run: |
+          brew install tmux shellcheck shfmt jq ansible ansible-lint tox
+
+      - id: test
+        name: Test
+        run: |
+          ./bin/test
+
+      - id: pytest-upload
+        name: Pytest:Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pytest-macos
+          path: build/pytest.xml
+        if: ${{ always() }}

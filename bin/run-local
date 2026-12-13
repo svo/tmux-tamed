@@ -1,0 +1,74 @@
+#!/bin/sh
+
+set -e
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+state=/tmp/tmux-tamed-run-local-$(id -u)
+sockets="$state/sockets"
+home="$state/home"
+socket="tamed-local-$$"
+
+usage() {
+    echo "Usage: $0 [OPTIONS]"
+    echo "Options:"
+    echo " -c, --cleanup"
+}
+
+cleanup() {
+    [ -d "$state" ] || return 0
+    find "$sockets" -type s 2>/dev/null | while IFS= read -r leftover; do
+        tmux -S "$leftover" kill-server 2>/dev/null || :
+    done
+    rm -rf "$state"
+}
+
+ensure_state() {
+    [ -e "$state" ] || mkdir -m 0700 "$state"
+    [ -n "$(find "$state" -prune -type d -user "$(id -un)")" ] || {
+        echo "$state is not a folder owned by $(id -un)" >&2
+        exit 1
+    }
+}
+
+handle_options() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+        -c | --cleanup)
+            echo ""
+            echo "---------------------------------------"
+            echo "Removing servers and folders earlier runs left behind."
+            cleanup
+            echo ""
+            echo "---------------------------------------"
+            echo ""
+            ;;
+        *)
+            echo "Invalid option: $1" >&2
+            usage
+            exit 1
+            ;;
+        esac
+        shift
+    done
+}
+
+handle_options "$@"
+
+unset TMUX TMUX_PANE
+
+ensure_state
+mkdir -p "$sockets" "$home/.local/bin"
+ln -sf "$root/tmux-agent-status" "$home/.local/bin/tmux-agent-status"
+ln -sf "$root/tmux-agent-status-claude" "$home/.local/bin/tmux-agent-status-claude"
+printf 'set -g default-shell /bin/sh\nsource-file %s\n' "$root/tmux-agent-status.conf" >"$state/$socket.conf"
+
+export HOME="$home"
+export TMUX_TMPDIR="$sockets"
+export PATH="$home/.local/bin:$PATH"
+[ -z "${FAKE_FRONT_PID:-}${FAKE_WAKE_SEC:-}" ] || export PATH="$root/tests/support/stubs:$PATH"
+
+cd "$root"
+tmux -L "$socket" -f "$state/$socket.conf" new-session -d -x 200 -y 50 -s main
+tmux -L "$socket" split-window -t main 'exec python3 tests/support/fake_agent.py'
+echo "TMUX_TMPDIR=$sockets tmux -L $socket"
+exec tmux -L "$socket" attach -t main

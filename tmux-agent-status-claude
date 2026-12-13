@@ -6,7 +6,11 @@ script=${0%-claude}
 
 [ -n "$TMUX" ] && [ -n "$TMUX_PANE" ] && [ ! -t 0 ] || exec "$script" "$@"
 
-{ read -r session; read -r event; read -r subagent; } <<EOF
+{
+    read -r session
+    read -r event
+    read -r subagent
+} <<EOF
 $(jq -r '.session_id // "", .hook_event_name // "", .agent_id // ""')
 EOF
 
