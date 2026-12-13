@@ -63,6 +63,15 @@ install_hooks() {
             ;;
         esac
     done
+    case ${hook##*/} in
+    ?*-claude) ;;
+    *) refuse "${hook##*/} finds tamed by dropping -claude from its name, so run it as tamed-claude or another name ending in -claude; nothing was changed" ;;
+    esac
+    hook_core=${hook%-claude}
+    [ -f "$hook_core" ] && [ -x "$hook_core" ] ||
+        refuse "the hooks would run $hook_core, which is not an executable file: link ${hook_core##*/} next to ${hook##*/}; nothing was changed"
+    ! cmp -s "$hook_core" "$hook" ||
+        refuse "the hooks would run $hook_core, which is ${hook##*/} itself rather than the core: point ${hook_core##*/} at scripts/tamed; nothing was changed"
     named=${settings:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json}
     settings=$(resolved "$named") ||
         refuse "could not follow more than $link_limit links from $named, which is left as it was"
@@ -94,6 +103,8 @@ install_hooks() {
 }
 
 exec >/dev/null 2>&1
+
+[ "$script" != "$0" ] || exit 1
 
 [ -n "$TMUX" ] && [ -n "$TMUX_PANE" ] && [ ! -t 0 ] || exec "$script" "$@"
 

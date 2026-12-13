@@ -52,6 +52,7 @@ HOOK_INPUT = b"{}"
 RESOLVED_CORE = str(plugin.SCRIPT)
 INSTALL_TIMEOUT = 10.0
 LOOPING_NAME = "loop.json"
+UNSUFFIXED_NAME = "agent-hooks"
 
 
 @dataclass(frozen=True)
@@ -206,10 +207,61 @@ def install(
     return Installed(run, before, SettingsFile.read(path), expected, hook, tuple(removed))
 
 
-def attempt_install(place: Place, arguments: Sequence[str] = ()) -> Installed:
+def attempt_install(place: Place, arguments: Sequence[str] = (), wrapper: Path | None = None) -> Installed:
+    hook = wrapper or place.wrapper
     before = SettingsFile.read(place.settings)
-    run = run_install(place, str(place.wrapper), arguments)
-    return Installed(run, before, SettingsFile.read(place.settings), b"", place.wrapper, ())
+    run = run_install(place, str(hook), arguments)
+    return Installed(run, before, SettingsFile.read(place.settings), b"", hook, ())
+
+
+def lone_link_to_the_wrapper(factory: pytest.TempPathFactory, name: str = plugin.ADAPTER_COMMAND) -> Path:
+    link = factory.mktemp("lone") / name
+    link.symlink_to(plugin.ADAPTER)
+    return link
+
+
+def wrapper_link_beside_a_folder_named_like_the_core(factory: pytest.TempPathFactory) -> Path:
+    link = lone_link_to_the_wrapper(factory)
+    (link.parent / plugin.CORE_COMMAND).mkdir()
+    return link
+
+
+def wrapper_link_beside_a_core_that_is_the_wrapper(factory: pytest.TempPathFactory) -> Path:
+    link = lone_link_to_the_wrapper(factory)
+    (link.parent / plugin.CORE_COMMAND).symlink_to(plugin.ADAPTER)
+    return link
+
+
+def wrapper_link_beside_a_copy_of_the_wrapper(factory: pytest.TempPathFactory) -> Path:
+    link = lone_link_to_the_wrapper(factory)
+    shutil.copy2(plugin.ADAPTER, link.parent / plugin.CORE_COMMAND)
+    return link
+
+
+def wrapper_in_a_linked_folder_of_relative_links(factory: pytest.TempPathFactory) -> Path:
+    dots = factory.mktemp("dots")
+    (dots / "plugin").symlink_to(plugin.ROOT, target_is_directory=True)
+    (dots / "bin").mkdir()
+    for target in (plugin.SCRIPT, plugin.ADAPTER):
+        (dots / "bin" / target.name).symlink_to(Path("..") / "plugin" / target.relative_to(plugin.ROOT))
+    linked = factory.mktemp("linked") / "bin"
+    linked.symlink_to(dots / "bin", target_is_directory=True)
+    return linked / plugin.ADAPTER_COMMAND
+
+
+def wrapper_status(place: Place, wrapper: Path, *arguments: str) -> int | None:
+    try:
+        completed = subprocess.run(
+            [str(wrapper), *arguments],
+            input=HOOK_INPUT,
+            env=dict(place.environment),
+            check=False,
+            capture_output=True,
+            timeout=INSTALL_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return completed.returncode
 
 
 def old_paths_of(place: Place) -> tuple[str, str]:
@@ -527,9 +579,10 @@ class TestInstallingThroughAChainOfLinks:
     @pytest.fixture(scope="class")
     @classmethod
     def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
-        chained = tmp_path_factory.mktemp("links") / plugin.ADAPTER_COMMAND
-        chained.symlink_to(os.path.relpath(place.wrapper, chained.parent))
-        return install(place, chained)
+        folder = tmp_path_factory.mktemp("links")
+        for command in (plugin.CORE_COMMAND, plugin.ADAPTER_COMMAND):
+            (folder / command).symlink_to(os.path.relpath(plugin.installed(place.home, command), folder))
+        return install(place, folder / plugin.ADAPTER_COMMAND)
 
     def test_should_call_the_first_link_when_the_install_runs_through_a_chain_of_links(
         self, installed: Installed
@@ -696,6 +749,145 @@ class TestInstallingIntoSettingsThatLinkInALoop:
         assert_that(installed.after.neighbours).is_equal_to((LOOPING_NAME, SETTINGS_NAME))
 
     def test_should_print_nothing_on_standard_output_when_the_settings_file_is_a_link_in_a_loop(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.output).is_empty()
+
+
+class TestInstallingThroughALinkWithoutTheCoreNextToIt:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return attempt_install(place, wrapper=lone_link_to_the_wrapper(tmp_path_factory))
+
+    def test_should_fail_when_no_core_is_next_to_the_wrapper_link(self, installed: Installed) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_name_the_missing_core_in_the_error_when_no_core_is_next_to_the_wrapper_link(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.errors).contains(str(installed.hook.parent / plugin.CORE_COMMAND))
+
+    def test_should_create_no_settings_folder_when_no_core_is_next_to_the_wrapper_link(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.folder).is_false()
+
+    def test_should_print_nothing_on_standard_output_when_no_core_is_next_to_the_wrapper_link(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.output).is_empty()
+
+
+class TestInstallingThroughALinkBesideAFolderNamedLikeTheCore:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return attempt_install(place, wrapper=wrapper_link_beside_a_folder_named_like_the_core(tmp_path_factory))
+
+    def test_should_fail_when_the_core_beside_the_wrapper_link_is_a_folder(self, installed: Installed) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_name_the_core_in_the_error_when_the_core_beside_the_wrapper_link_is_a_folder(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.errors).contains(str(installed.hook.parent / plugin.CORE_COMMAND))
+
+    def test_should_create_no_settings_folder_when_the_core_beside_the_wrapper_link_is_a_folder(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.folder).is_false()
+
+
+class TestInstallingThroughALinkBesideACoreThatIsTheWrapper:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return attempt_install(place, wrapper=wrapper_link_beside_a_core_that_is_the_wrapper(tmp_path_factory))
+
+    def test_should_fail_when_the_core_beside_the_wrapper_link_is_the_wrapper(self, installed: Installed) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_name_the_core_in_the_error_when_the_core_beside_the_wrapper_link_is_the_wrapper(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.errors).contains(str(installed.hook.parent / plugin.CORE_COMMAND))
+
+    def test_should_create_no_settings_folder_when_the_core_beside_the_wrapper_link_is_the_wrapper(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.folder).is_false()
+
+
+class TestInstallingThroughALinkBesideACopyOfTheWrapper:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return attempt_install(place, wrapper=wrapper_link_beside_a_copy_of_the_wrapper(tmp_path_factory))
+
+    def test_should_fail_when_the_core_beside_the_wrapper_link_is_a_copy_of_the_wrapper(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_create_no_settings_folder_when_the_core_beside_the_wrapper_link_is_a_copy_of_the_wrapper(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.folder).is_false()
+
+
+class TestInstallingThroughRelativeLinksInALinkedFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return install(place, wrapper_in_a_linked_folder_of_relative_links(tmp_path_factory))
+
+    def test_should_exit_successfully_when_the_links_are_relative_in_a_linked_folder(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.status).is_equal_to(0)
+
+    def test_should_write_the_merged_hooks_when_the_links_are_relative_in_a_linked_folder(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.content).is_equal_to(installed.expected)
+
+    def test_should_call_the_link_when_the_links_are_relative_in_a_linked_folder(self, installed: Installed) -> None:
+        assert_that(invoked_paths(installed.after.settings)).is_equal_to({str(installed.hook)})
+
+
+class TestRunningTheWrapperUnderANameWithoutTheClaudeSuffix:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def status(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> int | None:
+        return wrapper_status(place, lone_link_to_the_wrapper(tmp_path_factory, UNSUFFIXED_NAME), "working")
+
+    def test_should_stop_with_an_error_when_the_wrapper_runs_under_a_name_without_the_claude_suffix(
+        self, status: int | None
+    ) -> None:
+        assert_that(status).is_equal_to(1)
+
+
+class TestInstallingThroughALinkWhoseNameLacksTheClaudeSuffix:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def installed(cls, place: Place, tmp_path_factory: pytest.TempPathFactory) -> Installed:
+        return attempt_install(place, wrapper=lone_link_to_the_wrapper(tmp_path_factory, UNSUFFIXED_NAME))
+
+    def test_should_fail_when_the_wrapper_link_lacks_the_claude_suffix(self, installed: Installed) -> None:
+        assert_that(installed.run.status).is_equal_to(1)
+
+    def test_should_name_the_link_in_the_error_when_the_wrapper_link_lacks_the_claude_suffix(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.run.errors).contains(UNSUFFIXED_NAME)
+
+    def test_should_create_no_settings_folder_when_the_wrapper_link_lacks_the_claude_suffix(
+        self, installed: Installed
+    ) -> None:
+        assert_that(installed.after.folder).is_false()
+
+    def test_should_print_nothing_on_standard_output_when_the_wrapper_link_lacks_the_claude_suffix(
         self, installed: Installed
     ) -> None:
         assert_that(installed.run.output).is_empty()

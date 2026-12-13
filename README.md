@@ -67,6 +67,7 @@ merges one hook per event into Claude Code's settings, `${CLAUDE_CONFIG_DIR:-$HO
 
 - Other hooks and settings stay as they are. The hooks of an earlier install through the same path are replaced, and so are those of an install through the plugin's folder when you install through a link to it
 - A missing file is created, with its folder
+- The hooks run the `tamed` next to the path you ran `tamed-claude` as, the name without `-claude`. When that is not an executable file, or is `tamed-claude` itself through a link or a copy, or the name does not end in `-claude`, it changes nothing and exits with an error, since the hooks would fail where nobody sees them
 - When the hooks are already there, it says so and leaves the file untouched
 - It writes a temporary file next to the settings and moves it into place, keeping the file's mode; when the settings are not valid JSON, hold more than one JSON value, or lie behind more than 40 links, as a loop of links does, it changes nothing and exits with an error. It never leaves the file empty
 - `--remove PATH` also removes every hook whose command contains `PATH`, such as the hooks of an earlier name (see [Upgrading from tmux-agent-status](#upgrading-from-tmux-agent-status))
