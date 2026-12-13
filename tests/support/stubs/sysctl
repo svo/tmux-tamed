@@ -4,4 +4,4 @@ wake=$FAKE_WAKE_SEC
 [ -z "$FAKE_WAKE_FILE" ] || [ ! -f "$FAKE_WAKE_FILE" ] || wake=$(cat "$FAKE_WAKE_FILE")
 [ "$1" = -n ] && [ "$2" = kern.waketime ] && [ -n "$wake" ] || exit 1
 
-echo "{ sec = $wake, usec = 0 } $(date)"
+echo "{ sec = $wake, usec = 0 } $(date '+%a %b %e %H:%M:%S %Y')"
