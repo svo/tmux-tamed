@@ -62,6 +62,10 @@ def load_previous(server: TmuxServer) -> None:
     server.source(PREVIOUS_CONF)
 
 
+def run_entry(environment: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(ENTRY)], env=dict(environment), check=False, capture_output=True, encoding="utf-8")
+
+
 def shell_command(server: TmuxServer, arguments: Iterable[str], pane: str | None) -> str:
     command = shlex.join([str(installed(server.home)), *arguments])
     return command if pane is None else f"TMUX_PANE={pane} {command}"

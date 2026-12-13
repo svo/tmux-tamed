@@ -12,9 +12,15 @@ TMUX = shutil.which("tmux")
 MINIMUM_VERSION = (3, 8)
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 STUBS = Path(__file__).resolve().parent / "stubs"
+RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
+VERSION_VARIABLE = "FAKE_TMUX_VERSION"
+FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
+CALLS_VARIABLE = "FAKE_TMUX_CALLS"
+ATTACHED_VARIABLE = "FAKE_TMUX_ATTACHED"
+REAL_TMUX_VARIABLE = "FAKE_TMUX_REAL"
 DEFAULT_SHELL = "set -g default-shell /bin/sh"
 SESSION = "main"
 WIDTH = "200"
@@ -48,6 +54,27 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 10.0, interval: f
         if time.monotonic() >= deadline:
             return False
         time.sleep(interval)
+
+
+def recording_path() -> str:
+    return os.pathsep.join([str(RECORDING), os.environ["PATH"]])
+
+
+def recording_environment(
+    calls: Path, version: str, format_version: str | None = None, attached: int = 0
+) -> dict[str, str]:
+    environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
+    environment["PATH"] = recording_path()
+    environment[VERSION_VARIABLE] = version
+    environment[CALLS_VARIABLE] = str(calls)
+    environment[ATTACHED_VARIABLE] = str(attached)
+    if format_version is not None:
+        environment[FORMAT_VERSION_VARIABLE] = format_version
+    return environment
+
+
+def reporting_environment(version: str) -> dict[str, str]:
+    return {"PATH": recording_path(), VERSION_VARIABLE: version, REAL_TMUX_VARIABLE: TMUX or ""}
 
 
 def display_arguments(fmt: str, target: str | None) -> list[str]:
@@ -132,6 +159,16 @@ class TmuxServer:
 
     def wait_until(self, predicate: Callable[[], bool], timeout: float = 10.0, interval: float = 0.1) -> bool:
         return wait_until(predicate, timeout, interval)
+
+    def control_output(self, until: str, timeout: float = 10.0) -> str:
+        log = self.work / f"{self.name}.control"
+        arguments = [self.executable, "-L", self.name, "-C", "attach-session"]
+        with log.open("w", encoding="utf-8") as output, subprocess.Popen(
+            arguments, env=self.environment, stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT
+        ) as client:
+            self.wait_until(lambda: until in log.read_text(encoding="utf-8"), timeout)
+            client.communicate(timeout=timeout)
+        return log.read_text(encoding="utf-8")
 
     def fire_count(self, hook: str, *scope: str) -> int:
         lines = self.tmux("show-hooks", *scope, "-F", FIRE_COUNTS).splitlines()

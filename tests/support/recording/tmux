@@ -1,0 +1,23 @@
+#!/bin/sh
+
+case $* in
+-V)
+    printf 'tmux %s\n' "$FAKE_TMUX_VERSION"
+    exit 0
+    ;;
+*'#{version}'*)
+    printf '%s\n' "${FAKE_TMUX_FORMAT_VERSION-$FAKE_TMUX_VERSION}"
+    exit 0
+    ;;
+esac
+
+[ -z "$FAKE_TMUX_REAL" ] || exec "$FAKE_TMUX_REAL" "$@"
+
+case $1 in
+list-sessions)
+    printf '%s\n' "${FAKE_TMUX_ATTACHED:-0}"
+    ;;
+*)
+    printf '%s\n' "$*" >>"$FAKE_TMUX_CALLS"
+    ;;
+esac

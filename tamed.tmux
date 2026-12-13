@@ -10,6 +10,36 @@ short_name='#W'
 long_name='#{window_name}'
 default_quiet=15
 status_width=120
+client_wait=60
+
+server_version() {
+    version=$(tmux display-message -p '#{version}')
+    [ -n "$version" ] || version=$(tmux -V)
+    printf '%s\n' "${version#tmux }"
+}
+
+older_than_minimum() {
+    case ${1#next-} in
+    [0-2].* | 3.[0-7] | 3.[0-7][!0-9]*) return 0 ;;
+    esac
+    return 1
+}
+
+client_attached() {
+    case $(tmux list-sessions -F '#{session_attached}') in
+    *[1-9]*) return 0 ;;
+    esac
+    return 1
+}
+
+show_once_a_client_attaches() {
+    waited=0
+    until client_attached || [ "$waited" -ge "$client_wait" ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    tmux display-message "$1"
+}
 
 setting() {
     if [ -n "$(tmux show-options -gq "$1")" ]; then
@@ -70,6 +100,13 @@ bind_chosen_key() {
     shift 2
     [ -z "$key" ] || tmux bind-key -N "$note" "$key" "$@" 2>&1
 }
+
+version=$(server_version)
+if older_than_minimum "$version"; then
+    exec </dev/null >/dev/null 2>&1
+    show_once_a_client_attaches "tamed needs tmux 3.8 or later, found tmux $version" &
+    exit 0
+fi
 
 quiet=$(quiet_period "$(setting @tamed_quiet "$default_quiet")")
 next_key=$(literal "$(setting @tamed_next_key a)")
