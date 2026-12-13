@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
-from tests.support import plugin
+from tests.support import plugin, processes
 from tests.support.tmux import TmuxServer
 
 FAKE_AGENT = Path(__file__).resolve().with_name("fake_agent.py")
+PYTHON = "python3"
 SHELL = re.compile(r"^-?(ba|da|fi|k|tc|z|c)?sh$")
 WINDOW = "agent"
 WAITING_WINDOW = f"{WINDOW}{plugin.WAITING_SUFFIX}"
@@ -37,10 +38,18 @@ def control_files(server: TmuxServer, name: str) -> tuple[Path, Path]:
     return control, server.work / f"{name}.pid"
 
 
-def command_line(server: TmuxServer, control: Path, pid_file: Path, adapter: Path | None = None) -> str:
+def command_line(
+    server: TmuxServer, control: Path, pid_file: Path, adapter: Path | None = None, program: str | Path = PYTHON
+) -> str:
     hook_command = adapter if adapter is not None else plugin.installed(server.home, plugin.ADAPTER_COMMAND)
-    words = ["python3", str(FAKE_AGENT), "--control", str(control), "--pid-file", str(pid_file)]
+    words = [str(program), str(FAKE_AGENT), "--control", str(control), "--pid-file", str(pid_file)]
     return shlex.join([*words, "--hook-command", str(hook_command)])
+
+
+def python_named(server: TmuxServer, name: str) -> Path:
+    link = server.work / name
+    link.symlink_to(os.path.realpath(processes.executable(PYTHON)))
+    return link
 
 
 def shows_prompt(server: TmuxServer, pane: str) -> bool:
@@ -201,9 +210,11 @@ def start_in_split(server: TmuxServer, target: str, name: str = WINDOW) -> FakeA
     return FakeAgent.running(server, pane, control, pid_file)
 
 
-def start_in_shell(server: TmuxServer, name: str = WINDOW, pane: str | None = None) -> FakeAgent:
+def start_in_shell(
+    server: TmuxServer, name: str = WINDOW, pane: str | None = None, program: str | Path = PYTHON
+) -> FakeAgent:
     control, pid_file = control_files(server, name)
     target = pane if pane is not None else new_shell_window(server, name)
-    typed = f"PATH={shlex.quote(server.environment['PATH'])} {command_line(server, control, pid_file)}"
+    typed = f"PATH={shlex.quote(server.environment['PATH'])} {command_line(server, control, pid_file, program=program)}"
     server.tmux("send-keys", "-t", target, typed, "Enter")
     return FakeAgent.running(server, target, control, pid_file)

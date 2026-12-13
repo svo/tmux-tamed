@@ -107,8 +107,9 @@ $(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty} #{@agent_command}')
 EOF
     [ -n "$tty" ] && [ -n "$command" ] &&
         ps -o pid=,pgid=,stat=,ucomm= -t "${tty#/dev/}" |
-        awk -v command="$command" '
-            $1 == $2 && $3 ~ /^T/ && index($4, command) == 1 { pid = $1; found++ }
+        awk -v command="$command" -v cut=15 '
+            function starts(text, prefix) { return index(text, prefix) == 1 }
+            $1 == $2 && $3 ~ /^T/ && (starts($4, command) || (length($4) >= cut && starts(command, $4))) { pid = $1; found++ }
             END { if (found != 1) exit 1; print pid }
         '
 }

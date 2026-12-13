@@ -12,6 +12,7 @@ from tests.support.screen import GRACE, Screen
 from tests.support.tmux import TmuxServer
 
 SECOND = "second"
+LONG_COMMAND = "agent-with-a-long-command-name"
 MONITOR_TIMEOUT = 10.0
 REACTION_TIMEOUT = 5.0
 BELL_TIMEOUT = 10.0
@@ -148,6 +149,21 @@ class SuspendBehaviour:
         assert_that(suspension.remaining).is_empty()
 
 
+class WorkingSuspendBehaviour(SuspendBehaviour):
+    def test_should_record_the_pid_the_state_and_the_time_when_the_working_agent_is_suspended(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.parked.suspended).is_equal_to(f"{suspension.pid} working {suspension.since}")
+
+    def test_should_restore_the_working_mark_with_its_original_time_when_the_working_agent_is_resumed(
+        self, suspension: Suspension
+    ) -> None:
+        assert_that(suspension.resumed.working).is_equal_to(suspension.since)
+
+    def test_should_leave_the_pane_not_waiting_when_the_working_agent_is_resumed(self, suspension: Suspension) -> None:
+        assert_that(suspension.resumed.waiting).is_empty()
+
+
 class WaitingSuspendBehaviour(SuspendBehaviour):
     def test_should_record_the_pid_the_state_the_time_and_the_label_when_the_waiting_agent_is_suspended(
         self, suspension: Suspension
@@ -167,25 +183,26 @@ class WaitingSuspendBehaviour(SuspendBehaviour):
 
 
 @pytest.mark.server_environment(FAKE_FRONT_PID="1")
-class TestSuspendedWhileWorking(SuspendBehaviour):
+class TestSuspendedWhileWorking(WorkingSuspendBehaviour):
     @pytest.fixture(scope="class")
     @classmethod
     def suspension(cls, server: TmuxServer, screen: Screen) -> Suspension:
         fake = agent.start_in_shell(server, WINDOW)
         return suspension_of(screen, fake, claude_code.prompt(fake))
 
-    def test_should_record_the_pid_the_state_and_the_time_when_the_working_agent_is_suspended(
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestSuspendedWithALongCommandName(WorkingSuspendBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer, screen: Screen) -> Suspension:
+        fake = agent.start_in_shell(server, WINDOW, program=agent.python_named(server, LONG_COMMAND))
+        return suspension_of(screen, fake, claude_code.prompt(fake))
+
+    def test_should_park_the_marks_when_an_agent_with_a_long_command_name_is_suspended(
         self, suspension: Suspension
     ) -> None:
-        assert_that(suspension.parked.suspended).is_equal_to(f"{suspension.pid} working {suspension.since}")
-
-    def test_should_restore_the_working_mark_with_its_original_time_when_the_working_agent_is_resumed(
-        self, suspension: Suspension
-    ) -> None:
-        assert_that(suspension.resumed.working).is_equal_to(suspension.since)
-
-    def test_should_leave_the_pane_not_waiting_when_the_working_agent_is_resumed(self, suspension: Suspension) -> None:
-        assert_that(suspension.resumed.waiting).is_empty()
+        assert_that(suspension.parked.suspended).is_not_empty()
 
 
 @pytest.mark.server_environment(FAKE_FRONT_PID="1")
