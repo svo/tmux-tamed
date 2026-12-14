@@ -13,6 +13,7 @@ AGENT_SESSIONS = ("alpha", "beta", "gamma")
 WAITING_ORDER = ("gamma", "alpha", "beta")
 WORKING_SESSION = "busy"
 IDLE_SESSION = "idle"
+SEMICOLON_SESSION = "idle;"
 TITLES = {"alpha": "Planning", "beta": "Testing", "gamma": "Reviewing", WORKING_SESSION: "Building"}
 MENU_TITLE = " Sessions "
 MENU_BORDER = "│"
@@ -42,6 +43,12 @@ class Menu:
     notes: dict[str, str]
     picked: str
     closed: str
+
+
+@dataclass(frozen=True)
+class Listing:
+    screen: str
+    names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -274,3 +281,23 @@ class TestNavigationWithOneWaitingAgent:
 
     def test_should_stay_on_the_pane_when_next_runs_from_the_only_waiting_pane(self, lone_agent: LoneAgent) -> None:
         assert_that(lone_agent.from_agent.shown).is_equal_to(lone_agent.agent)
+
+
+class TestSessionsMenuWithASessionNameEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def listing(cls, server: TmuxServer, screen: Screen) -> Listing:
+        shell = screen.shown_pane
+        server.tmux("new-session", "-d", "-s", tmux.argument(SEMICOLON_SESSION))
+        screen.show(shell)
+        shown = open_menu(server, screen)
+        names, _ = entries_of(shown)
+        return Listing(shown, names)
+
+    def test_should_open_the_sessions_menu_when_a_session_name_ends_in_a_semicolon(self, listing: Listing) -> None:
+        assert_that(listing.screen).contains(MENU_TITLE)
+
+    def test_should_list_the_session_with_its_trailing_semicolon_when_its_name_ends_in_a_semicolon(
+        self, listing: Listing
+    ) -> None:
+        assert_that(listing.names).contains(SEMICOLON_SESSION)

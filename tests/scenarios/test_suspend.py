@@ -1,4 +1,5 @@
 import os
+import re
 import signal
 from dataclasses import dataclass
 
@@ -7,7 +8,7 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin, processes
 from tests.support.agent import WINDOW, AgentState, FakeAgent
-from tests.support.claude_code import LABEL, REQUEST
+from tests.support.claude_code import DEPTH, LABEL, PATTERN, REQUEST
 from tests.support.screen import GRACE, Screen
 from tests.support.tmux import TmuxServer
 
@@ -16,6 +17,9 @@ LONG_COMMAND = "agent-with-a-long-command-name"
 MONITOR_TIMEOUT = 10.0
 REACTION_TIMEOUT = 5.0
 BELL_TIMEOUT = 10.0
+SEMICOLON_LABEL = "Agent;"
+SEMICOLON_PATTERN = f"{PATTERN};"
+SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 
 
 @dataclass(frozen=True)
@@ -31,6 +35,14 @@ class Suspension:
     parked_again: AgentState
     forgotten: AgentState
     remaining: dict[str, str]
+
+
+@dataclass(frozen=True)
+class SemicolonSuspension:
+    pid: int
+    since: str
+    parked: AgentState
+    resumed: AgentState
 
 
 def has_died(pid: int) -> bool:
@@ -251,3 +263,35 @@ class TestSuspendedWithDialogOpen(WaitingSuspendBehaviour):
         self, suspension: Suspension
     ) -> None:
         assert_that(suspension.forgotten.watchers).is_equal_to(0)
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestSuspendedWithALabelAndAPatternEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suspension(cls, server: TmuxServer) -> SemicolonSuspension:
+        fake = agent.start_in_shell(server, WINDOW)
+        claude_code.prompt(fake)
+        fake.dialog()
+        claude_code.ask_permission(fake, SEMICOLON_LABEL, SEMICOLON_PATTERN)
+        since = fake.option("@agent_waiting")
+        plugin.wait_for_watchers(server, 1)
+        parked = fake.suspend_until_parked()
+        return SemicolonSuspension(fake.pid, since, parked, resume(fake, 1))
+
+    def test_should_park_the_label_with_its_trailing_semicolon_when_the_asking_agent_is_suspended(
+        self, suspension: SemicolonSuspension
+    ) -> None:
+        assert_that(suspension.parked.suspended).is_equal_to(
+            f"{suspension.pid} waiting {suspension.since} {SEMICOLON_LABEL}"
+        )
+
+    def test_should_restore_the_label_with_its_trailing_semicolon_when_the_asking_agent_is_resumed(
+        self, suspension: SemicolonSuspension
+    ) -> None:
+        assert_that(suspension.resumed.label).is_equal_to(SEMICOLON_LABEL)
+
+    def test_should_set_the_request_again_with_its_trailing_semicolon_when_the_asking_agent_is_resumed(
+        self, suspension: SemicolonSuspension
+    ) -> None:
+        assert_that(suspension.resumed.asking).matches(SEMICOLON_REQUEST)

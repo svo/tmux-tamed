@@ -19,8 +19,8 @@ def resume_command(session_id: str) -> str:
     return f"claude {session_id}"
 
 
-def start_session(fake: FakeAgent) -> str:
-    fake.hook("SessionStart", "ready", LABEL)
+def start_session(fake: FakeAgent, label: str = LABEL) -> str:
+    fake.hook("SessionStart", "ready", label)
     return fake.wait_for_option("@agent_waiting")
 
 
@@ -34,8 +34,8 @@ def stop(fake: FakeAgent, label: str = LABEL) -> str:
     return fake.wait_for_option("@agent_waiting")
 
 
-def ask_permission(fake: FakeAgent) -> str:
-    fake.hook("PermissionRequest", "asking", LABEL, DEPTH, PATTERN)
+def ask_permission(fake: FakeAgent, label: str = LABEL, pattern: str = PATTERN) -> str:
+    fake.hook("PermissionRequest", "asking", label, DEPTH, pattern)
     return fake.wait_for_option("@agent_asking")
 
 
