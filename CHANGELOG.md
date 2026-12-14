@@ -44,5 +44,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The subscriptions and the approval watcher run when the core's path holds a `'`, `#`, `$`, `"` or `\`; before, the panes stopped changing state and approvals went unnoticed, with no error
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
+- A label or an `asking` pattern that ends in `;` keeps the `;`, when the pane is marked and when a suspended agent is resumed; tmux read it as the end of its command and dropped it, so messages showed the label without it and the watcher looked for the pattern without it. The sessions menu opens when it lists a session whose name ends in `;` and that has neither a client nor an agent, so that nothing follows the name; before, nothing opened and no error showed
 
 [Unreleased]: https://github.com/svo/tmux-tamed/commits/main

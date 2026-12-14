@@ -9,6 +9,10 @@ from tests.support.claude_code import LABEL, MESSAGE
 from tests.support.screen import STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
+SHORT_QUIET_SECONDS = 3
+QUIET_TIMEOUT = 15.0
+SEMICOLON_LABEL = "Agent;"
+
 
 @dataclass(frozen=True)
 class Started:
@@ -31,6 +35,14 @@ class Stopped:
     screen: str
     status: str
     bells: int
+
+
+@dataclass(frozen=True)
+class SemicolonLabels:
+    started: str
+    stopped: str
+    went_quiet: bool
+    stopped_after_quiet: str
 
 
 @dataclass(frozen=True)
@@ -171,3 +183,53 @@ class TestLifeCycleOtherWindowWithoutLsappinfo(LifeCycleBehaviour):
         self, life_cycle: LifeCycle
     ) -> None:
         assert_that(life_cycle.stopped.bells).is_equal_to(1)
+
+
+def label_on_start(server: TmuxServer) -> str:
+    fake = agent.start_in_window(server, "started")
+    claude_code.start_session(fake, SEMICOLON_LABEL)
+    return fake.option("@agent_label")
+
+
+def label_on_stop(server: TmuxServer) -> str:
+    fake = agent.start_in_window(server, "stopped")
+    claude_code.prompt(fake)
+    claude_code.stop(fake, SEMICOLON_LABEL)
+    return fake.option("@agent_label")
+
+
+def label_on_stop_after_quiet(server: TmuxServer) -> tuple[bool, str]:
+    fake = agent.start_in_window(server, "quiet")
+    claude_code.prompt(fake)
+    fake.print_and_wait()
+    went_quiet = server.wait_until(lambda: fake.option("@agent_waiting") != "", QUIET_TIMEOUT)
+    claude_code.stop(fake, SEMICOLON_LABEL)
+    return went_quiet, fake.wait_for_option("@agent_label")
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestLabelsEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def labels(cls, server: TmuxServer) -> SemicolonLabels:
+        return SemicolonLabels(label_on_start(server), label_on_stop(server), *label_on_stop_after_quiet(server))
+
+    def test_should_keep_the_trailing_semicolon_of_the_label_when_the_session_starts(
+        self, labels: SemicolonLabels
+    ) -> None:
+        assert_that(labels.started).is_equal_to(SEMICOLON_LABEL)
+
+    def test_should_keep_the_trailing_semicolon_of_the_label_when_the_agent_stops(
+        self, labels: SemicolonLabels
+    ) -> None:
+        assert_that(labels.stopped).is_equal_to(SEMICOLON_LABEL)
+
+    def test_should_mark_the_pane_waiting_before_the_agent_stops_when_the_agent_goes_quiet(
+        self, labels: SemicolonLabels
+    ) -> None:
+        assert_that(labels.went_quiet).is_true()
+
+    def test_should_keep_the_trailing_semicolon_of_the_label_when_the_agent_stops_after_going_quiet(
+        self, labels: SemicolonLabels
+    ) -> None:
+        assert_that(labels.stopped_after_quiet).is_equal_to(SEMICOLON_LABEL)

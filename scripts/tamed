@@ -39,6 +39,13 @@ escape_double_quotes() {
     sed 's/[\\"$]/\\&/g'
 }
 
+literal() {
+    case $1 in
+    *';') printf '%s\\;\n' "${1%;}" ;;
+    *) printf '%s\n' "$1" ;;
+    esac
+}
+
 subscribe() {
     observer=$(shell_quoted "$self" | escape_formats | escape_formats | escape_double_quotes)
     tmux set-hook -t "$1" -B "@agent-watch:%*:$condition" \
@@ -74,7 +81,7 @@ forget() {
 
 ask() {
     tmux show-options -p -v -t "$TMUX_PANE" @agent_waiting \; \
-        set-option -p -t "$TMUX_PANE" @agent_asking "$$ $1" \; \
+        set-option -p -t "$TMUX_PANE" @agent_asking "$(literal "$$ $1")" \; \
         run-shell -b "TMUX_PANE=$TMUX_PANE $(shell_quoted "$self" | escape_formats) answered $$"
 }
 
@@ -118,7 +125,7 @@ EOF
             ;;
         waiting)
             set -- "$@" \; set-option -p -t "$TMUX_PANE" @agent_waiting "$started"
-            [ -z "$label" ] || set -- "$@" \; set-option -p -t "$TMUX_PANE" @agent_label "$label"
+            [ -z "$label" ] || set -- "$@" \; set-option -p -t "$TMUX_PANE" @agent_label "$(literal "$label")"
             ;;
         esac
         tmux "$@" && [ "$kind" = waiting ] && [ -n "$asking" ] && ask "${asking#* }"
@@ -152,7 +159,7 @@ announce() {
 case $1 in
 waiting | asking)
     inspect || exit 0
-    label=${2:-Agent}
+    label=$(literal "${2:-Agent}")
     if [ "$waiting" = 0 ] && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "$label"; then
         announce
     elif [ "$labelled" = 0 ] && tmux show-options -p -v -t "$TMUX_PANE" @agent_waiting \; \
@@ -183,7 +190,7 @@ EOF
     done
     ;;
 ready)
-    forget && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "${2:-Agent}"
+    forget && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "$(literal "${2:-Agent}")"
     ;;
 working)
     tmux set-option -p -u -t "$TMUX_PANE" @agent_waiting \; \
@@ -366,7 +373,7 @@ EOF
         elif [ "$waiting" = 0 ] && [ "$session" = "$current" ]; then
             choice=$lines
         fi
-        set -- "$@" "$name" '' "$leave ; switch-client -t '$target'"
+        set -- "$@" "$(literal "$name")" '' "$leave ; switch-client -t '$target'"
         lines=$((lines + 1))
         listed=$((listed + 1))
     done <<EOF

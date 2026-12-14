@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -6,13 +7,15 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin
 from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, AgentState, FakeAgent
-from tests.support.claude_code import LABEL, MESSAGE, REQUEST
+from tests.support.claude_code import DEPTH, LABEL, MESSAGE, PATTERN, REQUEST
 from tests.support.screen import GRACE, STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 HOOK_TIMEOUT = 10.0
 APPROVAL_TIMEOUT = 3.0
 DELIBERATION = 4.0
+SEMICOLON_PATTERN = f"{PATTERN};"
+SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,12 @@ class Deliberation(Approval):
 
 
 @dataclass(frozen=True)
+class Unmatched(Requested):
+    marked_working: bool
+    shown: AgentState
+
+
+@dataclass(frozen=True)
 class Denial(Requested):
     shown: str
     bells: int
@@ -57,10 +66,10 @@ def start_busy_agent(server: TmuxServer, adapter: Path | None = None) -> FakeAge
     return fake
 
 
-def open_dialog(fake: FakeAgent) -> AgentState:
+def open_dialog(fake: FakeAgent, pattern: str = PATTERN) -> AgentState:
     fake.busy(False)
     fake.dialog()
-    claude_code.ask_permission(fake)
+    claude_code.ask_permission(fake, pattern=pattern)
     plugin.wait_for_watchers(fake.server, 1)
     return fake.state()
 
@@ -157,6 +166,37 @@ class TestSlowApproval(AskedBehaviour, ApprovalBehaviour):
 
     def test_should_keep_the_watcher_when_the_user_has_not_answered_yet(self, scenario: Deliberation) -> None:
         assert_that(scenario.undecided.watchers).is_equal_to(1)
+
+
+class TestRequestWithAPatternEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Unmatched:
+        fake = start_busy_agent(server)
+        asked = open_dialog(fake, SEMICOLON_PATTERN)
+        fake.busy()
+        marked_working = server.wait_until(lambda: fake.option("@agent_working") != "", DELIBERATION)
+        return Unmatched(asked=asked, marked_working=marked_working, shown=fake.state())
+
+    def test_should_record_the_pattern_with_its_trailing_semicolon_when_permission_is_asked(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.asked.asking).matches(SEMICOLON_REQUEST)
+
+    def test_should_not_mark_the_pane_working_when_the_screen_shows_the_pattern_without_its_trailing_semicolon(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.marked_working).is_false()
+
+    def test_should_keep_the_pane_waiting_when_the_screen_shows_the_pattern_without_its_trailing_semicolon(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.shown.waiting).is_equal_to(scenario.asked.waiting)
+
+    def test_should_keep_the_watcher_when_the_screen_shows_the_pattern_without_its_trailing_semicolon(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.shown.watchers).is_equal_to(1)
 
 
 @pytest.mark.server_environment(FAKE_FRONT_PID="1")

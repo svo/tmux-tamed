@@ -5,7 +5,7 @@ from pathlib import Path
 
 from tests.support import plugin
 
-DISPATCH = "case $1 in"
+DISPATCH = "\ncase $1 in\n"
 CASE_LINE = re.compile(r"\s*case\s.*\sin$")
 ESAC_LINE = re.compile(r"\s*esac\b")
 LABEL = re.compile(r"^\s*(\w[\w-]*(?:\s*\|\s*\w[\w-]*)*)\)", re.MULTILINE)
