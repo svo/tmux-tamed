@@ -1,5 +1,5 @@
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Self
 
@@ -21,6 +21,9 @@ TREE_FORMAT = "#{E:@agent_session_tree_format}"
 WAITING_STATE = "(waiting 0m)"
 WORKING_STATE = "(working 0m)"
 SESSION_LINE = f"{tmux.SESSION}: 2 windows (attached) {WAITING_STATE}"
+BACK_TO_BACK_PANES = 10
+TITLE_CHANGES_PER_SIGNAL = 2
+SIGNAL_COMMANDS = ("waiting", "working", "clear")
 
 
 def marked(server: TmuxServer, pane: str, mark: str) -> bool:
@@ -34,6 +37,26 @@ def marks(server: TmuxServer, pane: str) -> tuple[str, ...]:
 
 def title_command(title_format: str, signal: str) -> str:
     return f"printf '{title_format}' {shlex.quote(signal)}"
+
+
+def back_to_back(title_format: str, signals: Iterable[str]) -> str:
+    return "; ".join(title_command(title_format, signal) for signal in signals)
+
+
+def signal_jobs_running(server: TmuxServer) -> bool:
+    return any(plugin.pids_running(server, command) for command in SIGNAL_COMMANDS)
+
+
+def panes_marked(server: TmuxServer, panes: Iterable[str], mark: str) -> tuple[str, ...]:
+    return tuple(pane for pane in panes if marked(server, pane, mark))
+
+
+def panes_with_marks(server: TmuxServer, panes: Iterable[str]) -> tuple[str, ...]:
+    return tuple(pane for pane in panes if marks(server, pane))
+
+
+def drained(server: TmuxServer, sentinel: str) -> bool:
+    return marked(server, sentinel, "@agent_working") and not signal_jobs_running(server)
 
 
 @dataclass(frozen=True)
@@ -133,6 +156,65 @@ class TestOldTitleProtocol(TitleProtocolBehaviour):
         self, consumer_script: str
     ) -> None:
         assert_that(consumer_script).contains(f"printf '{OLD_TITLE_FORMAT}'")
+
+
+@dataclass(frozen=True)
+class BackToBackSignals:
+    panes: tuple[str, ...]
+    working: tuple[str, ...]
+    waiting: tuple[str, ...]
+    marked: tuple[str, ...]
+
+    @classmethod
+    def read(cls, server: TmuxServer, panes: tuple[str, ...]) -> Self:
+        return cls(
+            panes,
+            panes_marked(server, panes, "@agent_working"),
+            panes_marked(server, panes, "@agent_waiting"),
+            panes_with_marks(server, panes),
+        )
+
+
+def signal_back_to_back(server: TmuxServer, signals: Sequence[str]) -> BackToBackSignals:
+    panes = tuple(agent.new_shell_window(server, f"typed{index}") for index in range(BACK_TO_BACK_PANES))
+    sentinel = agent.new_shell_window(server, "sentinel")
+    fired = plugin.title_hook_fires(server) + TITLE_CHANGES_PER_SIGNAL * len(signals) * len(panes)
+    typed = back_to_back(TAMED_TITLE_FORMAT, signals)
+    for pane in panes:
+        server.tmux("send-keys", "-t", pane, typed, "Enter")
+    server.wait_until(lambda: plugin.title_hook_fires(server) >= fired, MARK_TIMEOUT)
+    server.tmux("send-keys", "-t", sentinel, title_command(TAMED_TITLE_FORMAT, "working"), "Enter")
+    server.wait_until(lambda: drained(server, sentinel), MARK_TIMEOUT)
+    return BackToBackSignals.read(server, panes)
+
+
+class TestWaitingThenWorkingSentBackToBack:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def signals(cls, server: TmuxServer) -> BackToBackSignals:
+        return signal_back_to_back(server, (f"waiting {SIGNALLED_LABEL}", "working"))
+
+    def test_should_mark_every_pane_working_when_each_pane_signals_waiting_then_working_back_to_back(
+        self, signals: BackToBackSignals
+    ) -> None:
+        assert_that(signals.working).is_equal_to(signals.panes)
+
+    def test_should_leave_no_pane_waiting_when_each_pane_signals_waiting_then_working_back_to_back(
+        self, signals: BackToBackSignals
+    ) -> None:
+        assert_that(signals.waiting).is_empty()
+
+
+class TestWorkingThenClearSentBackToBack:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def signals(cls, server: TmuxServer) -> BackToBackSignals:
+        return signal_back_to_back(server, ("working", "clear"))
+
+    def test_should_leave_no_pane_marked_when_each_pane_signals_working_then_clear_back_to_back(
+        self, signals: BackToBackSignals
+    ) -> None:
+        assert_that(signals.marked).is_empty()
 
 
 @dataclass(frozen=True)

@@ -100,6 +100,10 @@ def run_together(server: TmuxServer, copies: int, *arguments: str, pane: str | N
     server.tmux(*sequence[:-1])
 
 
+def title_hook_fires(server: TmuxServer) -> int:
+    return server.global_hook_fire_count(TITLE_HOOK, window_scope=True)
+
+
 def observations(server: TmuxServer, session: str = SESSION) -> int:
     return server.hook_fire_count(WATCH_HOOK, session)
 
