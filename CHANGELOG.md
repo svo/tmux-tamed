@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - `tamed.tmux`, the entry point that TPM runs, or `run-shell <folder>/tamed.tmux`; it finds its own folder, so the plugin works wherever it is installed
@@ -13,14 +15,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A change to `@tamed_quiet` acts at once, and a key that tmux does not know binds nothing without keeping the rest of tamed from loading
 - `@tamed_command`, which holds the absolute path of `scripts/tamed` that the hooks and keys run
 - The `@agent_status_right` format, tamed's part of `status-right`, for users who place it themselves
-- `tamed-claude install [--remove PATH]... [SETTINGS]`, which merges the Claude Code hooks into `settings.json` without ever leaving it empty; run through a link, it also replaces the hooks of an install through the plugin's folder
+- `tamed-claude install [--remove PATH]... [SETTINGS]`, which merges the Claude Code hooks into `settings.json` without ever leaving it empty; run through a link, it also replaces the hooks of an install through the plugin's folder. It keeps the hooks of the earlier setup, which call `tmux-agent-status-claude`, unless `--remove` names the old core's path as the settings spell it, as in `tamed-claude install --remove ~/.local/bin/tmux-agent-status`; without it, both sets of hooks run on every event
 - The hook filter, `share/claude-code-hooks.jq`, also removes the hooks of the paths given after `--args`
 - The title protocol accepts the prefix `tamed`: `tamed waiting <label>`, `tamed working` and `tamed clear`
-- One message, and nothing else, on a tmux server older than 3.8, shown once a client is attached
+- One message, and nothing else, on a tmux server older than 3.8, shown to the first client that attaches within a minute of loading
 - Linux support: where `lsappinfo` or `sysctl` is missing, a client that shows the pane counts as looking at it, and there is no wake to account for
 
 ### Changed
 
+- Moving from `tmux-agent-status` takes three steps, given in full in [Upgrading from tmux-agent-status](https://github.com/svo/tmux-tamed/blob/v0.1.0/README.md#upgrading-from-tmux-agent-status): replace its settings in `~/.tmux.conf` by loading tamed, install the Claude Code hooks with `--remove` and the old core's path, and link the old command names to the new commands if anything else still calls them
 - The commands are `scripts/tamed` and `scripts/tamed-claude`, from `tmux-agent-status` and `tmux-agent-status-claude`, and the hook filter is `share/claude-code-hooks.jq`
 - `tmux-agent-status.conf` is gone: `tamed.tmux`, which TPM or `run-shell` loads, applies its settings, and `share/tamed.conf`, the part `tamed.tmux` sources, is not meant to be sourced on its own
 - tamed adds its parts to `status-right` and to both window-status formats instead of replacing them, and only raises `status-right-length`
@@ -34,11 +37,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Deprecated
 
-- The command names `tmux-agent-status` and `tmux-agent-status-claude` keep working through links to `scripts/tamed` and `scripts/tamed-claude` for this release, and go after it
+- The command names `tmux-agent-status` and `tmux-agent-status-claude` keep working through links to `scripts/tamed` and `scripts/tamed-claude` for this release, and go after it. tamed makes no links: until they are made, the old names run whatever the earlier setup installed
 
 ### Removed
 
-- The cleanup of state left by earlier versions of the setup: marks kept as window options, which `scripts/tamed` moved to their pane; the `@agent_orphans` and `@agent_now` formats and the `window-layout-changed[0]` hook that used them; and the window names kept in `@agent_name` and `@agent_auto`, which loading the configuration restored. No running server held such state any more. A server that still holds some keeps it until it restarts: marks kept as window options show on every pane of their window, a window renamed by such a version keeps that name, and the old `window-layout-changed` hook keeps running `tmux-agent-status clear`. To clear it without a restart, unset the window options with `set-option -wu` and the hook with `set-hook -gu window-layout-changed[0]`
+- The cleanup of state left by earlier versions of the setup: marks kept as window options, which `scripts/tamed` moved to their pane; the `@agent_orphans` and `@agent_now` formats and the `window-layout-changed[0]` hook that used them; and the window names kept in `@agent_name` and `@agent_auto`, which loading the configuration restored. No running server held such state any more. A server that still holds some keeps it until it restarts: marks kept as window options show on every pane of their window, a window renamed by such a version keeps that name, and the old `window-layout-changed` hook keeps running `tmux-agent-status clear`. To clear it without a restart, first give each renamed window back the name in its `@agent_name` with `rename-window` and, unless its `@agent_auto` is `off`, unset its `automatic-rename`; then unset the window options with `set-option -wu` and the hook with `set-hook -gu window-layout-changed[0]`
 
 ### Fixed
 
@@ -46,4 +49,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
 - A label or an `asking` pattern that ends in `;` keeps the `;`, when the pane is marked and when a suspended agent is resumed; tmux read it as the end of its command and dropped it, so messages showed the label without it and the watcher looked for the pattern without it. The sessions menu opens when it lists a session whose name ends in `;` and that has neither a client nor an agent, so that nothing follows the name; before, nothing opened and no error showed
 
-[Unreleased]: https://github.com/svo/tmux-tamed/commits/main
+[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/svo/tmux-tamed/releases/tag/v0.1.0
