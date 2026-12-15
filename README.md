@@ -97,7 +97,11 @@ The other way round, an install through the plugin's folder cannot tell which li
 | `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
 | `SessionEnd` | | `clear` |
 
-Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume`.
+Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume`. In three cases it runs something other than the hook's command:
+
+- A turn that ends while a background subagent or workflow is running, a `Stop` whose `background_tasks` lists one with the status `running`, runs `working` instead of `waiting`, unless an agent of the session still has a request open (see below). Claude Code starts a turn of its own once the work reports, and the bell rings when that turn ends. A turn that ends with only background shells or monitors running still marks the pane waiting, since they may be servers or watchers that never end
+- `PostToolBatch` runs `working` only when no other agent of the session, the main agent or a subagent, whose input names an `agent_id`, still has a question or a permission request open. So a background subagent's tools do not end a request the main agent is waiting on, answering the main agent's question does not hide a subagent's request, and a subagent whose own request you approved is seen working again once its tools have run. `tamed-claude` keeps the agents with a request open in the pane option `@tamed_claude_askers`: an agent is added by its `PreToolUse` or `PermissionRequest`, removed by its own `PostToolBatch`, or the main agent's `Stop`, and the list is emptied by a new prompt and when a session starts or ends
+- A subagent that asks again while it is still in that list, and no other agent is, has had its earlier request answered, since an agent's requests come one at a time; a subagent can run several tools in one batch, so no `PostToolBatch` may have come in between. `tamed-claude` then runs `working` before `asking`, so the new request shows its message and rings like any other
 
 ## Options
 
@@ -240,6 +244,9 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 ## Known Limitations
 
 - After a denied request, the watcher keeps checking until the next prompt or tool batch, or until the agent exits
+- A turn of Claude Code that ends with a question in plain text while a background subagent or workflow runs leaves the pane working, without a bell, until the work has reported and that turn has ended
+- After you approve a background subagent's request, the pane shows waiting until the subagent's tool batch ends or it asks again: Claude Code's footer shows no busy text while only a background agent works, so the watcher cannot see the approval
+- A subagent's request that ends without a tool batch, as when the subagent is stopped, counts as open until the next prompt, and until then no tool batch marks the pane working
 - A second Claude Code started in the same shell while one is suspended takes over the suspended one's marks
 - `esc to interrupt` is Claude Code's footer text; if Claude Code changes it, the pattern in `share/claude-code-hooks.jq` changes with it
 - Not ringing the bell for a pane on screen relies on macOS `lsappinfo`; on Linux, a client that shows the pane counts as looking at it

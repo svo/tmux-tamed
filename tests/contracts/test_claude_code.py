@@ -10,7 +10,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support import plugin
-from tests.support.claude_code import DEPTH, LABEL, PATTERN
+from tests.support.claude_code import DEPTH, LABEL, PATTERN, REPORTING_TYPES, RUNNING
 
 SAMPLES = Path(__file__).resolve().parent / "samples" / "claude_code"
 FILTER = plugin.HOOK_FILTER
@@ -18,7 +18,12 @@ WRAPPER = plugin.ADAPTER
 SESSION_FIELD = "session_id"
 EVENT_FIELD = "hook_event_name"
 AGENT_FIELD = "agent_id"
-WRAPPER_FIELDS = frozenset({SESSION_FIELD, EVENT_FIELD, AGENT_FIELD})
+TASKS_FIELD = "background_tasks"
+TASK_TYPE_FIELD = "type"
+TASK_STATUS_FIELD = "status"
+WRAPPER_FIELDS = frozenset({SESSION_FIELD, EVENT_FIELD, AGENT_FIELD, TASKS_FIELD, TASK_TYPE_FIELD, TASK_STATUS_FIELD})
+STOP = "Stop"
+SUBAGENT_TYPE = REPORTING_TYPES[0]
 SUBAGENT_SUFFIX = "-subagent"
 UNCAPTURED_EVENTS = frozenset({"StopFailure"})
 MATCHED_FIELDS = {"SessionStart": "source", "Notification": "notification_type", "PreToolUse": "tool_name"}
@@ -28,6 +33,7 @@ EVENT_MATCHER = re.compile(r"(\w+):\s*\[\s*\{matcher:\s*\"([^\"]*)\"\}")
 MATCHER = re.compile(r"matcher:\s*\"([^\"]*)\"")
 JQ_PROGRAM = re.compile(r"jq -r '([^']*)'")
 JQ_FIELD = re.compile(r"\.(\w+)")
+JQ_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 HOOK_DEFINITION = re.compile(r"^def (\w+): run\(\"([^\"]*)\"\);$", re.MULTILINE)
 ASKING = "asking"
 LABELLED_COMMANDS = ("waiting", ASKING, "ready")
@@ -42,6 +48,12 @@ def ours_table(filter_source: str) -> str:
 
 def wrapper_fields(wrapper_source: str) -> frozenset[str]:
     return frozenset(field for program in JQ_PROGRAM.findall(wrapper_source) for field in JQ_FIELD.findall(program))
+
+
+def wrapper_strings(wrapper_source: str) -> frozenset[str]:
+    return frozenset(
+        text for program in JQ_PROGRAM.findall(wrapper_source) for text in JQ_STRING.findall(program) if text
+    )
 
 
 def hook_arguments(filter_source: str) -> dict[str, list[str]]:
@@ -84,6 +96,21 @@ class Sample:
     def from_subagent(self) -> bool:
         return self.name.endswith(SUBAGENT_SUFFIX)
 
+    @property
+    def tasks(self) -> tuple[Mapping[str, object], ...]:
+        entries = self.fields.get(TASKS_FIELD, [])
+        if not isinstance(entries, list):
+            return ()
+        return tuple(entry for entry in entries if isinstance(entry, dict))
+
+    @property
+    def task_fields(self) -> frozenset[str]:
+        return frozenset(field for task in self.tasks for field in task)
+
+    @property
+    def task_kinds(self) -> frozenset[tuple[object, object]]:
+        return frozenset((task.get(TASK_TYPE_FIELD), task.get(TASK_STATUS_FIELD)) for task in self.tasks)
+
     def carries(self, field: str) -> bool:
         return field in self.fields
 
@@ -98,6 +125,7 @@ class ClaudeCodeContract:
     matchers: Mapping[str, str]
     matcher_strings: tuple[str, ...]
     wrapper_fields: frozenset[str]
+    wrapper_strings: frozenset[str]
     hook_arguments: Mapping[str, list[str]]
 
     @classmethod
@@ -110,6 +138,7 @@ class ClaudeCodeContract:
             dict(EVENT_MATCHER.findall(table)),
             tuple(MATCHER.findall(filter_source)),
             wrapper_fields(WRAPPER.read_text(encoding="utf-8")),
+            wrapper_strings(WRAPPER.read_text(encoding="utf-8")),
             hook_arguments(filter_source),
         )
 
@@ -119,7 +148,12 @@ class ClaudeCodeContract:
 
     @property
     def sampled_fields(self) -> frozenset[str]:
-        return frozenset(field for sample in self.samples for field in sample.fields)
+        top = frozenset(field for sample in self.samples for field in sample.fields)
+        return top | frozenset(field for sample in self.samples for field in sample.task_fields)
+
+    @property
+    def stopped_task_kinds(self) -> frozenset[tuple[object, object]]:
+        return frozenset(kind for sample in self.samples if sample.event == STOP for kind in sample.task_kinds)
 
     @property
     def asking_arguments(self) -> tuple[str, ...]:
@@ -131,6 +165,9 @@ class ClaudeCodeContract:
 
     def lacking(self, field: str) -> list[str]:
         return [sample.name for sample in self.samples if not sample.carries(field)]
+
+    def stops_without_tasks(self) -> list[str]:
+        return [sample.name for sample in self.samples if sample.event == STOP and not sample.carries(TASKS_FIELD)]
 
     def misnamed(self) -> list[str]:
         return [sample.name for sample in self.samples if sample.event != sample.named_event]
@@ -198,6 +235,19 @@ class TestClaudeCodeHooks:
         self, contract: ClaudeCodeContract
     ) -> None:
         assert_that(contract.wrapper_fields).is_equal_to(WRAPPER_FIELDS)
+
+    def test_should_list_the_background_tasks_when_the_main_agent_stops(self, contract: ClaudeCodeContract) -> None:
+        assert_that(contract.stops_without_tasks()).is_empty()
+
+    def test_should_describe_a_running_subagent_by_its_type_and_status_when_the_main_agent_stops_while_it_works(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.stopped_task_kinds).contains((SUBAGENT_TYPE, RUNNING))
+
+    def test_should_compare_the_tasks_with_the_running_status_and_the_reporting_types_when_the_wrapper_reads_them(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.wrapper_strings).is_equal_to({RUNNING, *REPORTING_TYPES})
 
     def test_should_watch_the_footer_for_the_busy_text_when_the_filter_defines_the_asking_hook(
         self, contract: ClaudeCodeContract

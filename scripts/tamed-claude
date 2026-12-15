@@ -97,6 +97,29 @@ install_hooks() {
     refuse "could not write $settings, which is left as it was"
 }
 
+including() {
+    case " $1 " in
+    *" $2 "*) printf '%s\n' "$1" ;;
+    *) printf '%s\n' "${1:+$1 }$2" ;;
+    esac
+}
+
+excluding() {
+    kept=
+    for entry in $1; do
+        [ "$entry" = "$2" ] || kept=${kept:+$kept }$entry
+    done
+    printf '%s\n' "$kept"
+}
+
+remember_askers() {
+    if [ -n "$1" ]; then
+        tmux set-option -p -t "$TMUX_PANE" @tamed_claude_askers "$1"
+    else
+        tmux set-option -p -u -t "$TMUX_PANE" @tamed_claude_askers
+    fi
+}
+
 [ "$1" != install ] || {
     shift
     install_hooks "$@"
@@ -112,14 +135,39 @@ exec >/dev/null 2>&1
     read -r session
     read -r event
     read -r subagent
+    read -r reporting
 } <<EOF
-$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // ""')
+$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow"))')
 EOF
 
 case $event in
 SessionStart | UserPromptSubmit)
     [ -z "$session" ] || [ -n "$subagent" ] ||
         tmux set-option -p -t "$TMUX_PANE" @agent_resume "claude $session"
+    ;;
+esac
+
+set -f
+askers=$(tmux display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}')
+asker=${subagent:-main}
+case $event in
+SessionStart | SessionEnd | UserPromptSubmit) open= ;;
+PreToolUse | PermissionRequest) open=$(including "$askers" "$asker") ;;
+PostToolBatch | Stop | StopFailure) open=$(excluding "$askers" "$asker") ;;
+*) open=$askers ;;
+esac
+[ "$open" = "$askers" ] || remember_askers "$open"
+
+case $event in
+PreToolUse | PermissionRequest)
+    [ -z "$subagent" ] || [ "$open" != "$askers" ] ||
+        [ -n "$(excluding "$askers" "$subagent")" ] || "$script" working
+    ;;
+PostToolBatch)
+    [ -z "$open" ] || exit 0
+    ;;
+Stop)
+    [ -n "$open" ] || [ "$reporting" != true ] || exec "$script" working
     ;;
 esac
 

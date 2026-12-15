@@ -8,6 +8,8 @@ DEPTH = "2"
 PATTERN = "esc to interrupt"
 REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(PATTERN)}$"
 SYMBOL = "✳"
+RUNNING = "running"
+REPORTING_TYPES = ("subagent", "workflow")
 MESSAGE = f"{LABEL} {plugin.MESSAGE_MARK} {WINDOW}"
 
 
@@ -29,13 +31,25 @@ def prompt(fake: FakeAgent, agent_id: str | None = None) -> str:
     return fake.wait_for_option("@agent_working")
 
 
-def stop(fake: FakeAgent, label: str = LABEL) -> str:
+def background_task(kind: str, status: str = RUNNING) -> str:
+    return f"{kind}:{status}"
+
+
+def end_turn(fake: FakeAgent, label: str = LABEL) -> None:
     fake.hook("Stop", "waiting", label)
+
+
+def stop(fake: FakeAgent, label: str = LABEL) -> str:
+    end_turn(fake, label)
     return fake.wait_for_option("@agent_waiting")
 
 
-def ask_permission(fake: FakeAgent, label: str = LABEL, pattern: str = PATTERN) -> str:
-    fake.hook("PermissionRequest", "asking", label, DEPTH, pattern)
+def tool_batch(fake: FakeAgent, agent_id: str | None = None) -> None:
+    fake.hook("PostToolBatch", "working", agent_id=agent_id)
+
+
+def ask_permission(fake: FakeAgent, label: str = LABEL, pattern: str = PATTERN, agent_id: str | None = None) -> str:
+    fake.hook("PermissionRequest", "asking", label, DEPTH, pattern, agent_id=agent_id)
     return fake.wait_for_option("@agent_asking")
 
 

@@ -23,7 +23,7 @@ Hard-won facts it leans on: 5 (`PostToolBatch` fires once the tool has finished,
 
 ### Adapters
 
-- `scripts/tamed-claude`: the `jq` program prints a fourth line, `any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow"))`; the `case` gains `PostToolBatch`, which exits when `agent_id` is set, and `Stop`, which runs `"$script" working` when that line is `true`
+- `scripts/tamed-claude`: the `jq` program prints a fourth line, `any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow"))`. The wrapper reads `@tamed_claude_askers` with `display-message`, works out the new list with `including` and `excluding`, and writes it only when it changes. The `case` gains `PostToolBatch`, which exits while the list, without the agent whose batch ended, is not empty, and `Stop`, which runs `"$script" working` when the fourth line is `true` and the list is empty. `set -f` keeps an id from being read as a glob. On a subagent's `PreToolUse` or `PermissionRequest`, when the list did not change and holds no one else, it runs `"$script" working` before the given command
 - `share/claude-code-hooks.jq`: no change, so the filter still prints nothing for settings installed by 0.1.0
 
 ### Plugin entry point (`tamed.tmux`)
@@ -42,7 +42,7 @@ Hard-won facts it leans on: 5 (`PostToolBatch` fires once the tool has finished,
 
 1. [ ] specification and plan
 2. [ ] fake agent `tasks`, `FakeAgent.tasks`, the Claude Code constants and events
-3. [ ] scenario tests in `tests/scenarios/test_background.py`; they fail against 0.1.0's wrapper where the behaviour changes
+3. [ ] scenario tests in `tests/scenarios/test_background.py`; they fail against 0.1.0's wrapper where the behaviour changes, and those of `TestSubagentToolBatchAfterASubagentRequest` against a wrapper that ignores every subagent's tool batch
 4. [ ] wrapper: background work on `Stop`, subagents' `PostToolBatch`, until the scenario tests pass
 5. [ ] contract: samples and tests
 6. [ ] documentation: README, `CHANGELOG.md`, `.claude/CLAUDE.md`
@@ -61,5 +61,6 @@ Hard-won facts it leans on: 5 (`PostToolBatch` fires once the tool has finished,
 
 - Risk: Claude Code uses another status for in-flight work → Mitigation: anything but `running` keeps today's waiting and bell
 - Risk: Claude Code stops redrawing while a background subagent runs → Mitigation: the pane then goes `quiet` and is marked waiting without a bell, and the reporting turn still rings
-- Risk: a foreground subagent's approval was seen through its `PostToolBatch` → Mitigation: the watcher sees the footer, which shows while the main agent runs the subagent; the live check covers it
+- Risk: a subagent's approval is seen only through its `PostToolBatch`, since the footer shows no busy text while only a background agent works → Mitigation: the subagent's own tool batch still marks the pane working once no other agent has a request open; the live check covers it
+- Risk: a request denied without a tool batch keeps its agent in the list → Mitigation: a new prompt and the start or end of a session empty it, and the main agent's own events still mark the pane
 - Risk: jq 1.6 in the builder image lacks a builtin → Mitigation: only `any/2` and `?`, both in jq 1.5; `./test.sh` runs the builder's jq
