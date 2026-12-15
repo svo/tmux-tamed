@@ -43,14 +43,10 @@ def pane_title(fake: FakeAgent) -> str:
     return fake.option("pane_title")
 
 
-def title_hook_fires(server: TmuxServer) -> int:
-    return server.global_hook_fire_count(plugin.TITLE_HOOK, window_scope=True)
-
-
 def titled(fake: FakeAgent, change: Callable[[], None], expected: str) -> str:
-    fires = title_hook_fires(fake.server)
+    fires = plugin.title_hook_fires(fake.server)
     change()
-    fake.server.wait_until(lambda: pane_title(fake) == expected and title_hook_fires(fake.server) > fires)
+    fake.server.wait_until(lambda: pane_title(fake) == expected and plugin.title_hook_fires(fake.server) > fires)
     return fake.option("@agent_title")
 
 
