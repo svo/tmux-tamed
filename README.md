@@ -17,7 +17,7 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - **Trees** on `prefix s` and `prefix w`: every pane shows its agent's state and age, such as `(waiting 3m)` or `(working 1h05m)`, every window the titles of its waiting agents, and every session is orange while an agent in it waits and green while one works
 - **Sessions menu** on `prefix S`: the sessions with waiting agents first, longest waiting first, then those with working agents, then the rest; picking one switches to it, onto the pane of its agent
 - **Next waiting agent** on `prefix a`: goes through the waiting agents in the order they started waiting, skipping the current pane. From a pane that is not waiting it goes to the agent that has waited longest, from a waiting one to the agent that started waiting after it, and from the newest back to the longest waiting. With no other agent waiting, it says `No other agents waiting`
-- **Messages and bells**: when an agent's hook says it is waiting, every client shows `<label> waiting: <session> › <window>` for five seconds, followed by ` › <title>` when the window has more than one pane, and rings its terminal's bell. A client that is already looking at the pane gets no bell: it shows the pane's window, the pane is not hidden behind a zoomed pane, and on macOS its terminal is the frontmost application. An agent that has just started, or that went quiet, is marked waiting without a message or a bell
+- **Messages and bells**: when an agent's hook says it is waiting, every client shows `<label> waiting: <session> › <window>`, followed by ` › <title>` when the window has more than one pane, for five seconds or until a key is pressed in that client, and rings its terminal's bell. The panes under the message keep updating, and the keys pressed reach the pane. A client that is already looking at the pane gets no bell: it shows the pane's window, the pane is not hidden behind a zoomed pane, and on macOS its terminal is the frontmost application. An agent that has just started, or that went quiet, is marked waiting without a message or a bell
 
 ## Requirements
 
@@ -251,6 +251,7 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 - `esc to interrupt` is Claude Code's footer text; if Claude Code changes it, the pattern in `share/claude-code-hooks.jq` changes with it
 - Not ringing the bell for a pane on screen relies on macOS `lsappinfo`; on Linux, a client that shows the pane counts as looking at it
 - tamed sets the global `pane-title-changed` hook, which replaces any `pane-title-changed` hooks set before it loads; its other hooks use index 42 and leave yours alone
+- The waiting message closes at the first key pressed in a client, as every tmux message does, so while you type in another pane it shows only briefly; the bell, the status line and the window name keep showing the waiting agent. tmux can keep a message open through key presses only by discarding those keys
 
 ## Upgrading from tmux-agent-status
 

@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 import pytest
@@ -12,6 +13,13 @@ from tests.support.tmux import TmuxServer
 SHORT_QUIET_SECONDS = 3
 QUIET_TIMEOUT = 15.0
 SEMICOLON_LABEL = "Agent;"
+TICKER_WINDOW = "ticker"
+TICKER = "i=0; while :; do i=$((i+1)); echo tick $i; sleep 0.2; done"
+TICK = re.compile(r"tick (\d+)")
+TICKS_TO_DRAW = 2
+DRAW_TIMEOUT = 2.5
+TYPED = "typedwhilethemessageshows"
+KEY_TIMEOUT = 1.5
 
 
 @dataclass(frozen=True)
@@ -43,6 +51,15 @@ class SemicolonLabels:
     stopped: str
     went_quiet: bool
     stopped_after_quiet: str
+
+
+@dataclass(frozen=True)
+class MessageOverWork:
+    first_tick: int
+    later_tick: int
+    later_screen: str
+    closed_by_key: bool
+    keys_reached: bool
 
 
 @dataclass(frozen=True)
@@ -183,6 +200,61 @@ class TestLifeCycleOtherWindowWithoutLsappinfo(LifeCycleBehaviour):
         self, life_cycle: LifeCycle
     ) -> None:
         assert_that(life_cycle.stopped.bells).is_equal_to(1)
+
+
+def last_tick(text: str) -> int:
+    ticks = TICK.findall(text)
+    return int(ticks[-1]) if ticks else 0
+
+
+def typed_into(server: TmuxServer, pane: str) -> bool:
+    history = server.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", pane)
+    return TYPED in "".join(TICK.sub("", history).split())
+
+
+def start_ticker(server: TmuxServer) -> str:
+    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", TICKER_WINDOW, TICKER)
+    if not server.wait_until(lambda: last_tick(server.tmux("capture-pane", "-p", "-t", pane)) > 0):
+        raise TimeoutError(f"pane {pane} printed no tick")
+    return pane
+
+
+class TestWaitingMessageOverWorkOnScreen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def message_over_work(cls, server: TmuxServer, screen: Screen) -> MessageOverWork:
+        fake = agent.start_in_window(server, WINDOW)
+        claude_code.start_session(fake)
+        claude_code.prompt(fake)
+        ticker = start_ticker(server)
+        screen.show(ticker)
+        claude_code.stop(fake)
+        first_tick = last_tick(screen.wait_for_text(MESSAGE))
+        later = screen.wait_for_capture(lambda capture: last_tick(capture) > first_tick + TICKS_TO_DRAW, DRAW_TIMEOUT)
+        screen.send("-l", TYPED)
+        closed_by_key = MESSAGE not in screen.wait_for_text_gone(MESSAGE, KEY_TIMEOUT)
+        keys_reached = server.wait_until(lambda: typed_into(server, ticker))
+        return MessageOverWork(first_tick, last_tick(later), later, closed_by_key, keys_reached)
+
+    def test_should_keep_drawing_the_pane_on_screen_when_the_waiting_message_shows(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.later_tick).is_greater_than(message_over_work.first_tick)
+
+    def test_should_still_show_the_waiting_message_when_the_pane_under_it_is_drawn_again(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.later_screen).contains(MESSAGE)
+
+    def test_should_close_the_waiting_message_when_a_key_is_typed_in_the_client(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.closed_by_key).is_true()
+
+    def test_should_pass_the_keys_typed_while_the_waiting_message_shows_to_the_pane(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.keys_reached).is_true()
 
 
 def label_on_start(server: TmuxServer) -> str:
