@@ -1,4 +1,7 @@
+import os
 import re
+import shlex
+import signal
 from dataclasses import dataclass
 
 import pytest
@@ -20,6 +23,15 @@ TICKS_TO_DRAW = 2
 DRAW_TIMEOUT = 2.5
 TYPED = "typedwhilethemessageshows"
 KEY_TIMEOUT = 1.5
+FILLING_SIZES = (4096, 1)
+MOST_FILLING = 1 << 20
+FULL_TIMEOUT = 5.0
+FULL_INTERVAL = 0.2
+OTHER_SESSION = "other"
+HOOK_TIMEOUT = 3.0
+LINES_AFTER_HOOK = 7
+TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
+SIGNALLED_WINDOWS = ("signalled", "next")
 
 
 @dataclass(frozen=True)
@@ -60,6 +72,15 @@ class MessageOverWork:
     later_screen: str
     closed_by_key: bool
     keys_reached: bool
+
+
+@dataclass(frozen=True)
+class StalledTerminal:
+    filled: bool
+    hook_finished: bool
+    other_screen: str
+    next_signal_applied: bool
+    bells_after_reading: int
 
 
 @dataclass(frozen=True)
@@ -251,10 +272,85 @@ class TestWaitingMessageOverWorkOnScreen:
     ) -> None:
         assert_that(message_over_work.closed_by_key).is_true()
 
-    def test_should_pass_the_keys_typed_while_the_waiting_message_shows_to_the_pane(
+    def test_should_pass_the_keys_to_the_pane_when_they_are_typed_while_the_waiting_message_shows(
         self, message_over_work: MessageOverWork
     ) -> None:
         assert_that(message_over_work.keys_reached).is_true()
+
+
+def written_until_refused(descriptor: int, size: int) -> int:
+    written = 0
+    try:
+        while written < MOST_FILLING:
+            written += os.write(descriptor, bytes(size))
+    except BlockingIOError:
+        pass
+    return written
+
+
+def accepted(terminal: str) -> int:
+    descriptor = os.open(terminal, os.O_WRONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    try:
+        return sum(written_until_refused(descriptor, size) for size in FILLING_SIZES)
+    finally:
+        os.close(descriptor)
+
+
+def signal_by_title(server: TmuxServer, pane: str, signal: str) -> None:
+    server.tmux("send-keys", "-t", pane, f"printf '{TITLE_SIGNAL}' {shlex.quote(signal)}", "Enter")
+
+
+def stall_and_stop(server: TmuxServer, screen: Screen, fake: FakeAgent) -> StalledTerminal:
+    signalled, following = (agent.new_shell_window(server, name) for name in SIGNALLED_WINDOWS)
+    server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+    other = Screen.attach(server, OTHER_SESSION)
+    terminal = screen.terminal_pid
+    os.kill(terminal, signal.SIGSTOP)
+    try:
+        full = server.wait_until(lambda: accepted(screen.client) == 0, FULL_TIMEOUT, FULL_INTERVAL)
+        claude_code.stop(fake)
+        fake.print(LINES_AFTER_HOOK)
+        hook_finished = server.wait_until(lambda: fake.shows(f"line {LINES_AFTER_HOOK}"), HOOK_TIMEOUT)
+        other_screen = other.wait_for_text(MESSAGE, HOOK_TIMEOUT)
+        signal_by_title(server, signalled, f"waiting {LABEL}")
+        signal_by_title(server, following, "working")
+        applied = server.wait_until(lambda: server.display("#{@agent_working}", following) != "", HOOK_TIMEOUT)
+    finally:
+        os.kill(terminal, signal.SIGCONT)
+        other.kill()
+    return StalledTerminal(full, hook_finished, other_screen, applied, screen.wait_for_bells(1))
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestWaitingWhileATerminalHasStoppedReading:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stalled(cls, server: TmuxServer, screen: Screen) -> StalledTerminal:
+        fake = agent.start_in_window(server, WINDOW)
+        claude_code.start_session(fake)
+        claude_code.prompt(fake)
+        return stall_and_stop(server, screen, fake)
+
+    def test_should_fill_the_terminal_of_the_first_client_when_it_stops_reading(self, stalled: StalledTerminal) -> None:
+        assert_that(stalled.filled).is_true()
+
+    def test_should_finish_the_hook_when_a_client_terminal_has_stopped_reading(self, stalled: StalledTerminal) -> None:
+        assert_that(stalled.hook_finished).is_true()
+
+    def test_should_show_the_waiting_message_to_the_next_client_when_a_client_terminal_has_stopped_reading(
+        self, stalled: StalledTerminal
+    ) -> None:
+        assert_that(stalled.other_screen).contains(MESSAGE)
+
+    def test_should_apply_the_next_title_signal_when_a_client_terminal_has_stopped_reading(
+        self, stalled: StalledTerminal
+    ) -> None:
+        assert_that(stalled.next_signal_applied).is_true()
+
+    def test_should_ring_the_bell_of_the_first_client_when_its_terminal_reads_again(
+        self, stalled: StalledTerminal
+    ) -> None:
+        assert_that(stalled.bells_after_reading).is_greater_than_or_equal_to(1)
 
 
 def label_on_start(server: TmuxServer) -> str:

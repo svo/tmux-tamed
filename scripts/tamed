@@ -152,7 +152,7 @@ announce() {
             done
             [ "${process:-0}" -gt 1 ] && continue
         fi
-        printf '\a' >"$client"
+        printf '\a' >"$client" &
     done
 }
 
