@@ -126,6 +126,48 @@ class TestShortQuiet(ShortQuietBehaviour):
         return go_quiet(server)
 
 
+@dataclass(frozen=True)
+class QuietWithoutOutput:
+    last_output: str
+    started: str
+    silence: float
+    waiting: str
+    working: str
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestQuietWithoutOutput:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quiet(cls, server: TmuxServer) -> QuietWithoutOutput:
+        fake = agent.start_in_window(server, WINDOW)
+        started = claude_code.prompt(fake)
+        silence = wait_for_silence(fake, started)
+        return QuietWithoutOutput(
+            fake.option("pane_last_output_time"),
+            started,
+            silence,
+            fake.option("@agent_waiting"),
+            fake.option("@agent_working"),
+        )
+
+    def test_should_have_no_output_time_when_the_agent_has_never_printed(self, quiet: QuietWithoutOutput) -> None:
+        assert_that(quiet.last_output).is_empty()
+
+    def test_should_mark_the_pane_waiting_from_the_start_of_its_work_when_it_has_never_printed(
+        self, quiet: QuietWithoutOutput
+    ) -> None:
+        assert_that(quiet.waiting).is_equal_to(quiet.started)
+
+    def test_should_stop_working_when_a_pane_that_has_never_printed_stays_quiet(
+        self, quiet: QuietWithoutOutput
+    ) -> None:
+        assert_that(quiet.working).is_empty()
+
+    def test_should_wait_the_full_quiet_period_when_the_pane_has_never_printed(self, quiet: QuietWithoutOutput) -> None:
+        assert_that(quiet.silence).is_greater_than_or_equal_to(SHORT_QUIET_SECONDS)
+
+
 @pytest.mark.server_without(*tmux.MACOS_ONLY_COMMANDS)
 @pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
 class TestShortQuietWithoutSysctl(ShortQuietBehaviour):
