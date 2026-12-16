@@ -272,7 +272,7 @@ class TestWaitingMessageOverWorkOnScreen:
     ) -> None:
         assert_that(message_over_work.closed_by_key).is_true()
 
-    def test_should_pass_the_keys_typed_while_the_waiting_message_shows_to_the_pane(
+    def test_should_pass_the_keys_to_the_pane_when_they_are_typed_while_the_waiting_message_shows(
         self, message_over_work: MessageOverWork
     ) -> None:
         assert_that(message_over_work.keys_reached).is_true()
