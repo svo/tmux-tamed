@@ -163,7 +163,7 @@ Commands run as `tamed <command>`, which is `scripts/tamed`. They act on the pan
 | `clear` | the agent's hooks | Forgets the pane |
 | `watch [session]` | `tamed.tmux` and the `session-created` hook | Subscribes the session, or every session, to the state of its panes, so that every change runs `observe`; without a session it also runs `check` two seconds later |
 | `check [session]` | `watch` and tmux's hooks when windows are linked, unlinked or swapped | Runs `observe` for every marked pane of the session, or of the server |
-| `observe <value>` | the subscriptions, `check` and the `pane-moved` hook | Acts on a pane's state: forgets a pane whose agent has gone, parks the marks of an agent stopped with Ctrl-Z and restores them with their times when it is back in front, and marks a working pane that has been quiet for `@tamed_quiet` seconds waiting from its last output, without a message or a bell |
+| `observe <value>` | the subscriptions, `check` and the `pane-moved` hook | Acts on a pane's state: forgets a pane whose agent has gone, parks the marks of an agent stopped with Ctrl-Z and restores them with their times when it is back in front, and marks a working pane that has been quiet for `@tamed_quiet` seconds waiting from its last output, or from the start of its work when it has printed nothing, without a message or a bell |
 | `answered <token>` | `asking` | The watcher `asking` starts; not for adapters |
 | `next <client>` | the next key | Switches the client to the next waiting agent |
 | `sessions <client>` | the menu key | Opens the sessions menu on the client |
@@ -180,7 +180,7 @@ Commands run as `tamed <command>`, which is `scripts/tamed`. They act on the pan
 | needs attention, finishes its turn or fails | `waiting <label>` |
 | ends its session | `clear` |
 
-tamed handles the rest itself: a working agent that prints nothing for `@tamed_quiet` seconds counts as waiting, an agent that exits or is killed is forgotten, and one stopped with Ctrl-Z keeps its marks out of sight until `fg` brings it back. On macOS, an agent that was quiet across a sleep gets the full quiet period after the wake.
+tamed handles the rest itself: a working agent that prints nothing for `@tamed_quiet` seconds counts as waiting, even one that has never printed at all, an agent that exits or is killed is forgotten, and one stopped with Ctrl-Z keeps its marks out of sight until `fg` brings it back. On macOS, an agent that was quiet across a sleep gets the full quiet period after the wake.
 
 ### Depth and Pattern
 
