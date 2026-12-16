@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- A turn of Claude Code that ends while a background subagent or workflow is running leaves the pane working instead of marking it waiting, unless a question or a permission request is still open, so the bell rings once, when Claude Code has reported the work, and not also when it handed the work off. A turn that ends with only background shells or monitors running still marks the pane waiting, since tamed cannot tell a build from a server that never ends. Hooks installed by 0.1.0 need no new install
+
+### Fixed
+
+- A tool batch no longer marks the pane working while another agent of the Claude Code session waits on a question or a permission request: a subagent's batch hid the main agent's request and stopped the watcher that sees its approval, and the main agent's batch hid a subagent's request. A subagent whose own request was approved still marks the pane working once its tools have run, and its next request rings again, even when it comes in the same tool batch
+
 ## [0.1.0] - 2026-12-15
 
 ### Added

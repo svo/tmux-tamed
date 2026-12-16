@@ -38,11 +38,17 @@ def split_hook(arguments: list[str]) -> tuple[str, str, list[str]]:
     return event, agent_id, command
 
 
+def background_task(argument: str) -> dict[str, str]:
+    kind, _, status = argument.rpartition(":")
+    return {"type": kind, "status": status}
+
+
 class FakeAgent:
     def __init__(self, hook_command: str, session: str) -> None:
         self.hook_command = hook_command
         self.session = session
         self.title = ""
+        self.tasks: list[dict[str, str]] | None = None
         self.handlers: dict[str, Callable[[list[str]], None]] = {
             "print": self.print_lines,
             "title": self.set_title,
@@ -51,6 +57,7 @@ class FakeAgent:
             "dialog": self.show_dialog,
             "hook": self.fire_hook,
             "session": self.set_session,
+            "tasks": self.set_tasks,
             "exit": self.quit,
         }
 
@@ -96,11 +103,16 @@ class FakeAgent:
     def set_session(self, arguments: list[str]) -> None:
         self.session = arguments[0] if arguments else self.session
 
+    def set_tasks(self, arguments: list[str]) -> None:
+        self.tasks = [background_task(argument) for argument in arguments]
+
     def fire_hook(self, arguments: list[str]) -> None:
         event, agent_id, command = split_hook(arguments)
-        payload = {"session_id": self.session, "hook_event_name": event}
+        payload: dict[str, object] = {"session_id": self.session, "hook_event_name": event}
         if agent_id:
             payload["agent_id"] = agent_id
+        if self.tasks is not None:
+            payload["background_tasks"] = self.tasks
         try:
             subprocess.run(
                 [self.hook_command, *command],
