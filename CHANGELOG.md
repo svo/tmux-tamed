@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A client whose terminal has stopped reading, such as an ssh session from a laptop that went to sleep, no longer holds tamed up. Its bell was written in the foreground, so the hook announcing a waiting agent hung until its timeout, the clients after it got no message and no bell, and a waiting signal through the title protocol held up the hooks of every tmux event, the other panes' signals among them, until that terminal read again. The bell now waits in the background until the terminal reads
 - The waiting message no longer stops the panes of every client from updating: tmux holds a client's panes still while it shows a message, so an agent that started waiting froze every terminal for up to five seconds, or until a key was pressed. The message still closes at the first key press, as every tmux message does
 - A tool batch no longer marks the pane working while another agent of the Claude Code session waits on a question or a permission request: a subagent's batch hid the main agent's request and stopped the watcher that sees its approval, and the main agent's batch hid a subagent's request. A subagent whose own request was approved still marks the pane working once its tools have run, and its next request rings again, even when it comes in the same tool batch
 
