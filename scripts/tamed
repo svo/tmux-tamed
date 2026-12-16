@@ -280,14 +280,14 @@ sessions)
     unit=$(printf '\037')
     leave="if -F -t $TMUX_PANE '##{==:##{pane_mode},tree-mode}' 'send-keys -t $TMUX_PANE q'"
 
-    read -r height total current <<EOF
-$(tmux display-message -p -c "$client" -t "$TMUX_PANE" '#{client_height} #{server_sessions} #{session_id}')
+    read -r height width total current <<EOF
+$(tmux display-message -p -c "$client" -t "$TMUX_PANE" '#{client_height} #{client_width} #{server_sessions} #{session_id}')
 EOF
     [ -n "$current" ] || exit 0
 
     rows=$(tmux list-sessions -O index \
         -F "#{W:#{P:#{?@agent_waiting,#{@agent_waiting} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{W:#{P:#{?@agent_working,#{@agent_working} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{session_id}$tab#{?session_attached,(attached),}$tab#{session_name}" |
-        awk -F '\t' -v now="$(date +%s)" -v unit="$unit" '
+        LC_ALL=C awk -F '\t' -v now="$(date +%s)" -v unit="$unit" -v limit="$((width - 4))" '
             function esc(text, out, run, size) {
                 out = ""
                 while (match(text, /#+/)) {
@@ -318,8 +318,50 @@ EOF
                         sub(/^[^ ]+ ?/, "", title)
                     }
                 }
-                title = esc(title)
                 return since
+            }
+            function cost(text) {
+                return length(text) + gsub(/#/, "#", text)
+            }
+            function shorten(text, budget, ellipsis, cut, kept, following) {
+                if (cost(text) <= budget)
+                    return text
+                ellipsis = "…"
+                for (cut = budget - length(ellipsis); cut > 0; cut--) {
+                    following = substr(text, cut + 1, 1)
+                    kept = substr(text, 1, cut)
+                    if ((following < "\200" || following >= "\300") && cost(kept) <= budget - length(ellipsis)) {
+                        sub(/ +$/, "", kept)
+                        return kept == "" ? "" : kept ellipsis
+                    }
+                }
+                return ""
+            }
+            function spent() {
+                return length(lead) + cost(name) + (attached != "" || state != "" ? length(gap) : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? length(style) + 2 + length(state) + (title != "" ? cost(title) + 1 : 0) : 0)
+            }
+            function shown() {
+                return length(name) + (attached != "" || state != "" ? 2 : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? 2 + length(state) + (title != "" ? length(title) + 1 : 0) : 0)
+            }
+            function trimmed() {
+                return spent() > limit && shown() > limit - 1
+            }
+            function fit(full, mark, short) {
+                full = title
+                title = ""
+                title = shorten(full, limit - spent() - 1)
+                mark = attached
+                if (trimmed())
+                    attached = ""
+                if (trimmed())
+                    state = ""
+                if (state == "")
+                    attached = mark
+                if (trimmed())
+                    attached = ""
+                short = shorten(name, limit - 1)
+                if (trimmed() && short != "")
+                    name = short
             }
             function age(minutes) {
                 minutes = int((now - since) / 60)
@@ -328,23 +370,30 @@ EOF
             function more() {
                 return others > 0 ? " +" others : ""
             }
+            BEGIN {
+                gap = "  #[align=right]"
+            }
             {
-                name = esc($5)
-                row = (name ~ /^-/ ? "#[default]" : "") name
-                notes = $4
+                name = $5
+                lead = name ~ /^-/ ? "#[default]" : ""
+                attached = $4
+                state = ""
                 if (earliest($1)) {
                     group = 0
-                    notes = (notes ? notes " " : "") "#[fg=themeblack,bg=darkorange](" (title ? title " " : "") "waiting " age() more() ")"
+                    style = "#[fg=themeblack,bg=darkorange]"
+                    state = "waiting " age() more()
                 } else if (earliest($2)) {
                     group = 1
-                    notes = (notes ? notes " " : "") "#[fg=themeblack,bg=themegreen](" (title ? title " " : "") "working " age() more() ")"
+                    style = "#[fg=themeblack,bg=themegreen]"
+                    state = "working " age() more()
                 } else {
                     group = 2
                     since = NR
                     target = $3
                 }
-                if (notes)
-                    row = row "  #[align=right]" notes
+                fit()
+                notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
+                row = lead esc(name) (notes != "" ? gap notes : "")
                 printf "%d\t%d\t%s\t%s\t%s\n", group, since, $3, target, row
             }
         ' | sort -k 1,1n -k 2,2n)

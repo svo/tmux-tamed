@@ -23,6 +23,26 @@ NO_OTHERS = "No other agents waiting"
 DISPLAY_TIME = "2000"
 CLOCK_TIMEOUT = 3.0
 MESSAGE_TIMEOUT = 5.0
+WIDTH_TIMEOUT = 5.0
+NARROW_WIDTH = "80"
+VERY_NARROW_WIDTH = "40"
+NARROWEST_WIDTH = "21"
+TINY_WIDTH = "10"
+EMOJI_SESSION = "\U0001f642\U0001f642\U0001f642"
+PORTAL_SESSION = "customer-portal"
+PORTAL_TITLE = "Investigate flaky integration tests in CI pipeline"
+API_SESSION = "api"
+API_TITLE = "Refactor #12 #34 in the authentication middleware"
+DOCS_SESSION = "docs"
+DOCS_TITLE = "Rédiger éléments du café"
+WEB_SESSION = "web"
+WEB_TITLE = "Build"
+STAGING_SESSION = "customer-portal-staging"
+WIDE_SESSION = "a-session-whose-name-is-wider-than-the-client-" * 3
+WIDE_PREFIX_LENGTH = 20
+ELLIPSIS = "…"
+MORE = ">"
+ATTACHED = "(attached)"
 
 
 @dataclass(frozen=True)
@@ -49,6 +69,13 @@ class Menu:
 class Listing:
     screen: str
     names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class NarrowMenu:
+    rows: tuple[str, ...]
+    names: tuple[str, ...]
+    notes: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -130,6 +157,39 @@ def entries_of(capture: str) -> tuple[tuple[str, ...], dict[str, str]]:
 def open_menu(server: TmuxServer, screen: Screen) -> str:
     plugin.run(server, "sessions", screen.client, pane=screen.shown_pane)
     return screen.wait_for_text(CLOSE)
+
+
+def client_width(server: TmuxServer, screen: Screen) -> str:
+    return server.tmux("display-message", "-p", "-c", screen.client, "#{client_width}")
+
+
+def narrow(server: TmuxServer, screen: Screen, width: str) -> None:
+    screen.outer.tmux("resize-window", "-t", screen.pane, "-x", width)
+    server.wait_until(lambda: client_width(server, screen) == width, WIDTH_TIMEOUT)
+
+
+def waiting_in_session(server: TmuxServer, session: str, title: str) -> None:
+    fake = agent.start_in_session(server, session)
+    entitle(fake, title)
+    claude_code.start_session(fake)
+
+
+def working_in_session(server: TmuxServer, session: str, title: str) -> None:
+    fake = agent.start_in_session(server, session)
+    entitle(fake, title)
+    claude_code.prompt(fake)
+
+
+def row_starting(rows: tuple[str, ...], start: str) -> str:
+    return next((row for row in rows if row.startswith(start)), "")
+
+
+def narrow_menu(server: TmuxServer, screen: Screen, shell: str, width: str) -> NarrowMenu:
+    narrow(server, screen, width)
+    screen.show(shell)
+    shown = open_menu(server, screen)
+    names, notes = entries_of(shown)
+    return NarrowMenu(tuple(rows_of(shown)), names, notes)
 
 
 def pick_first_entry(server: TmuxServer, screen: Screen) -> tuple[str, str]:
@@ -301,3 +361,91 @@ class TestSessionsMenuWithASessionNameEndingInASemicolon:
         self, listing: Listing
     ) -> None:
         assert_that(listing.names).contains(SEMICOLON_SESSION)
+
+
+class TestSessionsMenuOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        waiting_in_session(server, PORTAL_SESSION, PORTAL_TITLE)
+        waiting_in_session(server, API_SESSION, API_TITLE)
+        waiting_in_session(server, DOCS_SESSION, DOCS_TITLE)
+        working_in_session(server, WEB_SESSION, WEB_TITLE)
+        server.tmux("new-session", "-d", "-s", WIDE_SESSION)
+        return narrow_menu(server, screen, shell, NARROW_WIDTH)
+
+    def test_should_end_no_row_in_the_more_marker_when_the_client_is_narrow(self, menu: NarrowMenu) -> None:
+        assert_that([row for row in menu.rows if row.endswith(MORE)]).is_empty()
+
+    def test_should_keep_the_whole_session_name_when_a_long_title_does_not_fit(self, menu: NarrowMenu) -> None:
+        assert_that(menu.names).contains(PORTAL_SESSION)
+
+    def test_should_keep_the_waiting_state_when_the_title_gives_way(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(PORTAL_SESSION, "")).matches(r"^\(waiting \d+m\)$")
+
+    def test_should_shorten_a_long_title_with_an_ellipsis_when_the_client_is_narrow(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(API_SESSION, "")).matches(rf"^\(Refactor[^)]*{ELLIPSIS} waiting \d+m\)$")
+
+    def test_should_keep_a_short_title_whole_when_the_client_is_narrow(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(WEB_SESSION, "")).matches(rf"^\({WEB_TITLE} working \d+m\)$")
+
+    def test_should_shorten_a_title_between_characters_when_it_holds_multibyte_characters(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(DOCS_SESSION, "")).matches(rf"^\(Rédiger{ELLIPSIS} waiting \d+m\)$")
+
+    def test_should_cut_the_end_of_a_session_name_when_the_name_alone_is_wider_than_the_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(row_starting(menu.rows, WIDE_SESSION[:WIDE_PREFIX_LENGTH])).ends_with(ELLIPSIS)
+
+
+class TestSessionsMenuOnAVeryNarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        waiting_in_session(server, PORTAL_SESSION, PORTAL_TITLE)
+        waiting_in_session(server, STAGING_SESSION, PORTAL_TITLE)
+        return narrow_menu(server, screen, shell, VERY_NARROW_WIDTH)
+
+    def test_should_keep_the_whole_session_name_when_only_the_markup_makes_the_row_too_long(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.names).contains(PORTAL_SESSION)
+
+    def test_should_keep_the_state_when_only_the_markup_makes_the_row_too_long(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(PORTAL_SESSION, "")).matches(r"^\(waiting \d+m\)")
+
+    def test_should_keep_the_whole_session_name_when_the_state_would_be_cut(self, menu: NarrowMenu) -> None:
+        assert_that(menu.names).contains(STAGING_SESSION)
+
+    def test_should_drop_the_state_when_it_would_be_cut(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(STAGING_SESSION)).is_equal_to("")
+
+
+class TestSessionsMenuOnTheNarrowestClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        fake = agent.start_in_window(server, WINDOW)
+        entitle(fake, PORTAL_TITLE)
+        claude_code.start_session(fake)
+        return narrow_menu(server, screen, shell, NARROWEST_WIDTH)
+
+    def test_should_keep_the_attached_mark_when_the_state_gives_way(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(tmux.SESSION, "")).starts_with(ATTACHED)
+
+
+class TestSessionsMenuOnATinyClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        server.tmux("new-session", "-d", "-s", EMOJI_SESSION)
+        return narrow_menu(server, screen, shell, TINY_WIDTH)
+
+    def test_should_open_the_sessions_menu_when_a_name_cannot_be_shortened_to_fit(self, menu: NarrowMenu) -> None:
+        assert_that(menu.names).contains(CLOSE)
