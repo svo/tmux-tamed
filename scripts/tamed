@@ -143,7 +143,7 @@ announce() {
     front=$(frontmost)
 
     tmux list-clients -F '#{client_name} #{client_pid} #{window_id}' | while read -r client process shown; do
-        tmux display-message -c "$client" -t "$TMUX_PANE" -d 5000 \
+        tmux display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
             '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'
         [ -c "$client" ] || continue
         if [ "$shown" = "$window" ] && [ "$covered" = 0 ]; then

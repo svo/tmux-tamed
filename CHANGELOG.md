@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The waiting message no longer stops the panes of every client from updating: tmux holds a client's panes still while it shows a message, so an agent that started waiting froze every terminal for up to five seconds, or until a key was pressed. The message still closes at the first key press, as every tmux message does
 - A tool batch no longer marks the pane working while another agent of the Claude Code session waits on a question or a permission request: a subagent's batch hid the main agent's request and stopped the watcher that sees its approval, and the main agent's batch hid a subagent's request. A subagent whose own request was approved still marks the pane working once its tools have run, and its next request rings again, even when it comes in the same tool batch
 
 ## [0.1.0] - 2026-12-15
