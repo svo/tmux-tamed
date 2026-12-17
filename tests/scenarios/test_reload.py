@@ -6,6 +6,7 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WINDOW, FakeAgent
+from tests.support.screen import STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 LATER_SESSION = "other"
@@ -30,6 +31,9 @@ REDRAW_EVENTS = (
     "window-unlinked",
 )
 EARLIER_CONDITION = "#{?@agent_working,#{?#{e|>:#{t/d:pane_last_output_time},15},quiet,live},}"
+EARLIER_STATUS_PART = "#{E:@agent_status_right}"
+NARROW_CLIENT = "80"
+ONE_WAITING = " 1 waiting "
 
 
 @dataclass(frozen=True)
@@ -431,3 +435,40 @@ class TestEarlierCondition:
         self, resubscribed: Resubscribed
     ) -> None:
         assert_that(resubscribed.command).contains(str(plugin.SCRIPT))
+
+
+class TestReloadOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        fake = agent.start_in_session(server, LATER_SESSION)
+        claude_code.start_session(fake)
+        source_again(server)
+        screen.resize(NARROW_CLIENT)
+        return screen.wait_for_text(ONE_WAITING, STATUS_TIMEOUT).rsplit("\n", 1)[-1]
+
+    def test_should_show_the_waiting_count_once_when_the_plugin_loads_again_on_a_narrow_client(
+        self, shown: str
+    ) -> None:
+        assert_that(shown.count(ONE_WAITING)).is_equal_to(1)
+
+
+@dataclass(frozen=True)
+class EarlierStatusPart:
+    earlier: str
+    after: str
+
+
+class TestReloadOverAnEarlierStatusPart:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reloaded(cls, server: TmuxServer) -> EarlierStatusPart:
+        earlier = EARLIER_STATUS_PART + server.default_option("status-right")
+        server.tmux("set-option", "-g", "status-right", earlier)
+        source_again(server)
+        return EarlierStatusPart(earlier, server.global_option("status-right"))
+
+    def test_should_keep_the_status_part_an_earlier_version_added_when_the_plugin_loads_over_it(
+        self, reloaded: EarlierStatusPart
+    ) -> None:
+        assert_that(reloaded.after).is_equal_to(reloaded.earlier)

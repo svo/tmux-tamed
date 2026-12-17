@@ -4,7 +4,8 @@ root=$(cd "$(dirname "$0")" && pwd)
 
 tamed='#{q:@tamed_command}'
 tree='#{E:@agent_session_tree_format}'
-status_part='#{E:@agent_status_right}'
+compact_below=100
+status_part="#{?#{e|<:#{client_width},$compact_below},#{E:@agent_status_right_compact},#{E:@agent_status_right}}"
 window_suffix='#{E:@agent_window_suffix}'
 short_name='#W'
 long_name='#{window_name}'

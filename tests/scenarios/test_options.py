@@ -1,4 +1,5 @@
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Self
 
@@ -10,7 +11,11 @@ from tests.support.agent import WAITING_WINDOW, WINDOW
 from tests.support.screen import STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
-STATUS_PART = "#{E:@agent_status_right}"
+EXPOSED_STATUS_PART = "#{E:@agent_status_right}"
+COMPACT_STATUS_PART = "#{E:@agent_status_right_compact}"
+COMPACT_BELOW = "100"
+STATUS_PART = f"#{{?#{{e|<:#{{client_width}},{COMPACT_BELOW}}},{COMPACT_STATUS_PART},{EXPOSED_STATUS_PART}}}"
+WAITING_COUNT_FORMAT = "#{E:@agent_waiting_count}"
 TREE_FORMAT = "#{E:@agent_session_tree_format}"
 NEXT_COMMAND = "#{q:@tamed_command} next "
 MENU_COMMAND = "#{q:@tamed_command} sessions "
@@ -50,6 +55,24 @@ NEXT_KEY_ENDING_IN_A_SEMICOLON = "M-;"
 STATUS_RIGHT_ENDING_IN_A_SEMICOLON = "%H:%M;"
 WINDOW_STATUS_ENDING_IN_A_SEMICOLON = "#I:#W;"
 REJECTED_KEY = "Ctrl-s"
+WAITING_SESSIONS = ("customer-portal", "api-gateway")
+WAITING_NAMES = "waiting: customer-portal api-gateway "
+BUILD_SESSION = "build"
+SPLIT = "split"
+SHELL_WINDOW = "shell"
+LOGS_WINDOW = "logs"
+WINDOW_LIST = "0:shell* 1:logs"
+PANE_TITLE = "notes"
+NARROW_CLIENT = "80"
+WIDE_CLIENT = "120"
+JUST_NARROWER = "99"
+TWO_WORKING = "2 working"
+THREE_WAITING = " 3 waiting "
+COUNTS = " 3 waiting  2 working "
+ORANGE = "#[fg=themeblack,bg=darkorange]"
+COMPACT_COUNTS = f"{ORANGE} 3 waiting #[default] 2 working "
+WAITING = "waiting"
+WORKING = "working"
 WATCH_TIMEOUT = 10.0
 SHORT_QUIET = "3"
 QUIET_TIMEOUT = 15.0
@@ -215,6 +238,173 @@ class TestDefaultFormatsOnScreen:
         self, rendered: Rendered
     ) -> None:
         assert_that(rendered.shown).contains(WAITING_WINDOW)
+
+
+def last_line(capture: str) -> str:
+    return capture.rsplit("\n", 1)[-1]
+
+
+def drawn_at(width: str, text: str) -> Callable[[str], bool]:
+    def drawn(capture: str) -> bool:
+        line = last_line(capture)
+        return len(line) == int(width) and text in line
+
+    return drawn
+
+
+def drawn_line(screen: Screen, width: str, text: str = "") -> str:
+    return last_line(screen.wait_for_capture(drawn_at(width, text), STATUS_TIMEOUT))
+
+
+def status_line_at(screen: Screen, width: str, text: str = "") -> str:
+    screen.resize(width)
+    return drawn_line(screen, width, text)
+
+
+def in_main(target: str) -> str:
+    return f"{tmux.SESSION}:{target}"
+
+
+def lay_out_the_main_session(server: TmuxServer) -> None:
+    server.tmux("rename-window", "-t", in_main("0"), SHELL_WINDOW)
+    server.tmux("new-window", "-d", "-t", in_main(""), "-n", LOGS_WINDOW)
+    server.tmux("select-pane", "-t", in_main("0"), "-T", PANE_TITLE)
+
+
+def start_two_working_agents(server: TmuxServer) -> None:
+    first = agent.start_in_session(server, BUILD_SESSION)
+    second = agent.start_in_split(server, first.pane, f"{BUILD_SESSION}-{SPLIT}")
+    for fake in (first, second):
+        claude_code.prompt(fake)
+
+
+def start_three_waiting_agents_in_two_sessions(server: TmuxServer) -> None:
+    portal_session, gateway_session = WAITING_SESSIONS
+    portal = agent.start_in_session(server, portal_session)
+    beside = agent.start_in_split(server, portal.pane, f"{portal_session}-{SPLIT}")
+    gateway = agent.start_in_session(server, gateway_session)
+    server.tmux("link-window", "-d", "-s", gateway.window, "-t", f"{portal_session}:")
+    for fake in (portal, beside, gateway):
+        claude_code.start_session(fake)
+
+
+@dataclass(frozen=True)
+class NarrowStatus:
+    idle: str
+    working_only: str
+    narrow: str
+    exposed: str
+    compact: str
+    waiting_count: str
+    just_narrower: str
+    at_threshold: str
+
+
+class TestStatusLineOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def narrowed(cls, server: TmuxServer, screen: Screen) -> NarrowStatus:
+        lay_out_the_main_session(server)
+        idle = status_line_at(screen, NARROW_CLIENT, WINDOW_LIST)
+        start_two_working_agents(server)
+        working_only = status_line_at(screen, NARROW_CLIENT, TWO_WORKING)
+        start_three_waiting_agents_in_two_sessions(server)
+        narrow = status_line_at(screen, NARROW_CLIENT, COUNTS)
+        return NarrowStatus(
+            idle,
+            working_only,
+            narrow,
+            server.expand(EXPOSED_STATUS_PART),
+            server.expand(COMPACT_STATUS_PART),
+            server.display(WAITING_COUNT_FORMAT),
+            status_line_at(screen, JUST_NARROWER),
+            status_line_at(screen, COMPACT_BELOW),
+        )
+
+    def test_should_show_nothing_of_tamed_when_no_agent_waits_or_works_on_a_narrow_client(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.idle).does_not_contain(WAITING, WORKING)
+
+    def test_should_show_no_waiting_count_when_agents_only_work_on_a_narrow_client(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.working_only).does_not_contain(WAITING)
+
+    def test_should_show_the_number_of_waiting_agents_when_the_client_is_narrower_than_100_columns(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.narrow).contains(THREE_WAITING)
+
+    def test_should_follow_the_waiting_count_with_the_working_count_when_the_client_is_narrower_than_100_columns(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.narrow).contains(COUNTS)
+
+    def test_should_name_no_waiting_session_when_the_client_is_narrower_than_100_columns(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.narrow).does_not_contain(*WAITING_SESSIONS)
+
+    def test_should_keep_the_whole_window_list_when_the_client_is_narrower_than_100_columns(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.narrow).contains(WINDOW_LIST)
+
+    def test_should_show_the_number_of_waiting_agents_when_the_client_is_99_columns_wide(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.just_narrower).contains(THREE_WAITING)
+
+    def test_should_list_the_waiting_sessions_when_the_client_is_100_columns_wide(self, narrowed: NarrowStatus) -> None:
+        assert_that(narrowed.at_threshold).contains(WAITING_NAMES)
+
+    def test_should_still_list_every_waiting_session_in_agent_status_right_when_the_client_is_narrow(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.exposed).contains(WAITING_NAMES)
+
+    def test_should_count_in_black_on_orange_in_agent_status_right_compact_when_agents_wait_and_work(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.compact).is_equal_to(COMPACT_COUNTS)
+
+    def test_should_count_each_waiting_agent_once_in_agent_waiting_count_when_a_waiting_window_is_linked(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.waiting_count).is_equal_to("3")
+
+
+@dataclass(frozen=True)
+class TwoClients:
+    wide: str
+    narrow: str
+
+
+class TestStatusLineOnAWideAndANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def drawn(cls, request: pytest.FixtureRequest, server: TmuxServer, screen: Screen) -> TwoClients:
+        other = Screen.attach(server)
+        request.addfinalizer(other.kill)
+        lay_out_the_main_session(server)
+        start_three_waiting_agents_in_two_sessions(server)
+        screen.resize(WIDE_CLIENT)
+        other.resize(NARROW_CLIENT)
+        return TwoClients(
+            drawn_line(screen, WIDE_CLIENT, WAITING_NAMES),
+            drawn_line(other, NARROW_CLIENT, THREE_WAITING),
+        )
+
+    def test_should_list_the_waiting_sessions_on_the_wide_client_when_a_narrow_client_shows_the_same_window(
+        self, drawn: TwoClients
+    ) -> None:
+        assert_that(drawn.wide).contains(WAITING_NAMES)
+
+    def test_should_show_the_number_of_waiting_agents_on_the_narrow_client_when_a_wide_client_shows_the_same_window(
+        self, drawn: TwoClients
+    ) -> None:
+        assert_that(drawn.narrow).contains(THREE_WAITING)
 
 
 @dataclass(frozen=True)
