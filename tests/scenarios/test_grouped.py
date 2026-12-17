@@ -730,3 +730,79 @@ class TestSwapWindowOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession
         self, redrawn: Redrawn
     ) -> None:
         assert_that(redrawn.after).contains(WAITING_OTHER)
+
+
+ANNOUNCER = "announcer"
+ONE_OTHER = plugin.OTHERS_WAITING.format(1)
+
+
+@dataclass(frozen=True)
+class SharedCount:
+    waiting_holders: frozenset[str]
+    announcer_holders: frozenset[str]
+    message: str
+
+
+def announce_beside(screen: Screen, waiting: FakeAgent) -> SharedCount:
+    server = waiting.server
+    announcer = agent.start_in_window(server, ANNOUNCER, session=tmux.SESSION)
+    claude_code.stop(announcer)
+    message = screen.wait_for_line(f" › {ANNOUNCER}", ONE_OTHER)
+    return SharedCount(holders(server, waiting.window), holders(server, announcer.window), message)
+
+
+class TestWaitingMessageCountInSharedWindows:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shared_count(cls, server: TmuxServer, screen: Screen) -> SharedCount:
+        return announce_beside(screen, waiting_agent(server))
+
+    def test_should_share_the_waiting_window_with_every_session_when_the_sessions_are_grouped_and_linked(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.waiting_holders).is_equal_to(SESSIONS)
+
+    def test_should_share_the_announcing_window_with_the_grouped_sessions_when_the_sessions_are_grouped(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.announcer_holders).is_equal_to(SESSIONS - {OTHER})
+
+    def test_should_count_a_waiting_agent_once_in_the_waiting_message_when_several_sessions_list_its_pane(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.message).ends_with(ONE_OTHER)
+
+
+PATTERN_SESSION = f"{tmux.SESSION}*"
+PATTERN_HOLDERS = frozenset((tmux.SESSION, PATTERN_SESSION))
+
+
+def waiting_beside_a_pattern_session(server: TmuxServer) -> FakeAgent:
+    fake = agent.start_in_window(server, WINDOW)
+    server.tmux("new-session", "-d", "-t", tmux.SESSION, "-s", PATTERN_SESSION)
+    server.wait_until(lambda: subscribed(server, PATTERN_SESSION), SUBSCRIBE_TIMEOUT)
+    let_the_new_subscriptions_take_their_first_sample()
+    mark(fake, lambda: claude_code.start_session(fake))
+    return fake
+
+
+class TestWaitingMessageCountBesideASessionNamedAsAPattern:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shared_count(cls, server: TmuxServer, screen: Screen) -> SharedCount:
+        return announce_beside(screen, waiting_beside_a_pattern_session(server))
+
+    def test_should_share_the_waiting_window_with_the_session_named_as_a_pattern_when_that_session_is_grouped(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.waiting_holders).is_equal_to(PATTERN_HOLDERS)
+
+    def test_should_share_the_announcing_window_with_the_session_named_as_a_pattern_when_that_session_is_grouped(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.announcer_holders).is_equal_to(PATTERN_HOLDERS)
+
+    def test_should_count_a_waiting_agent_once_in_the_waiting_message_when_a_session_name_matches_others_as_a_pattern(
+        self, shared_count: SharedCount
+    ) -> None:
+        assert_that(shared_count.message).ends_with(ONE_OTHER)

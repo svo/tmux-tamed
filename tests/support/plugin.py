@@ -42,6 +42,7 @@ WINDOW_SUFFIX = "#{E:@agent_window_suffix}"
 WAITING_SUFFIX = " (waiting...)"
 WAITING_SESSION = f"waiting: {SESSION}"
 MESSAGE_MARK = f"{WAITING_SESSION} ›"
+OTHERS_WAITING = " (+{} waiting)"
 WATCHER = "answered"
 QUIET_SECONDS = 15
 CHECK_DELAY = 2.0

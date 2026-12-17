@@ -102,6 +102,16 @@ class Screen:
     def wait_for_text_gone(self, text: str, timeout: float = 10.0) -> str:
         return self.wait_for_capture(lambda capture: text not in capture, timeout)
 
+    def wait_for_line(self, mark: str, ending: str = "", timeout: float = 10.0) -> str:
+        lines: list[str] = []
+
+        def ended() -> bool:
+            lines.extend(line.rstrip() for line in self.capture().splitlines() if mark in line)
+            return bool(lines) and lines[-1].endswith(ending)
+
+        self.outer.wait_until(ended, timeout)
+        return lines[-1] if lines else ""
+
     def wait_for_bells(self, count: int, timeout: float = 10.0) -> int:
         self.outer.wait_until(lambda: self.bells() >= count, timeout)
         return self.bells()
