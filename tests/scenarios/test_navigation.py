@@ -56,6 +56,32 @@ LATER_SESSION = "later"
 SHARING_SESSIONS = ("zulu", "alfa", "mike")
 SESSIONS_EIGHT_TO_TEN = ("$8", "$9", "$10")
 A_MINUTE = 60
+PREFIX = "C-b"
+NEXT_KEY = "a"
+MENU_KEY = "S"
+SESSION_TREE_KEY = "s"
+WINDOW_TREE_KEY = "w"
+CLIENT_LIST_KEY = "D"
+BUFFER_LIST_KEY = "="
+OPTIONS_KEY = "C"
+COPY_MODE_KEY = "["
+VIEW_KEY = "?"
+PICKERS_UNDER_THE_TREE = (CLIENT_LIST_KEY, BUFFER_LIST_KEY, OPTIONS_KEY)
+TREE_MODE = "tree-mode"
+CLIENT_MODE = "client-mode"
+BUFFER_MODE = "buffer-mode"
+OPTIONS_MODE = "options-mode"
+COPY_MODE = "copy-mode"
+VIEW_MODE = "view-mode"
+NO_MODE = ""
+ZOOMED = "1"
+UNZOOMED = "0"
+COPIED_TEXT = "copied"
+NEWER_AGENT = "newer"
+SOLO_SESSION = "solo"
+GONE_CLIENT = "gone"
+PICKER_TIMEOUT = 5.0
+LEAVE_TIMEOUT = 2.0
 
 
 @dataclass(frozen=True)
@@ -135,6 +161,58 @@ class LoneAgent:
     without_agents: Reaction
     from_shell: str
     from_agent: Reaction
+
+
+@dataclass(frozen=True)
+class Departure:
+    landed: str
+    modes: tuple[str, str]
+    zooms: tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Departures:
+    agent: str
+    session_tree: Departure
+    window_tree: Departure
+    client_list: Departure
+    buffer_list: Departure
+    options: Departure
+    copy_mode: Departure
+    view_mode: Departure
+    tree_over_a_zoom: Departure
+    tree_over_pickers: Departure
+
+
+@dataclass(frozen=True)
+class KeptTree:
+    screen: str
+    modes: tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Hop:
+    landed: str
+    zooms: tuple[str, str]
+
+
+@dataclass(frozen=True)
+class ZoomedHops:
+    hidden: str
+    neighbour: str
+    zoomed: str
+    into_the_zoom: Hop
+    on_to_the_neighbour: Hop
+    onto_the_zoomed_agent: Hop
+    left_behind: tuple[str, str]
+
+
+@dataclass(frozen=True)
+class ZoomedPick:
+    hidden: str
+    landed: str
+    zooms: tuple[str, str]
+    tree: tuple[str, str]
 
 
 def entitle(fake: FakeAgent, title: str) -> None:
@@ -329,6 +407,120 @@ def shared_tie(server: TmuxServer, screen: Screen, shell: str, second: int, fake
     screen.show(shell)
     sessions = tuple(server.display("#{session_id}", f"{name}:") for name in SHARING_SESSIONS)
     return SharedTie(sessions, browse_sessions(server, screen))
+
+
+def shown_to(server: TmuxServer, screen: Screen, fmt: str) -> str:
+    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
+
+
+def pane_shown(server: TmuxServer, screen: Screen) -> str:
+    return shown_to(server, screen, "#{pane_id}")
+
+
+def mode_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{pane_mode}", pane)
+
+
+def zoom_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{window_zoomed_flag}", pane)
+
+
+def capture_of(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-t", pane)
+
+
+def follow_the_next_key(server: TmuxServer, screen: Screen) -> str:
+    before = pane_shown(server, screen)
+    screen.send(PREFIX, NEXT_KEY)
+    server.wait_until(lambda: pane_shown(server, screen) != before)
+    return pane_shown(server, screen)
+
+
+def split_window(server: TmuxServer) -> str:
+    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{tmux.SESSION}:")
+    server.tmux("split-window", "-d", "-t", pane)
+    return pane
+
+
+def zoomed_split_window(server: TmuxServer) -> str:
+    pane = split_window(server)
+    server.tmux("resize-pane", "-Z", "-t", pane)
+    return pane
+
+
+def open_picker(server: TmuxServer, screen: Screen, pane: str, key: str) -> str:
+    before = mode_of(server, pane)
+    screen.show(pane)
+    screen.send(PREFIX, key)
+    server.wait_until(lambda: mode_of(server, pane) != before, PICKER_TIMEOUT)
+    return mode_of(server, pane)
+
+
+def open_pickers(server: TmuxServer, screen: Screen, pane: str, keys: tuple[str, ...]) -> str:
+    for key in keys:
+        open_picker(server, screen, pane, key)
+    return pane
+
+
+def leave_picker(server: TmuxServer, screen: Screen, pane: str, key: str) -> Departure:
+    opened = open_picker(server, screen, pane, key)
+    zoomed = zoom_of(server, pane)
+    landed = follow_the_next_key(server, screen)
+    server.wait_until(lambda: mode_of(server, pane) != opened, LEAVE_TIMEOUT)
+    return Departure(landed, (opened, mode_of(server, pane)), (zoomed, zoom_of(server, pane)))
+
+
+def keep_tree(server: TmuxServer, screen: Screen, pane: str) -> KeptTree:
+    opened = open_picker(server, screen, pane, SESSION_TREE_KEY)
+    screen.send(PREFIX, NEXT_KEY)
+    shown = screen.wait_for_text(NO_OTHERS, MESSAGE_TIMEOUT)
+    return KeptTree(shown, (opened, mode_of(server, pane)))
+
+
+def next_for_a_gone_client(server: TmuxServer, screen: Screen, pane: str) -> tuple[str, str]:
+    opened = open_picker(server, screen, pane, SESSION_TREE_KEY)
+    plugin.run(server, "next", GONE_CLIENT, pane=pane)
+    return opened, mode_of(server, pane)
+
+
+def wait_in_turn(server: TmuxServer, fakes: tuple[FakeAgent, ...]) -> None:
+    now = int(time.time())
+    for minutes_ago, fake in zip(range(len(fakes), 0, -1), fakes):
+        server.set_clock(now - minutes_ago * A_MINUTE)
+        claude_code.start_session(fake)
+
+
+def two_agents_zoomed_on_the_newer(server: TmuxServer) -> tuple[FakeAgent, FakeAgent]:
+    older = agent.start_in_session(server, PAIR_SESSION)
+    newer = agent.start_in_split(server, older.pane, NEWER_AGENT)
+    server.tmux("resize-pane", "-Z", "-t", newer.pane)
+    return older, newer
+
+
+def an_agent_zoomed_beside_a_shell(server: TmuxServer) -> FakeAgent:
+    server.tmux("new-session", "-d", "-s", SOLO_SESSION)
+    fake = agent.start_in_split(server, f"{SOLO_SESSION}:", SOLO_SESSION)
+    server.tmux("resize-pane", "-Z", "-t", fake.pane)
+    return fake
+
+
+def hop(server: TmuxServer, screen: Screen, expected: str) -> Hop:
+    zoomed = zoom_of(server, expected)
+    landed = follow_the_next_key(server, screen)
+    return Hop(landed, (zoomed, shown_to(server, screen, "#{window_zoomed_flag}")))
+
+
+def pick_from_the_menu_key(server: TmuxServer, screen: Screen, shell: str, hidden: str) -> ZoomedPick:
+    zoomed = zoom_of(server, hidden)
+    screen.send(PREFIX, MENU_KEY)
+    screen.wait_for_text(CLOSE)
+    opened = mode_of(server, shell)
+    screen.send("Enter")
+    server.wait_until(lambda: pane_shown(server, screen) != shell)
+    landed = pane_shown(server, screen)
+    after = shown_to(server, screen, "#{window_zoomed_flag}")
+    server.wait_until(lambda: mode_of(server, shell) != opened, LEAVE_TIMEOUT)
+    return ZoomedPick(hidden, landed, (zoomed, after), (opened, mode_of(server, shell)))
 
 
 class TestNavigationAcrossSessions:
@@ -547,6 +739,255 @@ class TestNavigationWithOneWaitingAgent:
 
     def test_should_stay_on_the_pane_when_next_runs_from_the_only_waiting_pane(self, lone_agent: LoneAgent) -> None:
         assert_that(lone_agent.from_agent.shown).is_equal_to(lone_agent.agent)
+
+
+class TestNextKeyFromAnOpenPicker:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def departures(cls, server: TmuxServer, screen: Screen) -> Departures:
+        fake = agent.start_in_window(server, WINDOW)
+        claude_code.start_session(fake)
+        server.tmux("set-buffer", COPIED_TEXT)
+        return Departures(
+            fake.pane,
+            leave_picker(server, screen, split_window(server), SESSION_TREE_KEY),
+            leave_picker(server, screen, split_window(server), WINDOW_TREE_KEY),
+            leave_picker(server, screen, split_window(server), CLIENT_LIST_KEY),
+            leave_picker(server, screen, split_window(server), BUFFER_LIST_KEY),
+            leave_picker(server, screen, split_window(server), OPTIONS_KEY),
+            leave_picker(server, screen, split_window(server), COPY_MODE_KEY),
+            leave_picker(server, screen, split_window(server), VIEW_KEY),
+            leave_picker(server, screen, zoomed_split_window(server), SESSION_TREE_KEY),
+            leave_picker(
+                server,
+                screen,
+                open_pickers(server, screen, split_window(server), PICKERS_UNDER_THE_TREE),
+                SESSION_TREE_KEY,
+            ),
+        )
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_an_open_session_tree(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.session_tree.landed).is_equal_to(departures.agent)
+
+    def test_should_close_the_session_tree_when_the_next_key_leaves_it(self, departures: Departures) -> None:
+        assert_that(departures.session_tree.modes).is_equal_to((TREE_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_the_session_tree_added_when_the_next_key_leaves_it_in_a_split_window(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.session_tree.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_an_open_window_tree(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.window_tree.landed).is_equal_to(departures.agent)
+
+    def test_should_close_the_window_tree_when_the_next_key_leaves_it(self, departures: Departures) -> None:
+        assert_that(departures.window_tree.modes).is_equal_to((TREE_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_the_window_tree_added_when_the_next_key_leaves_it_in_a_split_window(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.window_tree.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_an_open_client_list(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.client_list.landed).is_equal_to(departures.agent)
+
+    def test_should_close_the_client_list_when_the_next_key_leaves_it(self, departures: Departures) -> None:
+        assert_that(departures.client_list.modes).is_equal_to((CLIENT_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_the_client_list_added_when_the_next_key_leaves_it_in_a_split_window(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.client_list.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_an_open_buffer_list(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.buffer_list.landed).is_equal_to(departures.agent)
+
+    def test_should_close_the_buffer_list_when_the_next_key_leaves_it(self, departures: Departures) -> None:
+        assert_that(departures.buffer_list.modes).is_equal_to((BUFFER_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_the_buffer_list_added_when_the_next_key_leaves_it_in_a_split_window(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.buffer_list.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_open_customize_mode(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.options.landed).is_equal_to(departures.agent)
+
+    def test_should_close_customize_mode_when_the_next_key_leaves_it(self, departures: Departures) -> None:
+        assert_that(departures.options.modes).is_equal_to((OPTIONS_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_customize_mode_added_when_the_next_key_leaves_it_in_a_split_window(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.options.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_copy_mode(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.copy_mode.landed).is_equal_to(departures.agent)
+
+    def test_should_leave_copy_mode_open_when_the_next_key_leaves_a_pane_in_copy_mode(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.copy_mode.modes).is_equal_to((COPY_MODE, COPY_MODE))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_view_mode(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.view_mode.landed).is_equal_to(departures.agent)
+
+    def test_should_leave_view_mode_open_when_the_next_key_leaves_a_pane_in_view_mode(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.view_mode.modes).is_equal_to((VIEW_MODE, VIEW_MODE))
+
+    def test_should_close_the_session_tree_when_the_next_key_leaves_it_in_a_window_zoomed_before_it_opened(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.tree_over_a_zoom.modes).is_equal_to((TREE_MODE, NO_MODE))
+
+    def test_should_keep_the_zoom_set_before_the_tree_opened_when_the_next_key_leaves_the_tree(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.tree_over_a_zoom.zooms).is_equal_to((ZOOMED, ZOOMED))
+
+    def test_should_go_to_the_waiting_agent_when_the_next_key_is_pressed_in_a_tree_opened_over_other_pickers(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.tree_over_pickers.landed).is_equal_to(departures.agent)
+
+    def test_should_close_every_picker_stacked_in_the_pane_when_the_next_key_leaves_them(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.tree_over_pickers.modes).is_equal_to((TREE_MODE, NO_MODE))
+
+    def test_should_remove_the_zoom_the_first_picker_added_when_the_next_key_leaves_a_stack_of_pickers(
+        self, departures: Departures
+    ) -> None:
+        assert_that(departures.tree_over_pickers.zooms).is_equal_to((ZOOMED, UNZOOMED))
+
+
+class TestNextKeyInAnOpenTreeWithNoOtherAgent:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer, screen: Screen) -> KeptTree:
+        server.tmux("set-option", "-g", "display-time", DISPLAY_TIME)
+        return keep_tree(server, screen, split_window(server))
+
+    def test_should_say_no_other_agents_waiting_when_the_next_key_is_pressed_in_an_open_tree_with_none_waiting(
+        self, kept: KeptTree
+    ) -> None:
+        assert_that(kept.screen).contains(NO_OTHERS)
+
+    def test_should_keep_the_tree_open_when_the_next_key_is_pressed_in_it_with_no_agent_waiting(
+        self, kept: KeptTree
+    ) -> None:
+        assert_that(kept.modes).is_equal_to((TREE_MODE, TREE_MODE))
+
+
+class TestNextFromAnOpenTreeForAClientThatHasGone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def modes(cls, server: TmuxServer, screen: Screen) -> tuple[str, str]:
+        fake = agent.start_in_window(server, WINDOW)
+        claude_code.start_session(fake)
+        return next_for_a_gone_client(server, screen, split_window(server))
+
+    def test_should_keep_the_tree_open_when_next_cannot_switch_the_client_that_has_gone(
+        self, modes: tuple[str, str]
+    ) -> None:
+        assert_that(modes).is_equal_to((TREE_MODE, TREE_MODE))
+
+
+class TestNextKeyIntoZoomedWindows:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def hops(cls, server: TmuxServer, screen: Screen) -> ZoomedHops:
+        shell = screen.shown_pane
+        hidden, neighbour = two_agents_zoomed_on_the_newer(server)
+        zoomed = an_agent_zoomed_beside_a_shell(server)
+        wait_in_turn(server, (hidden, neighbour, zoomed))
+        before = capture_of(server, shell)
+        into_the_zoom = hop(server, screen, hidden.pane)
+        server.wait_until(lambda: capture_of(server, shell) != before, LEAVE_TIMEOUT)
+        left_behind = (before, capture_of(server, shell))
+        on_to_the_neighbour = hop(server, screen, neighbour.pane)
+        onto_the_zoomed_agent = hop(server, screen, zoomed.pane)
+        return ZoomedHops(
+            hidden.pane,
+            neighbour.pane,
+            zoomed.pane,
+            into_the_zoom,
+            on_to_the_neighbour,
+            onto_the_zoomed_agent,
+            left_behind,
+        )
+
+    def test_should_go_to_the_agent_hidden_by_the_zoom_when_the_next_key_leads_into_a_window_zoomed_on_another_pane(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.into_the_zoom.landed).is_equal_to(hops.hidden)
+
+    def test_should_keep_the_window_zoomed_when_the_next_key_leads_to_an_agent_hidden_by_the_zoom(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.into_the_zoom.zooms).is_equal_to((ZOOMED, ZOOMED))
+
+    def test_should_go_on_to_the_other_agent_of_the_window_when_the_next_key_is_pressed_on_the_zoomed_agent(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.on_to_the_neighbour.landed).is_equal_to(hops.neighbour)
+
+    def test_should_keep_the_window_zoomed_when_the_next_key_goes_on_to_the_other_agent_of_that_window(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.on_to_the_neighbour.zooms).is_equal_to((ZOOMED, ZOOMED))
+
+    def test_should_go_to_the_zoomed_agent_when_the_next_key_leads_to_the_pane_its_window_is_zoomed_on(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.onto_the_zoomed_agent.landed).is_equal_to(hops.zoomed)
+
+    def test_should_keep_the_zoom_when_the_next_key_leads_to_the_pane_its_window_is_zoomed_on(
+        self, hops: ZoomedHops
+    ) -> None:
+        assert_that(hops.onto_the_zoomed_agent.zooms).is_equal_to((ZOOMED, ZOOMED))
+
+    def test_should_type_nothing_into_the_pane_it_leaves_when_that_pane_shows_no_picker(self, hops: ZoomedHops) -> None:
+        assert_that(hops.left_behind[1]).is_equal_to(hops.left_behind[0])
+
+
+class TestSessionsMenuIntoAZoomedWindow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def pick(cls, server: TmuxServer, screen: Screen) -> ZoomedPick:
+        shell = screen.shown_pane
+        hidden, neighbour = two_agents_zoomed_on_the_newer(server)
+        wait_in_turn(server, (hidden, neighbour))
+        return pick_from_the_menu_key(server, screen, shell, hidden.pane)
+
+    def test_should_go_to_the_agent_hidden_by_the_zoom_when_its_session_is_picked_from_the_menu(
+        self, pick: ZoomedPick
+    ) -> None:
+        assert_that(pick.landed).is_equal_to(pick.hidden)
+
+    def test_should_keep_the_window_zoomed_when_a_menu_pick_leads_to_an_agent_hidden_by_the_zoom(
+        self, pick: ZoomedPick
+    ) -> None:
+        assert_that(pick.zooms).is_equal_to((ZOOMED, ZOOMED))
+
+    def test_should_close_the_session_tree_under_the_menu_when_an_entry_is_picked(self, pick: ZoomedPick) -> None:
+        assert_that(pick.tree).is_equal_to((TREE_MODE, NO_MODE))
 
 
 class TestSessionsMenuWithASessionNameEndingInASemicolon:
