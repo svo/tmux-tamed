@@ -262,11 +262,11 @@ next)
     read -r since pane <<EOF
 $(tmux display-message -p -t "$TMUX_PANE" '#{?@agent_waiting,#{@agent_waiting},0} #{pane_id}')
 EOF
-    target=$(tmux list-panes -a -f '#{@agent_waiting}' -F '#{@agent_waiting} #{pane_id}' | LC_ALL=C sort -u -k 1,1n -k 2,2 |
+    target=$(tmux list-panes -a -f '#{@agent_waiting}' -F '#{@agent_waiting} #{pane_id}' | LC_ALL=C sort -u -t % -k 1,1n -k 2,2n |
         awk -v since="$since" -v pane="$pane" '
             $2 == pane { next }
             first == "" { first = $2 }
-            after == "" && ($1 > since || ($1 == since && $2 > pane)) { after = $2 }
+            after == "" && ($1 > since || ($1 == since && substr($2, 2) + 0 > substr(pane, 2) + 0)) { after = $2 }
             END { print (after != "" ? after : first) }
         ')
 
@@ -302,7 +302,7 @@ EOF
                 }
                 return out text
             }
-            function earliest(field, entries, count, start) {
+            function earliest(field, entries, count, start, entry, place, created) {
                 since = 0
                 title = ""
                 others = -1
@@ -311,12 +311,17 @@ EOF
                     if (!start)
                         continue
                     others++
-                    if (!since || start < since) {
+                    entry = entries[count]
+                    sub(/^[0-9]+ /, "", entry)
+                    place = entry
+                    sub(/ .*/, "", place)
+                    created = place
+                    sub(/.*%/, "", created)
+                    if (!since || start < since || (start == since && created + 0 < pane)) {
                         since = start
-                        title = entries[count]
-                        sub(/^[0-9]+ /, "", title)
-                        target = title
-                        sub(/ .*/, "", target)
+                        pane = created + 0
+                        target = place
+                        title = entry
                         sub(/^[^ ]+ ?/, "", title)
                     }
                 }
@@ -391,14 +396,15 @@ EOF
                 } else {
                     group = 2
                     since = NR
+                    pane = 0
                     target = $3
                 }
                 fit()
                 notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
                 row = lead esc(name) (notes != "" ? gap notes : "")
-                printf "%d\t%d\t%s\t%s\t%s\n", group, since, $3, target, row
+                printf "%d\t%d\t%d\t%d\t%s\t%s\t%s\n", group, since, pane, NR, $3, target, row
             }
-        ' | sort -k 1,1n -k 2,2n)
+        ' | LC_ALL=C sort -k 1,1n -k 2,2n -k 3,3n -k 4,4n)
 
     capacity=$((height - 5))
     gaps=$(printf '%s\n' "$rows" | awk -F '\t' 'BEGIN { last = -1 } $1 != last { groups++; last = $1 } END { print groups - 1 }')
@@ -410,7 +416,7 @@ EOF
     waiting=0
     previous=
     choice=0
-    while IFS=$tab read -r group _ session target name; do
+    while IFS=$tab read -r group _ _ _ session target name; do
         gap=0
         [ -z "$previous" ] || [ "$group" = "$previous" ] || gap=1
         [ $((lines + gap)) -lt "$capacity" ] || break

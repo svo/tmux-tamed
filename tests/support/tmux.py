@@ -16,6 +16,7 @@ RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
+CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
 FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
 CALLS_VARIABLE = "FAKE_TMUX_CALLS"
@@ -121,6 +122,7 @@ class TmuxServer:
         self.name = f"tamed-{secrets.token_hex(4)}"
         self.front_pid_file = work / "front_pid"
         self.wake_file = work / "wake"
+        self.clock_file = work / "clock"
         self.environment = self.build_environment(dict(variables or {}))
 
     def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
@@ -132,6 +134,7 @@ class TmuxServer:
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
+        environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment.update(variables)
         return environment
 
@@ -213,6 +216,9 @@ class TmuxServer:
 
     def set_wake_time(self, seconds: int | None) -> None:
         self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
+
+    def set_clock(self, seconds: int | None) -> None:
+        self.clock_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
 
     def kill(self) -> None:
         subprocess.run(

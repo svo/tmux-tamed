@@ -192,10 +192,13 @@ class FakeAgent:
         self.server.tmux("send-keys", "-t", self.pane, "fg", "Enter")
 
 
-def start_in_window(server: TmuxServer, name: str = WINDOW, adapter: Path | None = None) -> FakeAgent:
+def start_in_window(
+    server: TmuxServer, name: str = WINDOW, adapter: Path | None = None, session: str | None = None
+) -> FakeAgent:
     control, pid_file = control_files(server, name)
     command = f"exec {command_line(server, control, pid_file, adapter)}"
-    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, command)
+    placement = () if session is None else ("-t", f"{session}:")
+    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", *placement, "-n", name, command)
     return FakeAgent.running(server, pane, control, pid_file)
 
 

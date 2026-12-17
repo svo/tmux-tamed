@@ -126,7 +126,7 @@ class TestStopBehindAnotherApplication:
 
 ## The Stubs
 
-`tests/support/stubs/lsappinfo` and `tests/support/stubs/sysctl` are first on every server's `PATH`. They read the files `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` name, and otherwise the environment the tmux server was started with.
+`tests/support/stubs/lsappinfo` and `tests/support/stubs/sysctl` are first on every server's `PATH`. They read the files `FAKE_FRONT_PID_FILE` and `FAKE_WAKE_FILE` name, and otherwise the environment the tmux server was started with. `tests/support/stubs/date` is first on it too: `date +%s` answers the seconds in the file `FAKE_CLOCK_FILE` names, which `server.set_clock(seconds)` writes, and every other call, or a missing or empty file, goes to the system's `date`.
 
 ```python
 class TestStopOnScreen:
@@ -151,6 +151,7 @@ class TestStopOnScreen:
 - `server.set_front_pid(pid)` and `server.set_wake_time(seconds)` write the files the stubs read before the variables, so a fixture changes the answer while the server runs; `None` writes an empty file, which counts as unset
 - `screen.terminal_pid` is an ancestor of the attached client, so it makes that client count as looking at the pane
 - A wake time later than the pane's last output makes the pane quiet across a wake; unset, `sysctl` fails as it does on a machine without `kern.waketime`
+- `server.set_clock(seconds)` stops the core's clock at `seconds`, so that agents started one after another all start waiting in that second, as `TestNavigationWithAgentsWaitingFromTheSameSecond` in `tests/scenarios/test_navigation.py` does; `None` gives the clock back to the system
 - The `home` fixture already has the plugin installed and the `server` fixture loads it, so no scenario builds its own server
 
 ## The Coverage Test That Reads the Source

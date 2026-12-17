@@ -86,7 +86,7 @@ Write "none" when the contract does not change.
 ### Scenario tests (`tests/`)
 The scenario class, existing or new, and what its class-scoped fixture does once.
 Fake agent commands used: print, go quiet, set or animate the title, show or hide the footer, show a dialog, stop and continue, fire a hook event.
-Stubs needed on `PATH` (`lsappinfo`, `sysctl`) and what each returns.
+Stubs needed on `PATH` (`lsappinfo`, `sysctl`, `date`) and what each returns.
 Outcomes read: options with `display-message -p`, the screen through a second server.
 Boundary and contract tests touched, and the entries added to the coverage list (every command, observe value, option and hook event has a test).
 
