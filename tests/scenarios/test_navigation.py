@@ -43,6 +43,19 @@ WIDE_PREFIX_LENGTH = 20
 ELLIPSIS = "…"
 MORE = ">"
 ATTACHED = "(attached)"
+FIRST_TITLE = "First"
+SECOND_TITLE = "Second"
+PAIR_SESSION = "pair"
+SECOND_WINDOW = "second"
+OLDER_SESSION = "xray"
+NEWER_SESSION = "yank"
+NINE_SESSION = "nine"
+TEN_SESSION = "ten"
+NINE_AND_TEN = ("%9", "%10")
+LATER_SESSION = "later"
+SHARING_SESSIONS = ("zulu", "alfa", "mike")
+SESSIONS_EIGHT_TO_TEN = ("$8", "$9", "$10")
+A_MINUTE = 60
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,31 @@ class NarrowMenu:
 class Navigation:
     hops: Hops
     menu: Menu
+
+
+@dataclass(frozen=True)
+class Tie:
+    second: str
+    waiting: frozenset[str]
+    first: str
+    later: str
+    from_shell: str
+    from_first: str
+    menu: Menu
+
+
+@dataclass(frozen=True)
+class SharedTie:
+    sessions: tuple[str, ...]
+    menu: Menu
+
+
+@dataclass(frozen=True)
+class Ties:
+    windows: Tie
+    sessions: Tie
+    nine_and_ten: Tie
+    shared: SharedTie
 
 
 @dataclass(frozen=True)
@@ -220,6 +258,79 @@ def press_next_key(server: TmuxServer, screen: Screen) -> str:
     return screen.shown_pane
 
 
+def two_windows_of_one_session(server: TmuxServer) -> tuple[FakeAgent, FakeAgent]:
+    first = agent.start_in_session(server, PAIR_SESSION)
+    return first, agent.start_in_window(server, SECOND_WINDOW, session=PAIR_SESSION)
+
+
+def the_newer_pane_in_the_older_session(server: TmuxServer) -> tuple[FakeAgent, FakeAgent]:
+    server.tmux("new-session", "-d", "-s", OLDER_SESSION)
+    first = agent.start_in_session(server, NEWER_SESSION)
+    return first, agent.start_in_window(server, OLDER_SESSION, session=OLDER_SESSION)
+
+
+def pane_number(pane: str) -> int:
+    return int(pane.removeprefix("%"))
+
+
+def highest_pane_number(server: TmuxServer) -> int:
+    return max(pane_number(pane) for pane in server.tmux("list-panes", "-a", "-F", "#{pane_id}").split())
+
+
+def panes_nine_and_ten(server: TmuxServer) -> tuple[FakeAgent, FakeAgent]:
+    for _ in range(pane_number(NINE_AND_TEN[0]) - 1 - highest_pane_number(server)):
+        server.tmux("new-window", "-d", "-t", f"{tmux.SESSION}:")
+    return agent.start_in_session(server, NINE_SESSION), agent.start_in_session(server, TEN_SESSION)
+
+
+def session_number(session: str) -> int:
+    return int(session.removeprefix("$"))
+
+
+def highest_session_number(server: TmuxServer) -> int:
+    return max(session_number(session) for session in server.tmux("list-sessions", "-F", "#{session_id}").split())
+
+
+def one_pane_in_sessions_eight_to_ten(server: TmuxServer) -> FakeAgent:
+    for _ in range(session_number(SESSIONS_EIGHT_TO_TEN[0]) - 1 - highest_session_number(server)):
+        server.tmux("new-session", "-d")
+    first, *grouped = SHARING_SESSIONS
+    fake = agent.start_in_session(server, first)
+    for name in grouped:
+        server.tmux("new-session", "-d", "-t", first, "-s", name)
+    return fake
+
+
+def wait_after_every_tie(server: TmuxServer, second: int) -> None:
+    fake = agent.start_in_session(server, LATER_SESSION)
+    server.set_clock(second)
+    claude_code.start_session(fake)
+
+
+def wait_from(second: int, first: FakeAgent, later: FakeAgent) -> frozenset[str]:
+    entitle(first, FIRST_TITLE)
+    entitle(later, SECOND_TITLE)
+    first.server.set_clock(second)
+    return frozenset((claude_code.start_session(later), claude_code.start_session(first)))
+
+
+def tie(server: TmuxServer, screen: Screen, shell: str, second: int, agents: tuple[FakeAgent, FakeAgent]) -> Tie:
+    first, later = agents
+    waiting = wait_from(second, first, later)
+    from_shell = next_from(server, screen, shell)
+    from_first = next_from(server, screen, first.pane)
+    screen.show(shell)
+    return Tie(str(second), waiting, first.pane, later.pane, from_shell, from_first, browse_sessions(server, screen))
+
+
+def shared_tie(server: TmuxServer, screen: Screen, shell: str, second: int, fake: FakeAgent) -> SharedTie:
+    server.set_clock(second)
+    claude_code.start_session(fake)
+    screen.show(shell)
+    sessions = tuple(server.display("#{session_id}", f"{name}:") for name in SHARING_SESSIONS)
+    return SharedTie(sessions, browse_sessions(server, screen))
+
+
 class TestNavigationAcrossSessions:
     @pytest.fixture(scope="class")
     @classmethod
@@ -307,6 +418,101 @@ class TestNavigationAcrossSessions:
 
     def test_should_close_the_menu_when_an_entry_is_picked(self, navigation: Navigation) -> None:
         assert_that(navigation.menu.closed).does_not_contain(CLOSE)
+
+
+class TestNavigationWithAgentsWaitingFromTheSameSecond:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ties(cls, server: TmuxServer, screen: Screen) -> Ties:
+        shell = screen.shown_pane
+        now = int(time.time())
+        wait_after_every_tie(server, now)
+        windows = tie(server, screen, shell, now - A_MINUTE, two_windows_of_one_session(server))
+        sessions = tie(server, screen, shell, now - 2 * A_MINUTE, the_newer_pane_in_the_older_session(server))
+        nine_and_ten = tie(server, screen, shell, now - 3 * A_MINUTE, panes_nine_and_ten(server))
+        shared = shared_tie(server, screen, shell, now - 4 * A_MINUTE, one_pane_in_sessions_eight_to_ten(server))
+        return Ties(windows, sessions, nine_and_ten, shared)
+
+    def test_should_mark_both_windows_waiting_from_one_second_when_the_clock_stands_still(self, ties: Ties) -> None:
+        assert_that(ties.windows.waiting).is_equal_to({ties.windows.second})
+
+    def test_should_go_to_the_window_created_first_when_next_runs_and_two_windows_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.windows.from_shell).is_equal_to(ties.windows.first)
+
+    def test_should_go_on_to_the_window_created_second_when_next_runs_from_the_first_of_two_waiting_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.windows.from_first).is_equal_to(ties.windows.later)
+
+    def test_should_switch_to_the_window_created_first_when_the_first_entry_is_picked_and_two_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.windows.menu.picked).is_equal_to(ties.windows.first)
+
+    def test_should_name_the_agent_of_the_window_created_first_when_two_windows_of_a_session_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.windows.menu.notes[PAIR_SESSION]).is_equal_to(f"({FIRST_TITLE} waiting 0m +1)")
+
+    def test_should_mark_both_sessions_waiting_from_one_second_when_the_clock_stands_still(self, ties: Ties) -> None:
+        assert_that(ties.sessions.waiting).is_equal_to({ties.sessions.second})
+
+    def test_should_go_to_the_pane_created_first_when_next_runs_and_two_sessions_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.sessions.from_shell).is_equal_to(ties.sessions.first)
+
+    def test_should_go_on_to_the_pane_created_second_when_next_runs_from_the_first_of_two_sessions_waiting_together(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.sessions.from_first).is_equal_to(ties.sessions.later)
+
+    def test_should_list_the_newer_session_first_when_it_holds_the_pane_created_first_and_both_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.sessions.menu.names[0]).is_equal_to(NEWER_SESSION)
+
+    def test_should_switch_to_the_pane_created_first_when_the_first_entry_is_picked_and_two_sessions_wait_together(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.sessions.menu.picked).is_equal_to(ties.sessions.first)
+
+    def test_should_number_the_tied_panes_nine_and_ten_when_nine_panes_were_opened_before_them(
+        self, ties: Ties
+    ) -> None:
+        assert_that((ties.nine_and_ten.first, ties.nine_and_ten.later)).is_equal_to(NINE_AND_TEN)
+
+    def test_should_mark_panes_nine_and_ten_waiting_from_one_second_when_the_clock_stands_still(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.nine_and_ten.waiting).is_equal_to({ties.nine_and_ten.second})
+
+    def test_should_go_to_pane_nine_before_pane_ten_when_next_runs_and_both_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.nine_and_ten.from_shell).is_equal_to(ties.nine_and_ten.first)
+
+    def test_should_go_on_to_pane_ten_when_next_runs_from_pane_nine_and_both_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.nine_and_ten.from_first).is_equal_to(ties.nine_and_ten.later)
+
+    def test_should_switch_to_pane_nine_when_the_first_entry_is_picked_and_panes_nine_and_ten_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.nine_and_ten.menu.picked).is_equal_to(ties.nine_and_ten.first)
+
+    def test_should_number_the_sessions_sharing_the_pane_eight_to_ten_when_eight_sessions_were_opened_before_them(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.shared.sessions).is_equal_to(SESSIONS_EIGHT_TO_TEN)
+
+    def test_should_list_the_sessions_sharing_a_waiting_pane_in_the_order_they_were_created_when_numbered_eight_to_ten(
+        self, ties: Ties
+    ) -> None:
+        assert_that(ties.shared.menu.names[: len(SHARING_SESSIONS)]).is_equal_to(SHARING_SESSIONS)
 
 
 class TestNavigationWithOneWaitingAgent:
