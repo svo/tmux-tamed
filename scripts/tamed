@@ -259,6 +259,7 @@ check)
     ;;
 next)
     client=$2
+    picker='#{m/r:^(tree|client|buffer|options)-mode$,#{pane_mode}}'
     read -r since pane <<EOF
 $(tmux display-message -p -t "$TMUX_PANE" '#{?@agent_waiting,#{@agent_waiting},0} #{pane_id}')
 EOF
@@ -271,7 +272,11 @@ EOF
         ')
 
     if [ -n "$target" ]; then
-        tmux switch-client -c "$client" -t "$target"
+        set -- switch-client -Z -c "$client" -t "$target"
+        for _ in tree client buffer options; do
+            set -- "$@" \; if -F -t "$TMUX_PANE" "$picker" "send-keys -t $TMUX_PANE q"
+        done
+        tmux "$@"
     else
         tmux display-message -c "$client" 'No other agents waiting'
     fi
@@ -430,7 +435,7 @@ EOF
         elif [ "$waiting" = 0 ] && [ "$session" = "$current" ]; then
             choice=$lines
         fi
-        set -- "$@" "$(literal "$name")" '' "$leave ; switch-client -t '$target'"
+        set -- "$@" "$(literal "$name")" '' "$leave ; switch-client -Z -t '$target'"
         lines=$((lines + 1))
         listed=$((listed + 1))
     done <<EOF
