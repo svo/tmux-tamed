@@ -307,15 +307,20 @@ EOF
                 }
                 return out text
             }
+            function agents(field, entries, count, found) {
+                found = 0
+                for (count = split(field, entries, unit); count > 0; count--)
+                    if (entries[count] + 0)
+                        found++
+                return found
+            }
             function earliest(field, entries, count, start, entry, place, created) {
                 since = 0
                 title = ""
-                others = -1
                 for (count = split(field, entries, unit); count > 0; count--) {
                     start = entries[count] + 0
                     if (!start)
                         continue
-                    others++
                     entry = entries[count]
                     sub(/^[0-9]+ /, "", entry)
                     place = entry
@@ -379,8 +384,18 @@ EOF
                 minutes = int((now - since) / 60)
                 return minutes < 60 ? minutes "m" : sprintf("%dh%02dm", minutes / 60, minutes % 60)
             }
-            function more() {
+            function more(field, others) {
+                others = agents(field) - 1
                 return others > 0 ? " +" others : ""
+            }
+            function also_working(field, working, fitted) {
+                working = agents(field)
+                if (!working || state == "")
+                    return
+                fitted = state
+                state = state ", " working " working"
+                if (spent() > limit)
+                    state = fitted
             }
             BEGIN {
                 gap = "  #[align=right]"
@@ -393,11 +408,11 @@ EOF
                 if (earliest($1)) {
                     group = 0
                     style = "#[fg=themeblack,bg=darkorange]"
-                    state = "waiting " age() more()
+                    state = "waiting " age() more($1)
                 } else if (earliest($2)) {
                     group = 1
                     style = "#[fg=themeblack,bg=themegreen]"
-                    state = "working " age() more()
+                    state = "working " age() more($2)
                 } else {
                     group = 2
                     since = NR
@@ -405,6 +420,8 @@ EOF
                     target = $3
                 }
                 fit()
+                if (group == 0)
+                    also_working($2)
                 notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
                 row = lead esc(name) (notes != "" ? gap notes : "")
                 printf "%d\t%d\t%d\t%d\t%s\t%s\t%s\n", group, since, pane, NR, $3, target, row
