@@ -5,7 +5,7 @@ from tests.support import plugin, source
 from tests.support.agent import WINDOW, FakeAgent
 
 LABEL = "Claude Code"
-DEPTH = "2"
+DEPTH = "3"
 PATTERN = "esc to interrupt"
 REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(PATTERN)}$"
 SYMBOL = "✳"

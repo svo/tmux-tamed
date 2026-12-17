@@ -7,7 +7,7 @@ def run($arguments):
 
 def waiting: run("waiting 'Claude Code'");
 
-def asking: run("asking 'Claude Code' 2 'esc to interrupt'");
+def asking: run("asking 'Claude Code' 3 'esc to interrupt'");
 
 def working: run("working");
 

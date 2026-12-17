@@ -16,6 +16,7 @@ APPROVAL_TIMEOUT = 3.0
 DELIBERATION = 4.0
 SEMICOLON_PATTERN = f"{PATTERN};"
 SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
+DIALOG_COMMAND_PATTERN = "build.sh"
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,40 @@ class TestSlowApproval(AskedBehaviour, ApprovalBehaviour):
 
     def test_should_keep_the_watcher_when_the_user_has_not_answered_yet(self, scenario: Deliberation) -> None:
         assert_that(scenario.undecided.watchers).is_equal_to(1)
+
+
+class TestApprovalWithTwoLinesUnderTheBusyLine(AskedBehaviour, ApprovalBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Approval:
+        fake = start_busy_agent(server)
+        asked = open_dialog(fake)
+        fake.busy()
+        fake.print(2)
+        return Approval(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT))
+
+
+class TestRequestWhoseDialogCommandMatchesThePattern:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Unmatched:
+        fake = start_busy_agent(server)
+        asked = open_dialog(fake, DIALOG_COMMAND_PATTERN)
+        marked_working = server.wait_until(lambda: fake.option("@agent_working") != "", DELIBERATION)
+        return Unmatched(asked=asked, marked_working=marked_working, shown=fake.state())
+
+    def test_should_not_mark_the_pane_working_when_the_dialog_command_matches_the_pattern(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.marked_working).is_false()
+
+    def test_should_keep_the_pane_waiting_when_the_dialog_command_matches_the_pattern(
+        self, scenario: Unmatched
+    ) -> None:
+        assert_that(scenario.shown.waiting).is_equal_to(scenario.asked.waiting)
+
+    def test_should_keep_the_watcher_when_the_dialog_command_matches_the_pattern(self, scenario: Unmatched) -> None:
+        assert_that(scenario.shown.watchers).is_equal_to(1)
 
 
 class TestRequestWithAPatternEndingInASemicolon:

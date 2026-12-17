@@ -8,8 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The Claude Code hook for permission requests looks for `esc to interrupt` in the last 3 lines of the pane instead of the last 2. Claude Code can show two lines under its footer, such as a notice about the weekly usage limit and the `Debug` marker of `--debug`, and with them an approval went unseen, so the pane showed waiting through the whole approved tool run. Run `tamed-claude install` again to update the hook in Claude Code's settings; until then the installed hook keeps looking at 2 lines
 - `prefix a` and a pick from the sessions menu keep a zoomed window zoomed, as tmux's own trees do: going to an agent hidden behind the zoom moves the zoom onto it, and going to the zoomed pane keeps it. They used to unzoom a window zoomed on another pane, so it showed all its panes again
-- A turn of Claude Code that ends while a background subagent or workflow is running leaves the pane working instead of marking it waiting, unless a question or a permission request is still open, so the bell rings once, when Claude Code has reported the work, and not also when it handed the work off. A turn that ends with only background shells or monitors running still marks the pane waiting, since tamed cannot tell a build from a server that never ends. Hooks installed by 0.1.0 need no new install
+- A turn of Claude Code that ends while a background subagent or workflow is running leaves the pane working instead of marking it waiting, unless a question or a permission request is still open, so the bell rings once, when Claude Code has reported the work, and not also when it handed the work off. A turn that ends with only background shells or monitors running still marks the pane waiting, since tamed cannot tell a build from a server that never ends. Hooks installed by 0.1.0 need no new install for this change
 
 ### Fixed
 
