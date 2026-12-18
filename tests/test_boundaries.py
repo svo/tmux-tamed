@@ -1,7 +1,8 @@
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 
@@ -31,6 +32,18 @@ HCL_COMMENT_MARKERS = ("#", "//")
 EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
 INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
+MADE_UP_WRAPPER = f"{plugin.SCRIPTS_FOLDER}/tamed-daydream"
+MADE_UP_HOOKS = f"{plugin.SHARE_FOLDER}/daydream-hooks"
+MADE_UP_DOCUMENT = "daydream.md"
+MADE_UP_USAGE = "rehearse [FOLDER]"
+MADE_UP_OPTION = "@agent_daydream"
+MADE_UP_EVENTS = ("Imagined", "Pondered")
+WRAPPER_LINES = (
+    "#!/bin/sh",
+    "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2',
+    f"tmux set-option -p {MADE_UP_OPTION} 1",
+    "ls ~/",
+)
 
 
 def git(*arguments: str) -> str:
@@ -119,6 +132,39 @@ def defined(kind: str) -> set[str]:
     return set(items())
 
 
+def naming_an_install_path(root: Path, names: Iterable[str]) -> list[str]:
+    return [
+        name
+        for name in plugin.plugin_files(names)
+        if any(marker in (root / name).read_text(encoding="utf-8") for marker in INSTALL_PATHS)
+    ]
+
+
+def written(path: Path, lines: Iterable[str]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    return path
+
+
+@dataclass(frozen=True)
+class MadeUp:
+    picked: tuple[str, ...]
+    naming_an_install_path: tuple[str, ...]
+
+
+@pytest.fixture(scope="class")
+def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
+    root = tmp_path_factory.mktemp("made-up")
+    written(root / MADE_UP_WRAPPER, WRAPPER_LINES)
+    written(root / MADE_UP_HOOKS, MADE_UP_EVENTS)
+    written(root / MADE_UP_DOCUMENT, MADE_UP_EVENTS)
+    names = (MADE_UP_WRAPPER, MADE_UP_HOOKS, MADE_UP_DOCUMENT)
+    return MadeUp(
+        picked=tuple(plugin.plugin_files((plugin.ENTRY.name, *names))),
+        naming_an_install_path=tuple(naming_an_install_path(root, names)),
+    )
+
+
 def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
     mentions = [name for name in plugin.CORE_FILES if "claude" in (ROOT / name).read_text().lower()]
 
@@ -155,13 +201,7 @@ def test_should_mention_no_machine_path_when_a_file_is_tracked() -> None:
 
 
 def test_should_name_no_install_path_when_a_file_belongs_to_the_plugin() -> None:
-    offenders = [
-        name
-        for name in plugin.PLUGIN_FILES
-        if any(marker in (ROOT / name).read_text(encoding="utf-8") for marker in INSTALL_PATHS)
-    ]
-
-    assert_that(offenders).is_empty()
+    assert_that(naming_an_install_path(ROOT, tracked_files())).is_empty()
 
 
 @pytest.mark.parametrize("kind", DOCUMENTED)
@@ -182,3 +222,13 @@ def test_should_show_the_usage_of_the_install_command_when_the_readme_explains_t
     usage = f"{plugin.ADAPTER_COMMAND} {source.adapter_usage()}"
 
     assert_that(README.read_text(encoding="utf-8")).contains(usage)
+
+
+class TestAMadeUpAdapter:
+    def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.picked).is_equal_to((plugin.ENTRY.name, MADE_UP_WRAPPER, MADE_UP_HOOKS))
+
+    def test_should_report_the_file_when_a_file_under_scripts_names_an_install_path(self, made_up: MadeUp) -> None:
+        assert_that(made_up.naming_an_install_path).is_equal_to((MADE_UP_WRAPPER,))
