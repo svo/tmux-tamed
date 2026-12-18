@@ -164,8 +164,9 @@ class FakeAgent:
     def symbol(self, char: str) -> None:
         self.send(shlex.join(["symbol", char]))
 
-    def busy(self, on: bool = True) -> None:
-        self.send("busy" if on else "busy off")
+    def busy(self, on: bool = True, text: str = "") -> None:
+        words = ["off"] if not on else [text] if text else []
+        self.send(shlex.join(["busy", *words]))
 
     def dialog(self) -> None:
         self.send("dialog")
@@ -202,25 +203,31 @@ def start_in_window(
     return FakeAgent.running(server, pane, control, pid_file)
 
 
-def start_in_session(server: TmuxServer, session: str) -> FakeAgent:
+def start_in_session(server: TmuxServer, session: str, adapter: Path | None = None) -> FakeAgent:
     control, pid_file = control_files(server, session)
-    command = f"exec {command_line(server, control, pid_file)}"
+    command = f"exec {command_line(server, control, pid_file, adapter)}"
     pane = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-n", session, command)
     return FakeAgent.running(server, pane, control, pid_file)
 
 
-def start_in_split(server: TmuxServer, target: str, name: str = WINDOW) -> FakeAgent:
+def start_in_split(server: TmuxServer, target: str, name: str = WINDOW, adapter: Path | None = None) -> FakeAgent:
     control, pid_file = control_files(server, name)
-    command = f"exec {command_line(server, control, pid_file)}"
+    command = f"exec {command_line(server, control, pid_file, adapter)}"
     pane = server.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", target, command)
     return FakeAgent.running(server, pane, control, pid_file)
 
 
 def start_in_shell(
-    server: TmuxServer, name: str = WINDOW, pane: str | None = None, program: str | Path = PYTHON
+    server: TmuxServer,
+    name: str = WINDOW,
+    pane: str | None = None,
+    program: str | Path = PYTHON,
+    adapter: Path | None = None,
 ) -> FakeAgent:
     control, pid_file = control_files(server, name)
     target = pane if pane is not None else new_shell_window(server, name)
-    typed = f"PATH={shlex.quote(server.environment['PATH'])} {command_line(server, control, pid_file, program=program)}"
+    typed = (
+        f"PATH={shlex.quote(server.environment['PATH'])} {command_line(server, control, pid_file, adapter, program)}"
+    )
     server.tmux("send-keys", "-t", target, typed, "Enter")
     return FakeAgent.running(server, target, control, pid_file)

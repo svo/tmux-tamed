@@ -92,8 +92,10 @@ class FakeAgent:
         self.set_title([symbol, text])
 
     def set_busy(self, arguments: list[str]) -> None:
-        if arguments and arguments[0] == "off":
+        if arguments[:1] == ["off"]:
             self.write(ERASE_PREVIOUS_LINE)
+        elif arguments:
+            self.write(" ".join(arguments) + "\n")
         else:
             self.write(BUSY_FOOTER)
 
