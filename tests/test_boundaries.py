@@ -1,7 +1,7 @@
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import groupby
@@ -37,7 +37,7 @@ LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
 LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adapters.ADAPTERS)
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
 MADE_UP_COMMAND = "tamed-daydream"
-MADE_UP_WORD = "daydream"
+MADE_UP_WORDS = ("daydream", "Woolgather")
 MADE_UP_HEADER = ("Signal", "Does")
 MADE_UP_WRAPPER = plugin.tracked_name(Path(MADE_UP_COMMAND))
 MADE_UP_HOOKS = f"{plugin.SHARE_FOLDER}/daydream-hooks"
@@ -45,6 +45,14 @@ MADE_UP_DOCUMENT = "daydream.md"
 MADE_UP_USAGE = "rehearse [FOLDER]"
 MADE_UP_OPTION = "@agent_daydream"
 MADE_UP_EVENTS = ("Imagined", "Pondered")
+TEXT_WITHOUT_THE_WORD = "first"
+TEXT_WITH_THE_WORD = "second"
+TEXT_WITH_A_FURTHER_WORD = "third"
+MADE_UP_TEXTS = {
+    TEXT_WITHOUT_THE_WORD: "marks the pane of an agent",
+    TEXT_WITH_THE_WORD: "reads @tamed_DAYDREAM_askers",
+    TEXT_WITH_A_FURTHER_WORD: "ends its woolgathering",
+}
 WRAPPER_LINES = (
     "#!/bin/sh",
     "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2',
@@ -139,6 +147,19 @@ def defined(kind: str) -> set[str]:
     return set(items())
 
 
+def core_texts() -> dict[str, str]:
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in plugin.CORE_FILES}
+
+
+def holds_a_word(text: str, words: Collection[str]) -> bool:
+    lowered = text.lower()
+    return any(word.lower() in lowered for word in words)
+
+
+def naming_an_agent(texts: Mapping[str, str], words: Collection[str]) -> list[str]:
+    return [name for name, text in texts.items() if holds_a_word(text, words)]
+
+
 def naming_an_install_path(root: Path, names: Iterable[str]) -> list[str]:
     return [
         name
@@ -172,7 +193,7 @@ def no_events() -> list[str]:
 def made_up_adapter(root: Path) -> plugin.Adapter:
     return plugin.Adapter(
         root / MADE_UP_WRAPPER,
-        (MADE_UP_WORD,),
+        MADE_UP_WORDS,
         partial(events_in, root / MADE_UP_HOOKS),
         MADE_UP_HEADER,
         root / MADE_UP_DOCUMENT,
@@ -212,6 +233,7 @@ class MadeUp:
     unlisted: tuple[str, ...]
     untracked: tuple[str, ...]
     linked: tuple[tuple[str, Path], ...]
+    naming_an_agent: tuple[str, ...]
 
 
 @pytest.fixture(scope="class")
@@ -232,18 +254,17 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         wrappers=names_of(adapters.wrappers(listed)),
         events=tuple(adapters.hook_events(listed)),
         listed_events=listed_events(),
-        wordless=refusal(lambda: adapters.words([replace(adapter, words=())])),
+        wordless=refusal(lambda: adapters.words([*adapters.ADAPTERS, replace(adapter, words=())])),
         eventless=refusal(lambda: adapters.hook_events([replace(adapter, hook_events=no_events)])),
         unlisted=tuple(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_WRAPPER])),
         untracked=tuple(adapters.untracked_wrappers(listed, tracked_files())),
         linked=links_in(prepared(tmp_path_factory.mktemp("made-up-home"), listed)),
+        naming_an_agent=tuple(naming_an_agent(MADE_UP_TEXTS, adapters.words(listed))),
     )
 
 
 def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
-    mentions = [name for name in plugin.CORE_FILES if "claude" in (ROOT / name).read_text().lower()]
-
-    assert_that(mentions).is_empty()
+    assert_that(naming_an_agent(core_texts(), adapters.words(adapters.ADAPTERS))).is_empty()
 
 
 def test_should_have_no_comment_when_a_tracked_file_is_code_or_configuration() -> None:
@@ -318,7 +339,7 @@ class TestAMadeUpAdapter:
         assert_that(made_up.links).contains(*LISTED_COMMANDS, MADE_UP_COMMAND)
 
     def test_should_hold_the_made_up_word_beside_the_listed_ones_when_the_list_holds_it(self, made_up: MadeUp) -> None:
-        assert_that(made_up.words).contains(*LISTED_WORDS, MADE_UP_WORD)
+        assert_that(made_up.words).contains(*LISTED_WORDS, *MADE_UP_WORDS)
 
     def test_should_hold_the_made_up_wrapper_beside_the_listed_ones_when_the_list_holds_it(
         self, made_up: MadeUp
@@ -346,6 +367,11 @@ class TestAMadeUpAdapter:
         assert_that(made_up.linked).contains(
             *plugin.LINKS.items(), *LISTED_LINKS, (MADE_UP_COMMAND, made_up.root / MADE_UP_WRAPPER)
         )
+
+    def test_should_report_the_text_when_it_holds_an_agents_word_inside_a_longer_one_in_another_letter_case(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.naming_an_agent).is_equal_to((TEXT_WITH_THE_WORD, TEXT_WITH_A_FURTHER_WORD))
 
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp
