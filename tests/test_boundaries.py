@@ -38,7 +38,7 @@ LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.w
 MADE_UP_COMMAND = "tamed-daydream"
 MADE_UP_WORD = "daydream"
 MADE_UP_HEADER = ("Signal", "Does")
-MADE_UP_WRAPPER = f"{plugin.SCRIPTS_FOLDER}/{MADE_UP_COMMAND}"
+MADE_UP_WRAPPER = plugin.tracked_name(Path(MADE_UP_COMMAND))
 MADE_UP_HOOKS = f"{plugin.SHARE_FOLDER}/daydream-hooks"
 MADE_UP_DOCUMENT = "daydream.md"
 MADE_UP_USAGE = "rehearse [FOLDER]"
@@ -197,6 +197,8 @@ class MadeUp:
     listed_events: tuple[str, ...]
     wordless: str
     eventless: str
+    unlisted: tuple[str, ...]
+    untracked: tuple[str, ...]
 
 
 @pytest.fixture(scope="class")
@@ -218,6 +220,8 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         listed_events=listed_events(),
         wordless=refusal(lambda: adapters.words([replace(adapter, words=())])),
         eventless=refusal(lambda: adapters.hook_events([replace(adapter, hook_events=no_events)])),
+        unlisted=tuple(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_WRAPPER])),
+        untracked=tuple(adapters.untracked_wrappers(listed, tracked_files())),
     )
 
 
@@ -258,6 +262,14 @@ def test_should_mention_no_machine_path_when_a_file_is_tracked() -> None:
 
 def test_should_name_no_install_path_when_a_file_belongs_to_the_plugin() -> None:
     assert_that(naming_an_install_path(ROOT, tracked_files())).is_empty()
+
+
+def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> None:
+    assert_that(adapters.unlisted_wrappers(adapters.ADAPTERS, tracked_files())).is_empty()
+
+
+def test_should_track_every_wrapper_when_an_adapter_is_listed() -> None:
+    assert_that(adapters.untracked_wrappers(adapters.ADAPTERS, tracked_files())).is_empty()
 
 
 @pytest.mark.parametrize("kind", DOCUMENTED)
@@ -302,6 +314,14 @@ class TestAMadeUpAdapter:
 
     def test_should_name_the_wrapper_when_its_reader_returns_no_event(self, made_up: MadeUp) -> None:
         assert_that(made_up.eventless).contains(MADE_UP_COMMAND)
+
+    def test_should_report_the_wrapper_when_a_tracked_file_under_scripts_is_no_listed_wrapper(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.unlisted).is_equal_to((MADE_UP_WRAPPER,))
+
+    def test_should_report_the_wrapper_when_a_listed_wrapper_is_not_tracked(self, made_up: MadeUp) -> None:
+        assert_that(made_up.untracked).is_equal_to((MADE_UP_WRAPPER,))
 
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp

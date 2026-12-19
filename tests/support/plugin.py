@@ -63,6 +63,15 @@ def plugin_files(names: Iterable[str]) -> list[str]:
     return [name for name in names if name == ENTRY.name or name.startswith(folders)]
 
 
+def tracked_name(script: Path) -> str:
+    return f"{SCRIPTS_FOLDER}/{script.name}"
+
+
+def wrapper_names(names: Iterable[str]) -> list[str]:
+    core = tracked_name(SCRIPT)
+    return [name for name in names if name.startswith(f"{SCRIPTS_FOLDER}/") and name != core]
+
+
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:
     return home / ".local" / "bin" / command
 
