@@ -165,7 +165,7 @@ class FakeAgent:
         self.send(shlex.join(["symbol", char]))
 
     def busy(self, on: bool = True, text: str = "") -> None:
-        words = ["off"] if not on else [text] if text else []
+        words = ["off"] if not on else text.split(" ") if text else []
         self.send(shlex.join(["busy", *words]))
 
     def dialog(self) -> None:
