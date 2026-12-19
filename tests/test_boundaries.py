@@ -1,7 +1,7 @@
 import re
 import shutil
 import subprocess
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import groupby
@@ -13,18 +13,10 @@ from assertpy import assert_that
 from tests.support import adapters, plugin, source
 
 ROOT = plugin.ROOT
-README = ROOT / "README.md"
 TABLE_LINE = re.compile(r"^\|.*\|$")
 CELL_BORDER = re.compile(r"(?<!\\)\|")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 TABLE_BODY = 2
-DOCUMENTED: dict[str, tuple[tuple[str, ...], Callable[[], list[str]]]] = {
-    "command": (("Command", "Run by", "Effect"), source.commands),
-    "option": (("Option", "Default", "Effect"), source.options),
-    "format": (("Format", "Shows"), source.formats),
-    "pane option": (("Pane option", "Holds"), lambda: source.pane_options(pane_option_files(adapters.ADAPTERS))),
-    "hook event": (("Event", "Matcher", "Command"), lambda: adapters.hook_events(adapters.ADAPTERS)),
-}
 SKILLS = ".claude/skills/"
 POSIX_SHEBANG = "#!/bin/sh"
 SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
@@ -36,6 +28,7 @@ INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
 LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
 LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adapters.ADAPTERS)
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
+LISTED_KINDS = tuple((f"{adapter.wrapper.name} hook event", adapter.document.name) for adapter in adapters.ADAPTERS)
 MADE_UP_COMMAND = "tamed-daydream"
 MADE_UP_WORDS = ("daydream", "Woolgather")
 MADE_UP_HEADER = ("Signal", "Does")
@@ -45,6 +38,9 @@ MADE_UP_DOCUMENT = "daydream.md"
 MADE_UP_USAGE = "rehearse [FOLDER]"
 MADE_UP_OPTION = "@agent_daydream"
 MADE_UP_EVENTS = ("Imagined", "Pondered")
+LEFT_OUT_EVENT = "Pondered"
+FURTHER_EVENT = "Wondered"
+TWO_TABLES = f"{MADE_UP_DOCUMENT} needs one table headed Signal | Does, found 2"
 TEXT_WITHOUT_THE_WORD = "first"
 TEXT_WITH_THE_WORD = "second"
 TEXT_WITH_A_FURTHER_WORD = "third"
@@ -59,6 +55,10 @@ WRAPPER_LINES = (POSIX_SHEBANG, USAGE_PRINTING_LINE, f"tmux set-option -p {MADE_
 SILENT_WRAPPER_LINES = tuple(line for line in WRAPPER_LINES if line != USAGE_PRINTING_LINE)
 USAGE_PARAGRAPH = (f"Run `{MADE_UP_USAGE_LINE}` once.", "")
 WITHOUT_USAGE = "without-usage"
+WITHOUT_AN_EVENT = "without-an-event"
+WITH_A_FURTHER_EVENT = "with-a-further-event"
+WITH_TWO_TABLES = "with-two-tables"
+WITHOUT_TABLE = "without-table"
 SILENT = "silent"
 
 
@@ -131,21 +131,53 @@ def tables(markdown: str) -> Iterator[list[tuple[str, ...]]]:
             yield [cells(line) for line in lines]
 
 
-def table_headed(header: tuple[str, ...]) -> list[tuple[str, ...]]:
-    found = [rows for rows in tables(README.read_text(encoding="utf-8")) if rows[0] == header]
+def table_headed(document: Path, header: tuple[str, ...]) -> list[tuple[str, ...]]:
+    found = [rows for rows in tables(document.read_text(encoding="utf-8")) if rows[0] == header]
     if len(found) != 1:
-        raise ValueError(f"{README.name} needs one table headed {' | '.join(header)}, found {len(found)}")
+        raise ValueError(f"{document.name} needs one table headed {' | '.join(header)}, found {len(found)}")
     return found[0][TABLE_BODY:]
 
 
-def documented(kind: str) -> set[str]:
-    header, _ = DOCUMENTED[kind]
-    return {span.split()[0] for row in table_headed(header) for span in CODE_SPAN.findall(row[0])}
+def without_table(markdown: str, header: tuple[str, ...]) -> str:
+    kept: list[str] = []
+    for is_table, group in groupby(markdown.splitlines(), is_table_line):
+        lines = list(group)
+        if not (is_table and cells(lines[0]) == header):
+            kept.extend(lines)
+    return "".join(f"{line}\n" for line in kept)
 
 
-def defined(kind: str) -> set[str]:
-    _, items = DOCUMENTED[kind]
-    return set(items())
+@dataclass(frozen=True)
+class Documented:
+    kind: str
+    document: Path
+    header: tuple[str, ...]
+    items: Callable[[], list[str]]
+
+
+def kind_of(documented: Documented) -> str:
+    return documented.kind
+
+
+def named(documented: Documented) -> set[str]:
+    rows = table_headed(documented.document, documented.header)
+    return {span.split()[0] for row in rows for span in CODE_SPAN.findall(row[0])}
+
+
+def unnamed(documented: Documented) -> list[str]:
+    return sorted(set(documented.items()) - named(documented))
+
+
+def undefined(documented: Documented) -> list[str]:
+    return sorted(named(documented) - set(documented.items()))
+
+
+def not_named(documented: Documented) -> str:
+    return f"{documented.kind}s {documented.document.name} does not name"
+
+
+def not_defined(documented: Documented) -> str:
+    return f"{documented.kind}s {documented.document.name} names but the source does not define"
 
 
 def core_texts() -> dict[str, str]:
@@ -217,6 +249,40 @@ def pane_option_files(listed: Iterable[plugin.Adapter]) -> list[Path]:
     return [plugin.SCRIPT, plugin.CONF, *adapters.wrappers(listed)]
 
 
+def events_kind(adapter: plugin.Adapter) -> Documented:
+    return Documented(
+        f"{wrapper_name(adapter)} hook event", adapter.document, adapter.events_header, adapter.hook_events
+    )
+
+
+def documented_kinds(listed: Sequence[plugin.Adapter]) -> list[Documented]:
+    return [
+        Documented("command", plugin.README, ("Command", "Run by", "Effect"), source.commands),
+        Documented("option", plugin.README, ("Option", "Default", "Effect"), source.options),
+        Documented("format", plugin.README, ("Format", "Shows"), source.formats),
+        Documented(
+            "pane option",
+            plugin.README,
+            ("Pane option", "Holds"),
+            partial(source.pane_options, pane_option_files(listed)),
+        ),
+        *(events_kind(adapter) for adapter in listed),
+    ]
+
+
+def events_table(events: Iterable[str]) -> tuple[str, ...]:
+    return (
+        f"| {' | '.join(MADE_UP_HEADER)} |",
+        "| --- | --- |",
+        *(f"| `{event}` | marks the pane |" for event in events),
+        "",
+    )
+
+
+def without(event: str) -> tuple[str, ...]:
+    return tuple(kept for kept in MADE_UP_EVENTS if kept != event)
+
+
 def usage_line(adapter: plugin.Adapter) -> str:
     return f"{wrapper_name(adapter)} {source.adapter_usage(adapter.wrapper)}"
 
@@ -261,6 +327,7 @@ class MadeUp:
     wrappers: tuple[str, ...]
     events: tuple[str, ...]
     listed_events: tuple[str, ...]
+    kinds: tuple[tuple[str, str], ...]
     wordless: str
     eventless: str
     unlisted: tuple[str, ...]
@@ -272,6 +339,11 @@ class MadeUp:
     shown_usage: tuple[str, ...]
     usageless: str
     not_shown: str
+    unnamed: tuple[str, ...]
+    undefined: tuple[str, ...]
+    not_named: str
+    not_defined: str
+    two_tables: str
 
 
 @pytest.fixture(scope="class")
@@ -279,12 +351,18 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
     root = tmp_path_factory.mktemp("made-up")
     written(root / MADE_UP_WRAPPER, WRAPPER_LINES)
     written(root / MADE_UP_HOOKS, MADE_UP_EVENTS)
-    written(root / MADE_UP_DOCUMENT, USAGE_PARAGRAPH)
+    table = events_table(MADE_UP_EVENTS)
+    written(root / MADE_UP_DOCUMENT, (*USAGE_PARAGRAPH, *table))
     names = (MADE_UP_WRAPPER, MADE_UP_HOOKS, MADE_UP_DOCUMENT)
     adapter = made_up_adapter(root)
     listed = [*adapters.ADAPTERS, adapter]
-    without_usage = with_document(adapter, WITHOUT_USAGE, ())
+    without_usage = with_document(adapter, WITHOUT_USAGE, table)
     silent = replace(adapter, wrapper=written(root / SILENT / MADE_UP_WRAPPER, SILENT_WRAPPER_LINES))
+    without_an_event = events_kind(with_document(adapter, WITHOUT_AN_EVENT, events_table(without(LEFT_OUT_EVENT))))
+    with_a_further_event = events_kind(
+        with_document(adapter, WITH_A_FURTHER_EVENT, events_table((*MADE_UP_EVENTS, FURTHER_EVENT)))
+    )
+    with_two_tables = events_kind(with_document(adapter, WITH_TWO_TABLES, (*table, *table)))
     return MadeUp(
         root=root,
         picked=tuple(plugin.plugin_files((plugin.ENTRY.name, *names))),
@@ -294,6 +372,7 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         wrappers=names_of(adapters.wrappers(listed)),
         events=tuple(adapters.hook_events(listed)),
         listed_events=listed_events(),
+        kinds=tuple((kind.kind, kind.document.name) for kind in documented_kinds(listed)),
         wordless=refusal(lambda: adapters.words([*adapters.ADAPTERS, replace(adapter, words=())])),
         eventless=refusal(lambda: adapters.hook_events([replace(adapter, hook_events=no_events)])),
         unlisted=tuple(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_WRAPPER])),
@@ -305,6 +384,11 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         shown_usage=tuple(unshown_usage(adapter)),
         usageless=refusal(lambda: usage_line(silent)),
         not_shown=not_shown(without_usage),
+        unnamed=tuple(unnamed(without_an_event)),
+        undefined=tuple(undefined(with_a_further_event)),
+        not_named=not_named(without_an_event),
+        not_defined=not_defined(with_a_further_event),
+        two_tables=refusal(lambda: unnamed(with_two_tables)),
     )
 
 
@@ -312,6 +396,9 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
 class Stripped:
     usage: str
     unshown_usage: tuple[str, ...]
+    document: str
+    header: str
+    without_table: str
 
 
 @pytest.fixture(scope="class", params=adapters.ADAPTERS, ids=wrapper_name)
@@ -319,7 +406,16 @@ def stripped(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
     adapter: plugin.Adapter = request.param
     usage = usage_line(adapter)
     without_usage = rewritten(adapter, tmp_path_factory.mktemp(WITHOUT_USAGE), lambda text: text.replace(usage, ""))
-    return Stripped(usage=usage, unshown_usage=tuple(unshown_usage(without_usage)))
+    tableless = rewritten(
+        adapter, tmp_path_factory.mktemp(WITHOUT_TABLE), partial(without_table, header=adapter.events_header)
+    )
+    return Stripped(
+        usage=usage,
+        unshown_usage=tuple(unshown_usage(without_usage)),
+        document=adapter.document.name,
+        header=" | ".join(adapter.events_header),
+        without_table=refusal(lambda: unnamed(events_kind(tableless))),
+    )
 
 
 def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
@@ -371,18 +467,14 @@ def test_should_link_every_listed_wrapper_when_the_home_fixture_prepares_a_fake_
     assert_that(links_in(home)).contains(*LISTED_LINKS)
 
 
-@pytest.mark.parametrize("kind", DOCUMENTED)
-def test_should_name_every_item_the_source_defines_when_the_readme_lists_a_kind(kind: str) -> None:
-    missing = sorted(defined(kind) - documented(kind))
-
-    assert_that(missing).described_as(f"{kind}s the README does not name").is_empty()
+@pytest.mark.parametrize("kind", documented_kinds(adapters.ADAPTERS), ids=kind_of)
+def test_should_name_every_item_the_source_defines_when_the_readme_lists_a_kind(kind: Documented) -> None:
+    assert_that(unnamed(kind)).described_as(not_named(kind)).is_empty()
 
 
-@pytest.mark.parametrize("kind", DOCUMENTED)
-def test_should_name_only_items_the_source_defines_when_the_readme_lists_a_kind(kind: str) -> None:
-    unknown = sorted(documented(kind) - defined(kind))
-
-    assert_that(unknown).described_as(f"{kind}s the README names but the source does not define").is_empty()
+@pytest.mark.parametrize("kind", documented_kinds(adapters.ADAPTERS), ids=kind_of)
+def test_should_name_only_items_the_source_defines_when_the_readme_lists_a_kind(kind: Documented) -> None:
+    assert_that(undefined(kind)).described_as(not_defined(kind)).is_empty()
 
 
 @pytest.mark.parametrize("adapter", adapters.ADAPTERS, ids=wrapper_name)
@@ -408,6 +500,11 @@ class TestAMadeUpAdapter:
 
     def test_should_hold_the_made_up_event_beside_the_listed_ones_when_the_list_holds_it(self, made_up: MadeUp) -> None:
         assert_that(made_up.events).contains(*made_up.listed_events, *MADE_UP_EVENTS)
+
+    def test_should_hold_the_made_up_events_kind_beside_the_listed_ones_when_the_list_holds_it(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.kinds).contains(*LISTED_KINDS, (f"{MADE_UP_COMMAND} hook event", MADE_UP_DOCUMENT))
 
     def test_should_refuse_the_adapter_when_it_declares_no_word(self, made_up: MadeUp) -> None:
         assert_that(made_up.wordless).contains(MADE_UP_COMMAND)
@@ -448,6 +545,23 @@ class TestAMadeUpAdapter:
     def test_should_name_the_document_when_it_does_not_show_the_usage(self, made_up: MadeUp) -> None:
         assert_that(made_up.not_shown).contains(MADE_UP_DOCUMENT)
 
+    def test_should_report_the_event_when_the_document_does_not_name_it(self, made_up: MadeUp) -> None:
+        assert_that(made_up.unnamed).is_equal_to((LEFT_OUT_EVENT,))
+
+    def test_should_report_the_event_when_the_document_names_one_the_reader_does_not_return(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.undefined).is_equal_to((FURTHER_EVENT,))
+
+    def test_should_name_the_document_when_it_does_not_name_an_event(self, made_up: MadeUp) -> None:
+        assert_that(made_up.not_named).contains(MADE_UP_DOCUMENT)
+
+    def test_should_name_the_document_when_it_names_an_event_the_reader_does_not_return(self, made_up: MadeUp) -> None:
+        assert_that(made_up.not_defined).contains(MADE_UP_DOCUMENT)
+
+    def test_should_refuse_the_document_when_it_has_two_events_tables(self, made_up: MadeUp) -> None:
+        assert_that(made_up.two_tables).is_equal_to(TWO_TABLES)
+
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp
     ) -> None:
@@ -458,5 +572,10 @@ class TestAMadeUpAdapter:
 
 
 class TestADocumentWithoutItsAdaptersParts:
+    def test_should_refuse_the_document_when_it_has_no_events_table(self, stripped: Stripped) -> None:
+        assert_that(stripped.without_table).is_equal_to(
+            f"{stripped.document} needs one table headed {stripped.header}, found 0"
+        )
+
     def test_should_report_the_usage_when_the_document_has_lost_it(self, stripped: Stripped) -> None:
         assert_that(stripped.unshown_usage).is_equal_to((stripped.usage,))
