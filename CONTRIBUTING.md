@@ -20,7 +20,7 @@ Be sure to include:
 
 ## Documentation Improvements
 
-The documentation is Markdown: `README.md`, this file, `CHANGELOG.md` and the guidance under `.claude/`. Submit changes through GitHub's web editor or from a local checkout. A boundary test holds the README's tables to the source: the commands, the `@tamed_*` options, the `@agent_*` formats and pane options, and the Claude Code hook events must all be named in their table, and everything the tables name must exist in the source. A documentation change that names a new command needs the command too, and a new option needs its row.
+The documentation is Markdown: `README.md`, this file, `CHANGELOG.md` and the guidance under `.claude/`. Submit changes through GitHub's web editor or from a local checkout. Boundary tests hold the documentation's tables to the source: the commands, the `@tamed_*` options and the `@agent_*` formats and pane options must all be named in their table in the README, and each adapter's hook events in the table of its document, which is the README unless the adapter names another; everything the tables name must exist in the source. A documentation change that names a new command needs the command too, and a new option needs its row.
 
 ## Code Contributions
 
@@ -75,6 +75,16 @@ Running `./test.sh` needs only Docker.
 6. Changes to the contract (the commands and their arguments, the title protocol, the `@agent_*` options and formats, the old command names) come with a compatibility path, a contract test for both forms and a `CHANGELOG.md` entry under `Unreleased`.
 
 7. Every new command, observe value, `@tamed_*` option and hook event needs a test that names it; `tests/test_coverage.py` reads them from the source and fails for any without one.
+
+8. An adapter for another agent joins the test suite with its files and one entry in a list. It adds:
+
+   - its files: a wrapper, `scripts/tamed-<agent>`, whose source prints its usage as `printf 'usage: %s <usage>\n'`, and what it installs into the agent's configuration, under `share/`
+   - in its document, which is the README unless it names another Markdown file outside `scripts/` and `share/`: the usage line, `tamed-<agent> <usage>`, and one table of its hook events
+   - tests that name each of its events
+   - its support module under `tests/support/`, with its description, a `plugin.Adapter` (the wrapper, the words that name its agent, a reader that returns its hook events, the header row of its events table, its document), and a start helper of its own, which hands its wrapper as `adapter` to `start_in_window`, `start_in_session`, `start_in_split` or `start_in_shell` in `tests/support/agent.py`: given none, the fake agent's hooks run `tamed-claude`, so a scenario could pass without the adapter's wrapper having run
+   - in `tests/support/adapters.py`, the import of that module on a line of its own and its description as one entry of `ADAPTERS`, both in the order of the wrappers' names
+
+   The words an adapter declares are found in any letter case and inside longer text, so choose words the core's files (`tamed.tmux`, `scripts/tamed`, `share/tamed.conf`) do not hold. The checks read the tracked files, so stage new files before the gate runs.
 
 ### Testing
 
