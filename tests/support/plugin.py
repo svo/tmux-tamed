@@ -1,26 +1,40 @@
 import shlex
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from tests.support import processes
 from tests.support.tmux import SESSION, TmuxServer
 
 ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_FOLDER = "scripts"
+SHARE_FOLDER = "share"
+
+
+def script_path(name: str) -> Path:
+    return ROOT / SCRIPTS_FOLDER / name
+
+
+def share_path(name: str) -> Path:
+    return ROOT / SHARE_FOLDER / name
+
+
 CORE_COMMAND = "tamed"
 ADAPTER_COMMAND = "tamed-claude"
 OLD_CORE_COMMAND = "tmux-agent-status"
 OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
 ENTRY = ROOT / "tamed.tmux"
+README = ROOT / "README.md"
 ENTRY_COMMAND = shlex.quote(str(ENTRY))
 TMUX_QUOTE_ESCAPES = {ord(char): "\\" + char for char in '\\"$'}
-SCRIPT = ROOT / "scripts" / CORE_COMMAND
-ADAPTER = ROOT / "scripts" / ADAPTER_COMMAND
-CONF = ROOT / "share" / "tamed.conf"
-HOOK_FILTER = ROOT / "share" / "claude-code-hooks.jq"
+SCRIPT = script_path(CORE_COMMAND)
+ADAPTER = script_path(ADAPTER_COMMAND)
+CONF = share_path("tamed.conf")
+HOOK_FILTER = share_path("claude-code-hooks.jq")
 PREVIOUS_CONF = Path(__file__).resolve().parent / "previous" / "tmux-agent-status.conf"
 CORE_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, CONF))
-PLUGIN_FILES = tuple(str(path.relative_to(ROOT)) for path in (ENTRY, SCRIPT, ADAPTER, CONF, HOOK_FILTER))
 LINKS = {CORE_COMMAND: SCRIPT, ADAPTER_COMMAND: ADAPTER, OLD_CORE_COMMAND: SCRIPT, OLD_ADAPTER_COMMAND: ADAPTER}
 WATCH_HOOK = "@agent-watch"
 TITLE_HOOK = "pane-title-changed"
@@ -36,12 +50,35 @@ WATCHER_TIMEOUT = 10.0
 LINKED_FOLDER = 'it\'s #S "$HOME" \\ [a]*?'
 
 
+@dataclass(frozen=True)
+class Adapter:
+    wrapper: Path
+    words: tuple[str, ...]
+    hook_events: Callable[[], list[str]]
+    events_header: tuple[str, ...]
+    document: Path = README
+
+
+def plugin_files(names: Iterable[str]) -> list[str]:
+    folders = (f"{SCRIPTS_FOLDER}/", f"{SHARE_FOLDER}/")
+    return [name for name in names if name == ENTRY.name or name.startswith(folders)]
+
+
+def tracked_name(script: Path) -> str:
+    return f"{SCRIPTS_FOLDER}/{script.name}"
+
+
+def wrapper_names(names: Iterable[str]) -> list[str]:
+    core = tracked_name(SCRIPT)
+    return [name for name in names if name.startswith(f"{SCRIPTS_FOLDER}/") and name != core]
+
+
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:
     return home / ".local" / "bin" / command
 
 
-def install(home: Path) -> None:
-    for command, target in LINKS.items():
+def install(home: Path, further: Mapping[str, Path] | None = None) -> None:
+    for command, target in chain(LINKS.items(), (further or {}).items()):
         link = installed(home, command)
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink():

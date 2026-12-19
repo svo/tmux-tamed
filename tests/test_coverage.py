@@ -1,13 +1,13 @@
 import ast
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from functools import cache
 from pathlib import Path
 
 import pytest
 from assertpy import assert_that
 
-from tests.support import source
+from tests.support import adapters, plugin, source
 
 THIS_MODULE = Path(__file__).resolve()
 TESTS = THIS_MODULE.parent
@@ -18,6 +18,7 @@ COMMAND = "command"
 OBSERVE_VALUE = "observe-value"
 HOOK_EVENT = "hook-event"
 OPTION = "option"
+MADE_UP_EVENT = "Mused"
 
 
 def items_of(kind: str, names: list[str]) -> list[tuple[str, str]]:
@@ -26,11 +27,11 @@ def items_of(kind: str, names: list[str]) -> list[tuple[str, str]]:
     return [(kind, name) for name in names]
 
 
-def coverage_items() -> list[tuple[str, str]]:
+def coverage_items(listed: Sequence[plugin.Adapter]) -> list[tuple[str, str]]:
     return [
         *items_of(COMMAND, source.commands()),
         *items_of(OBSERVE_VALUE, source.observe_values()),
-        *items_of(HOOK_EVENT, source.hook_events()),
+        *items_of(HOOK_EVENT, adapters.hook_events(listed)),
         *items_of(OPTION, source.options()),
     ]
 
@@ -72,9 +73,39 @@ def modules_mentioning(item: str) -> list[str]:
     return [str(path.relative_to(TESTS)) for path in found]
 
 
-ITEMS = coverage_items()
+ITEMS = coverage_items(adapters.ADAPTERS)
 
 
 @pytest.mark.parametrize(("kind", "item"), ITEMS)
 def test_should_have_a_test_when_the_source_defines_an_item(kind: str, item: str) -> None:
     assert_that(modules_mentioning(item)).described_as(f"test modules mentioning the {kind} {item!r}").is_not_empty()
+
+
+def mused() -> list[str]:
+    return [MADE_UP_EVENT]
+
+
+def nothing() -> list[str]:
+    return []
+
+
+def made_up(reader: Callable[[], list[str]]) -> plugin.Adapter:
+    return plugin.Adapter(Path("tamed-daydream"), ("daydream",), reader, ("Signal", "Does"))
+
+
+def test_should_list_an_event_when_a_listed_adapter_defines_it() -> None:
+    assert_that(coverage_items([made_up(mused)])).contains((HOOK_EVENT, MADE_UP_EVENT))
+
+
+def test_should_list_an_event_once_when_two_adapters_share_it() -> None:
+    items = coverage_items([made_up(mused), made_up(mused)])
+
+    assert_that(items.count((HOOK_EVENT, MADE_UP_EVENT))).is_equal_to(1)
+
+
+def test_should_find_no_module_when_no_test_names_an_event() -> None:
+    assert_that(modules_mentioning(MADE_UP_EVENT)).is_empty()
+
+
+def test_should_refuse_the_adapter_when_its_reader_returns_no_event() -> None:
+    assert_that(coverage_items).raises(ValueError).when_called_with([made_up(mused), made_up(nothing)])

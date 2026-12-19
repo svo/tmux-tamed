@@ -1,6 +1,7 @@
 import re
+from itertools import takewhile
 
-from tests.support import plugin
+from tests.support import plugin, source
 from tests.support.agent import WINDOW, FakeAgent
 
 LABEL = "Claude Code"
@@ -11,6 +12,29 @@ SYMBOL = "✳"
 RUNNING = "running"
 REPORTING_TYPES = ("subagent", "workflow")
 MESSAGE = f"{LABEL} {plugin.MESSAGE_MARK} {WINDOW}"
+WORD = "claude"
+EVENTS_HEADER = ("Event", "Matcher", "Command")
+OURS = "def ours:"
+TABLE_MARK = re.compile(r"[{}]|\w+(?=\s*:)")
+BRACES = ("{", "}")
+
+
+def opens_brace(mark: str) -> bool:
+    return mark == "{"
+
+
+def closes_brace(mark: str) -> bool:
+    return mark == "}"
+
+
+def hook_events() -> list[str]:
+    filter_source = source.text_of(plugin.HOOK_FILTER)
+    marks: list[str] = TABLE_MARK.findall(source.text_after(filter_source, OURS, plugin.HOOK_FILTER))
+    table = takewhile(lambda entry: entry[0] > 0, source.nesting(marks, opens_brace, closes_brace))
+    return [mark for depth, mark in table if depth == 1 and mark not in BRACES]
+
+
+DESCRIPTION = plugin.Adapter(plugin.ADAPTER, (WORD,), hook_events, EVENTS_HEADER)
 
 
 def titled(text: str) -> str:

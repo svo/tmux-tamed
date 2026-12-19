@@ -9,8 +9,8 @@ from typing import Self
 import pytest
 from assertpy import assert_that
 
-from tests.support import plugin
-from tests.support.claude_code import DEPTH, LABEL, PATTERN, REPORTING_TYPES, RUNNING
+from tests.support import adapters, plugin
+from tests.support.claude_code import DEPTH, DESCRIPTION, LABEL, PATTERN, REPORTING_TYPES, RUNNING
 
 SAMPLES = Path(__file__).resolve().parent / "samples" / "claude_code"
 FILTER = plugin.HOOK_FILTER
@@ -258,3 +258,25 @@ class TestClaudeCodeHooks:
         self, contract: ClaudeCodeContract
     ) -> None:
         assert_that(contract.labels).is_equal_to({LABEL})
+
+
+class TestClaudeCodeDescription:
+    def test_should_be_listed_when_the_suite_reads_its_adapters(self) -> None:
+        assert_that(adapters.ADAPTERS).contains(DESCRIPTION)
+
+    def test_should_describe_its_wrapper_when_the_adapter_is_listed(self) -> None:
+        assert_that(DESCRIPTION.wrapper).is_equal_to(WRAPPER)
+
+    def test_should_declare_its_agents_word_when_the_adapter_is_listed(self) -> None:
+        assert_that(DESCRIPTION.words).contains("claude")
+
+    def test_should_read_the_events_the_filter_hooks_when_the_adapter_is_listed(self) -> None:
+        hooked = HOOKED_EVENT.findall(ours_table(FILTER.read_text(encoding="utf-8")))
+
+        assert_that(DESCRIPTION.hook_events()).is_equal_to(hooked)
+
+    def test_should_head_its_events_table_as_the_readme_does_when_the_adapter_is_listed(self) -> None:
+        assert_that(DESCRIPTION.events_header).is_equal_to(("Event", "Matcher", "Command"))
+
+    def test_should_keep_its_usage_and_events_in_the_readme_when_the_adapter_is_listed(self) -> None:
+        assert_that(DESCRIPTION.document).is_equal_to(plugin.README)

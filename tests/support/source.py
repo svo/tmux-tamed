@@ -12,15 +12,11 @@ LABEL = re.compile(r"^\s*(\w[\w-]*(?:\s*\|\s*\w[\w-]*)*)\)", re.MULTILINE)
 CONDITION_LINE = re.compile(r'^\s*condition="(.*)"$', re.MULTILINE)
 FORMAT_SYNTAX = re.compile(r"[#{}?,]")
 LITERAL = re.compile(r"[a-z]\w*")
-OURS = "def ours:"
-TABLE_MARK = re.compile(r"[{}]|\w+(?=\s*:)")
-BRACES = ("{", "}")
 OPTION = re.compile(r"@tamed_\w+")
 FORMAT = re.compile(r"^set -g (@agent_\w+) ", re.MULTILINE)
 PANE_OPTION = re.compile(r"set-option -p\b[^@\n]*(@agent_\w+)")
 USAGE = re.compile(r"usage: %s (.*?)\\n")
 OPTION_FILES = (plugin.ENTRY, plugin.CONF, plugin.SCRIPT)
-PANE_OPTION_FILES = (plugin.SCRIPT, plugin.ADAPTER, plugin.CONF)
 
 
 def unique(names: Iterable[str]) -> list[str]:
@@ -56,14 +52,6 @@ def is_esac(line: str) -> bool:
     return ESAC_LINE.match(line) is not None
 
 
-def opens_brace(mark: str) -> bool:
-    return mark == "{"
-
-
-def closes_brace(mark: str) -> bool:
-    return mark == "}"
-
-
 def dispatch_lines(script: str) -> Iterator[str]:
     rest = text_after(script, DISPATCH, plugin.SCRIPT).splitlines()
     dispatch = takewhile(lambda entry: entry[0] >= 0, nesting(rest, is_case, is_esac))
@@ -82,12 +70,6 @@ def observe_values() -> list[str]:
     return unique(piece for piece in FORMAT_SYNTAX.split(found.group(1)) if LITERAL.fullmatch(piece))
 
 
-def hook_events() -> list[str]:
-    marks: list[str] = TABLE_MARK.findall(text_after(text_of(plugin.HOOK_FILTER), OURS, plugin.HOOK_FILTER))
-    table = takewhile(lambda entry: entry[0] > 0, nesting(marks, opens_brace, closes_brace))
-    return [mark for depth, mark in table if depth == 1 and mark not in BRACES]
-
-
 def options() -> list[str]:
     return unique(name for path in OPTION_FILES for name in OPTION.findall(text_of(path)))
 
@@ -96,12 +78,12 @@ def formats() -> list[str]:
     return unique(FORMAT.findall(text_of(plugin.CONF)))
 
 
-def pane_options() -> list[str]:
-    return unique(name for path in PANE_OPTION_FILES for name in PANE_OPTION.findall(text_of(path)))
+def pane_options(files: Iterable[Path]) -> list[str]:
+    return unique(name for path in files for name in PANE_OPTION.findall(text_of(path)))
 
 
-def adapter_usage() -> str:
-    found = USAGE.search(text_of(plugin.ADAPTER))
+def adapter_usage(wrapper: Path) -> str:
+    found = USAGE.search(text_of(wrapper))
     if found is None:
-        raise ValueError(f"{plugin.ADAPTER} prints no usage")
+        raise ValueError(f"{wrapper} prints no usage")
     return found.group(1)
