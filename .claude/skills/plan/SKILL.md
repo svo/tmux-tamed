@@ -27,7 +27,7 @@ Where `<spec-name>` matches a directory under `.specs/`. The argument is availab
    - in `scripts/tamed`, a subcommand is a branch of the `case $1 in` block that calls small named functions (`inspect`, `start_waiting`, `forget`, `park`, `resume`, `announce`, `stopped`); tmux formats are named variables at the top; every state change is one `tmux` call whose first command is the lock
    - in `tamed.tmux`, options are read into variables with their defaults before anything is applied, and additions to the user's formats check for themselves first
    - in the adapters, the hook table is data in the jq filter and the wrapper only adds what the core cannot know
-   - in `tests/`, a scenario is a class with a class-scoped fixture that drives the fake agent once and returns a frozen snapshot, and tests that only read it; the `server` fixture comes from `tests/conftest.py` and the helpers from `tests/support/` (`tmux.py`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `adapters.py`, `fake_agent.py`, `stubs/`)
+   - in `tests/`, a scenario is a class with a class-scoped fixture that drives the fake agent once and returns a frozen snapshot, and tests that only read it; the `server` fixture comes from `tests/conftest.py` and the helpers from `tests/support/` (`tmux.py`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `source.py`, `claude_code.py`, `adapters.py`, `fake_agent.py`, `stubs/`, `recording/`)
 
    The `@agent_*` formats and the hooks live in `share/tamed.conf`, which `tamed.tmux` sources; what depends on an option lives in `tamed.tmux`. A new command, option, format or pane option also needs its row in the README's tables, and a new hook event its row in the table of its adapter's document; boundary tests compare both with the source.
 
@@ -59,6 +59,7 @@ Which hard-won facts the change leans on.
 - Hook table changes (event, matcher, command)
 - Wrapper changes and the hook input fields they read
 - The filter stays idempotent and prints nothing when nothing changes
+- For a new adapter, what lets it join the test suite: the usage its wrapper prints, its support module under `tests/support/` with its description (a `plugin.Adapter`) and a start helper of its own that hands its wrapper as `adapter` to the start helpers in `tests/support/agent.py`, its import and its entry in `tests/support/adapters.py`, and in its document, the README unless the description names another, its wrapper's usage line and one table of its hook events
 
 ### Plugin entry point (`tamed.tmux`)
 - Options read, with defaults

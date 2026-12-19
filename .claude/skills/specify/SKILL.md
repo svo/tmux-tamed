@@ -26,7 +26,7 @@ The full description is available as `$ARGUMENTS`.
    - `scripts/tamed`: the format variables at the top (`title`, `gone`, `quiet`, `condition`, ...), the named functions, and the subcommands in the `case $1 in` block
    - `tamed.tmux` and `share/tamed.conf`: the options read, the formats, keys and hooks set, the title protocol
    - `scripts/tamed-claude` and `share/claude-code-hooks.jq`: the hook table and what the wrapper reads from the hook input
-   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `adapters.py` with the list of adapters, `fake_agent.py`, `stubs/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
+   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `source.py`, `claude_code.py`, `adapters.py` with the list of adapters, `fake_agent.py`, `stubs/`, `recording/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
    - `.specs/`: earlier specs for consistency and conflicts
 
    `tamed.tmux` sources `share/tamed.conf`, which holds the `@agent_*` formats and the hooks; `tamed.tmux` itself holds what depends on an option.
@@ -85,10 +85,11 @@ Write "none" when the contract does not change.
 
 ### Scenario tests (`tests/`)
 The scenario class, existing or new, and what its class-scoped fixture does once.
-Fake agent commands used: print, go quiet, set or animate the title, show or hide the footer, show a dialog, stop and continue, fire a hook event.
+Fake agent commands used: print, go quiet, set or animate the title, show or hide the footer, or show other words in its place, show a dialog, stop and continue, fire a hook event.
 Stubs needed on `PATH` (`lsappinfo`, `sysctl`, `date`) and what each returns.
 Outcomes read: options with `display-message -p`, the screen through a second server.
 Boundary and contract tests touched, and the entries added to the coverage list (every command, observe value, option and hook event has a test).
+For a new adapter, what lets it join the suite: its support module under `tests/support/` with its description (a `plugin.Adapter`) and a start helper of its own that hands its wrapper as `adapter` to the start helpers in `tests/support/agent.py`, its import and its entry in `tests/support/adapters.py`, and in its document, the README unless the description names another, its wrapper's usage line and one table of its hook events.
 
 ## Documentation
 README sections to update: the commands and the title protocol (the contract for other adapters), options and keys, the pane options and formats for other tools, limitations.
