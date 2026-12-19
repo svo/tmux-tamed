@@ -1,0 +1,8 @@
+---
+yq_version: "4.55.1"
+yq_architecture: "{{ ansible_facts['architecture'] | regex_replace('^x86_64$', 'amd64') | regex_replace('^aarch64$', 'arm64') }}"
+yq_checksums:
+  amd64: sha256:6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
+  arm64: sha256:69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9
+yq_url: "https://github.com/mikefarah/yq/releases/download/v{{ yq_version }}/yq_linux_{{ yq_architecture }}"
+yq_path: /usr/local/bin/yq

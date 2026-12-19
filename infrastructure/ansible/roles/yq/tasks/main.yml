@@ -1,0 +1,17 @@
+- name: Install ca-certificates for downloads over https
+  ansible.builtin.apt:
+    pkg: ca-certificates
+  become: true
+
+- name: Install yq YAML processor
+  ansible.builtin.get_url:
+    url: "{{ yq_url }}"
+    dest: "{{ yq_path }}"
+    checksum: "{{ yq_checksums[yq_architecture] }}"
+    mode: '0755'
+  become: true
+
+- name: Verify yq installation
+  ansible.builtin.command:
+    cmd: "{{ yq_path }} --version"
+  changed_when: false
