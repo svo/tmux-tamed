@@ -2,6 +2,7 @@ import shlex
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 
 from tests.support import processes
@@ -76,8 +77,8 @@ def installed(home: Path, command: str = CORE_COMMAND) -> Path:
     return home / ".local" / "bin" / command
 
 
-def install(home: Path) -> None:
-    for command, target in LINKS.items():
+def install(home: Path, further: Mapping[str, Path] | None = None) -> None:
+    for command, target in chain(LINKS.items(), (further or {}).items()):
         link = installed(home, command)
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink():

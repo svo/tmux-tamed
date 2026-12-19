@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import plugin, tmux
+from tests.support import adapters, plugin, tmux
 from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
@@ -103,7 +103,7 @@ def tmux_executable() -> str:
 @pytest.fixture(scope="class")
 def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     home = tmp_path_factory.mktemp("home")
-    plugin.install(home)
+    plugin.install(home, adapters.links(adapters.ADAPTERS))
     return home
 
 

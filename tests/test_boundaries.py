@@ -34,6 +34,7 @@ EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
 INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
 LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
+LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adapters.ADAPTERS)
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
 MADE_UP_COMMAND = "tamed-daydream"
 MADE_UP_WORD = "daydream"
@@ -186,8 +187,19 @@ def names_of(paths: Iterable[Path]) -> tuple[str, ...]:
     return tuple(path.name for path in paths)
 
 
+def links_in(home: Path) -> tuple[tuple[str, Path], ...]:
+    links = plugin.installed(home).parent.iterdir()
+    return tuple(sorted((link.name, link.readlink()) for link in links if link.is_symlink() and link.exists()))
+
+
+def prepared(home: Path, listed: Iterable[plugin.Adapter]) -> Path:
+    plugin.install(home, adapters.links(listed))
+    return home
+
+
 @dataclass(frozen=True)
 class MadeUp:
+    root: Path
     picked: tuple[str, ...]
     naming_an_install_path: tuple[str, ...]
     links: tuple[str, ...]
@@ -199,6 +211,7 @@ class MadeUp:
     eventless: str
     unlisted: tuple[str, ...]
     untracked: tuple[str, ...]
+    linked: tuple[tuple[str, Path], ...]
 
 
 @pytest.fixture(scope="class")
@@ -211,6 +224,7 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
     adapter = made_up_adapter(root)
     listed = [*adapters.ADAPTERS, adapter]
     return MadeUp(
+        root=root,
         picked=tuple(plugin.plugin_files((plugin.ENTRY.name, *names))),
         naming_an_install_path=tuple(naming_an_install_path(root, names)),
         links=tuple(adapters.links(listed)),
@@ -222,6 +236,7 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         eventless=refusal(lambda: adapters.hook_events([replace(adapter, hook_events=no_events)])),
         unlisted=tuple(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_WRAPPER])),
         untracked=tuple(adapters.untracked_wrappers(listed, tracked_files())),
+        linked=links_in(prepared(tmp_path_factory.mktemp("made-up-home"), listed)),
     )
 
 
@@ -270,6 +285,10 @@ def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> Non
 
 def test_should_track_every_wrapper_when_an_adapter_is_listed() -> None:
     assert_that(adapters.untracked_wrappers(adapters.ADAPTERS, tracked_files())).is_empty()
+
+
+def test_should_link_every_listed_wrapper_when_the_home_fixture_prepares_a_fake_home(home: Path) -> None:
+    assert_that(links_in(home)).contains(*LISTED_LINKS)
 
 
 @pytest.mark.parametrize("kind", DOCUMENTED)
@@ -322,6 +341,11 @@ class TestAMadeUpAdapter:
 
     def test_should_report_the_wrapper_when_a_listed_wrapper_is_not_tracked(self, made_up: MadeUp) -> None:
         assert_that(made_up.untracked).is_equal_to((MADE_UP_WRAPPER,))
+
+    def test_should_link_the_core_and_every_wrapper_when_a_fake_home_is_prepared(self, made_up: MadeUp) -> None:
+        assert_that(made_up.linked).contains(
+            *plugin.LINKS.items(), *LISTED_LINKS, (MADE_UP_COMMAND, made_up.root / MADE_UP_WRAPPER)
+        )
 
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp
