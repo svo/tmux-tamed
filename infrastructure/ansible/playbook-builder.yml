@@ -18,6 +18,7 @@
     - shellcheck
     - ansible-lint
     - jq
+    - yq
     - shfmt
     - tmux
 
