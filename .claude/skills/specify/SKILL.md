@@ -26,7 +26,7 @@ The full description is available as `$ARGUMENTS`.
    - `scripts/tamed`: the format variables at the top (`title`, `gone`, `quiet`, `condition`, ...), the named functions, and the subcommands in the `case $1 in` block
    - `tamed.tmux` and `share/tamed.conf`: the options read, the formats, keys and hooks set, the title protocol
    - `scripts/tamed-claude` and `share/claude-code-hooks.jq`: the hook table and what the wrapper reads from the hook input
-   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `fake_agent.py`, `stubs/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
+   - `tests/`: the closest scenario class, the helpers under `tests/support/` (`tmux.py` with `TmuxServer` and its `wait_until`, `plugin.py`, `agent.py`, `screen.py`, `processes.py`, `claude_code.py`, `adapters.py` with the list of adapters, `fake_agent.py`, `stubs/`), the fixtures in `tests/conftest.py`, the contract and boundary tests
    - `.specs/`: earlier specs for consistency and conflicts
 
    `tamed.tmux` sources `share/tamed.conf`, which holds the `@agent_*` formats and the hooks; `tamed.tmux` itself holds what depends on an option.
@@ -98,7 +98,7 @@ The `CHANGELOG.md` entry.
 Ambiguities and decisions that need resolution before `/plan`.
 ```
 
-6. **Cross-reference** the spec against existing specs in `.specs/` for consistency and conflicts, and against the README's tables of commands, options, formats, pane options and hook events: a boundary test checks that they match the source.
+6. **Cross-reference** the spec against existing specs in `.specs/` for consistency and conflicts, and against the README's tables of commands, options, formats and pane options and the table of hook events in each adapter's document: boundary tests check that they match the source.
 
 7. Present the spec for review before proceeding to `/plan <feature-name>`.
 

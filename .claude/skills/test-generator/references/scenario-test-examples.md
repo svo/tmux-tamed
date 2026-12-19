@@ -20,7 +20,7 @@ from tests.support.tmux import TmuxServer
 **Observations:**
 - `server` and `screen` (from `tests/conftest.py`) are class-scoped: one started server with the plugin loaded per test class, and a client attached to it from a second server, both killed afterwards
 - `agent.start_in_window(server)` makes the fifo, runs `fake_agent.py` in a new window with `exec` and returns a `FakeAgent` once `pane_current_command` is no longer a shell (`Python` on macOS, `python3` on Linux); that is what makes the first hook land on a pane the plugin sees as an agent
-- `claude_code` fires the Claude Code events through the wrapper and waits for the mark each one sets; it is the one support module that knows Claude Code
+- `claude_code` fires the Claude Code events through the wrapper and waits for the mark each one sets; it is the one support module that knows Claude Code, and it holds the adapter's description, which `tests/support/adapters.py` lists
 
 ## A Scenario Class
 
@@ -175,10 +175,10 @@ def test_should_have_a_test_when_the_source_defines_an_item(kind: str, item: str
 ```
 
 **Observations:**
-- `tests/test_coverage.py` reads the items from the source through `tests/support/source.py`: the commands from the labels of the core's `case $1 in` block, the observe values from the literal words of its `condition` format, the hook events from the keys of `ours` in the jq filter, and the `@tamed_*` options that `tamed.tmux`, `share/tamed.conf` and `scripts/tamed` name
+- `tests/test_coverage.py` reads the items from the source through `tests/support/source.py` and the listed adapters: the commands from the labels of the core's `case $1 in` block, the observe values from the literal words of its `condition` format, the hook events from each listed adapter's reader, for Claude Code the keys of `ours` in the jq filter, and the `@tamed_*` options that `tamed.tmux`, `share/tamed.conf` and `scripts/tamed` name
 - An item counts as tested when another test module has it, with no letter or digit next to it, in a test function's name or a string constant; helper and variable names do not count, so `kill_and_check` does not cover `check`
 - An option counts without its `@`, so the test name `test_should_keep_the_quiet_period_when_tamed_quiet_is_a_positive_whole_number` covers `@tamed_quiet`
-- Paths come from `tests/support/plugin.py` through `tests/support/source.py`, so the test survives a layout change
+- Paths come from `tests/support/plugin.py`, through `tests/support/source.py` and each adapter's support module, so the test survives a layout change
 
 ## A Property of the Hook Filter
 
