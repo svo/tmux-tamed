@@ -2,14 +2,15 @@ import re
 import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 
 import pytest
 from assertpy import assert_that
 
-from tests.support import plugin, source
+from tests.support import adapters, plugin, source
 
 ROOT = plugin.ROOT
 README = ROOT / "README.md"
@@ -22,7 +23,7 @@ DOCUMENTED: dict[str, tuple[tuple[str, ...], Callable[[], list[str]]]] = {
     "option": (("Option", "Default", "Effect"), source.options),
     "format": (("Format", "Shows"), source.formats),
     "pane option": (("Pane option", "Holds"), source.pane_options),
-    "hook event": (("Event", "Matcher", "Command"), source.hook_events),
+    "hook event": (("Event", "Matcher", "Command"), lambda: adapters.hook_events(adapters.ADAPTERS)),
 }
 SKILLS = ".claude/skills/"
 POSIX_SHEBANG = "#!/bin/sh"
@@ -32,7 +33,12 @@ HCL_COMMENT_MARKERS = ("#", "//")
 EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
 INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
-MADE_UP_WRAPPER = f"{plugin.SCRIPTS_FOLDER}/tamed-daydream"
+LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
+LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
+MADE_UP_COMMAND = "tamed-daydream"
+MADE_UP_WORD = "daydream"
+MADE_UP_HEADER = ("Signal", "Does")
+MADE_UP_WRAPPER = f"{plugin.SCRIPTS_FOLDER}/{MADE_UP_COMMAND}"
 MADE_UP_HOOKS = f"{plugin.SHARE_FOLDER}/daydream-hooks"
 MADE_UP_DOCUMENT = "daydream.md"
 MADE_UP_USAGE = "rehearse [FOLDER]"
@@ -146,10 +152,51 @@ def written(path: Path, lines: Iterable[str]) -> Path:
     return path
 
 
+def refusal(check: Callable[[], object]) -> str:
+    try:
+        check()
+    except ValueError as refused:
+        return str(refused)
+    return ""
+
+
+def events_in(hooks: Path) -> list[str]:
+    return hooks.read_text(encoding="utf-8").split()
+
+
+def no_events() -> list[str]:
+    return []
+
+
+def made_up_adapter(root: Path) -> plugin.Adapter:
+    return plugin.Adapter(
+        root / MADE_UP_WRAPPER,
+        (MADE_UP_WORD,),
+        partial(events_in, root / MADE_UP_HOOKS),
+        MADE_UP_HEADER,
+        root / MADE_UP_DOCUMENT,
+    )
+
+
+def listed_events() -> tuple[str, ...]:
+    return tuple(event for adapter in adapters.ADAPTERS for event in adapter.hook_events())
+
+
+def names_of(paths: Iterable[Path]) -> tuple[str, ...]:
+    return tuple(path.name for path in paths)
+
+
 @dataclass(frozen=True)
 class MadeUp:
     picked: tuple[str, ...]
     naming_an_install_path: tuple[str, ...]
+    links: tuple[str, ...]
+    words: tuple[str, ...]
+    wrappers: tuple[str, ...]
+    events: tuple[str, ...]
+    listed_events: tuple[str, ...]
+    wordless: str
+    eventless: str
 
 
 @pytest.fixture(scope="class")
@@ -159,9 +206,18 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
     written(root / MADE_UP_HOOKS, MADE_UP_EVENTS)
     written(root / MADE_UP_DOCUMENT, MADE_UP_EVENTS)
     names = (MADE_UP_WRAPPER, MADE_UP_HOOKS, MADE_UP_DOCUMENT)
+    adapter = made_up_adapter(root)
+    listed = [*adapters.ADAPTERS, adapter]
     return MadeUp(
         picked=tuple(plugin.plugin_files((plugin.ENTRY.name, *names))),
         naming_an_install_path=tuple(naming_an_install_path(root, names)),
+        links=tuple(adapters.links(listed)),
+        words=tuple(adapters.words(listed)),
+        wrappers=names_of(adapters.wrappers(listed)),
+        events=tuple(adapters.hook_events(listed)),
+        listed_events=listed_events(),
+        wordless=refusal(lambda: adapters.words([replace(adapter, words=())])),
+        eventless=refusal(lambda: adapters.hook_events([replace(adapter, hook_events=no_events)])),
     )
 
 
@@ -225,6 +281,28 @@ def test_should_show_the_usage_of_the_install_command_when_the_readme_explains_t
 
 
 class TestAMadeUpAdapter:
+    def test_should_link_the_made_up_wrapper_beside_the_listed_ones_when_the_list_holds_it(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.links).contains(*LISTED_COMMANDS, MADE_UP_COMMAND)
+
+    def test_should_hold_the_made_up_word_beside_the_listed_ones_when_the_list_holds_it(self, made_up: MadeUp) -> None:
+        assert_that(made_up.words).contains(*LISTED_WORDS, MADE_UP_WORD)
+
+    def test_should_hold_the_made_up_wrapper_beside_the_listed_ones_when_the_list_holds_it(
+        self, made_up: MadeUp
+    ) -> None:
+        assert_that(made_up.wrappers).contains(*LISTED_COMMANDS, MADE_UP_COMMAND)
+
+    def test_should_hold_the_made_up_event_beside_the_listed_ones_when_the_list_holds_it(self, made_up: MadeUp) -> None:
+        assert_that(made_up.events).contains(*made_up.listed_events, *MADE_UP_EVENTS)
+
+    def test_should_refuse_the_adapter_when_it_declares_no_word(self, made_up: MadeUp) -> None:
+        assert_that(made_up.wordless).contains(MADE_UP_COMMAND)
+
+    def test_should_name_the_wrapper_when_its_reader_returns_no_event(self, made_up: MadeUp) -> None:
+        assert_that(made_up.eventless).contains(MADE_UP_COMMAND)
+
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp
     ) -> None:

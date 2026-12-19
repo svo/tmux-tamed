@@ -1,6 +1,7 @@
 import shlex
 import subprocess
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from tests.support import processes
@@ -24,6 +25,7 @@ ADAPTER_COMMAND = "tamed-claude"
 OLD_CORE_COMMAND = "tmux-agent-status"
 OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
 ENTRY = ROOT / "tamed.tmux"
+README = ROOT / "README.md"
 ENTRY_COMMAND = shlex.quote(str(ENTRY))
 TMUX_QUOTE_ESCAPES = {ord(char): "\\" + char for char in '\\"$'}
 SCRIPT = script_path(CORE_COMMAND)
@@ -45,6 +47,15 @@ CHECK_DELAY = 2.0
 OBSERVE_TIMEOUT = 5.0
 WATCHER_TIMEOUT = 10.0
 LINKED_FOLDER = 'it\'s #S "$HOME" \\ [a]*?'
+
+
+@dataclass(frozen=True)
+class Adapter:
+    wrapper: Path
+    words: tuple[str, ...]
+    hook_events: Callable[[], list[str]]
+    events_header: tuple[str, ...]
+    document: Path = README
 
 
 def plugin_files(names: Iterable[str]) -> list[str]:
