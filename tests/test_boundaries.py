@@ -22,7 +22,7 @@ DOCUMENTED: dict[str, tuple[tuple[str, ...], Callable[[], list[str]]]] = {
     "command": (("Command", "Run by", "Effect"), source.commands),
     "option": (("Option", "Default", "Effect"), source.options),
     "format": (("Format", "Shows"), source.formats),
-    "pane option": (("Pane option", "Holds"), source.pane_options),
+    "pane option": (("Pane option", "Holds"), lambda: source.pane_options(pane_option_files(adapters.ADAPTERS))),
     "hook event": (("Event", "Matcher", "Command"), lambda: adapters.hook_events(adapters.ADAPTERS)),
 }
 SKILLS = ".claude/skills/"
@@ -53,12 +53,13 @@ MADE_UP_TEXTS = {
     TEXT_WITH_THE_WORD: "reads @tamed_DAYDREAM_askers",
     TEXT_WITH_A_FURTHER_WORD: "ends its woolgathering",
 }
-WRAPPER_LINES = (
-    "#!/bin/sh",
-    "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2',
-    f"tmux set-option -p {MADE_UP_OPTION} 1",
-    "ls ~/",
-)
+MADE_UP_USAGE_LINE = f"{MADE_UP_COMMAND} {MADE_UP_USAGE}"
+USAGE_PRINTING_LINE = "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2'
+WRAPPER_LINES = (POSIX_SHEBANG, USAGE_PRINTING_LINE, f"tmux set-option -p {MADE_UP_OPTION} 1", "ls ~/")
+SILENT_WRAPPER_LINES = tuple(line for line in WRAPPER_LINES if line != USAGE_PRINTING_LINE)
+USAGE_PARAGRAPH = (f"Run `{MADE_UP_USAGE_LINE}` once.", "")
+WITHOUT_USAGE = "without-usage"
+SILENT = "silent"
 
 
 def git(*arguments: str) -> str:
@@ -208,6 +209,38 @@ def names_of(paths: Iterable[Path]) -> tuple[str, ...]:
     return tuple(path.name for path in paths)
 
 
+def wrapper_name(adapter: plugin.Adapter) -> str:
+    return adapter.wrapper.name
+
+
+def pane_option_files(listed: Iterable[plugin.Adapter]) -> list[Path]:
+    return [plugin.SCRIPT, plugin.CONF, *adapters.wrappers(listed)]
+
+
+def usage_line(adapter: plugin.Adapter) -> str:
+    return f"{wrapper_name(adapter)} {source.adapter_usage(adapter.wrapper)}"
+
+
+def unshown_usage(adapter: plugin.Adapter) -> list[str]:
+    usage = usage_line(adapter)
+    return [] if usage in adapter.document.read_text(encoding="utf-8") else [usage]
+
+
+def not_shown(adapter: plugin.Adapter) -> str:
+    return f"the usage {adapter.document.name} does not show"
+
+
+def with_document(adapter: plugin.Adapter, folder: str, lines: Iterable[str]) -> plugin.Adapter:
+    document = adapter.document.parent / folder / adapter.document.name
+    return replace(adapter, document=written(document, lines))
+
+
+def rewritten(adapter: plugin.Adapter, folder: Path, rewrite: Callable[[str], str]) -> plugin.Adapter:
+    document = folder / adapter.document.name
+    document.write_text(rewrite(adapter.document.read_text(encoding="utf-8")), encoding="utf-8")
+    return replace(adapter, document=document)
+
+
 def links_in(home: Path) -> tuple[tuple[str, Path], ...]:
     links = plugin.installed(home).parent.iterdir()
     return tuple(sorted((link.name, link.readlink()) for link in links if link.is_symlink() and link.exists()))
@@ -234,6 +267,11 @@ class MadeUp:
     untracked: tuple[str, ...]
     linked: tuple[tuple[str, Path], ...]
     naming_an_agent: tuple[str, ...]
+    pane_options: tuple[str, ...]
+    unshown_usage: tuple[str, ...]
+    shown_usage: tuple[str, ...]
+    usageless: str
+    not_shown: str
 
 
 @pytest.fixture(scope="class")
@@ -241,10 +279,12 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
     root = tmp_path_factory.mktemp("made-up")
     written(root / MADE_UP_WRAPPER, WRAPPER_LINES)
     written(root / MADE_UP_HOOKS, MADE_UP_EVENTS)
-    written(root / MADE_UP_DOCUMENT, MADE_UP_EVENTS)
+    written(root / MADE_UP_DOCUMENT, USAGE_PARAGRAPH)
     names = (MADE_UP_WRAPPER, MADE_UP_HOOKS, MADE_UP_DOCUMENT)
     adapter = made_up_adapter(root)
     listed = [*adapters.ADAPTERS, adapter]
+    without_usage = with_document(adapter, WITHOUT_USAGE, ())
+    silent = replace(adapter, wrapper=written(root / SILENT / MADE_UP_WRAPPER, SILENT_WRAPPER_LINES))
     return MadeUp(
         root=root,
         picked=tuple(plugin.plugin_files((plugin.ENTRY.name, *names))),
@@ -260,7 +300,26 @@ def made_up(tmp_path_factory: pytest.TempPathFactory) -> MadeUp:
         untracked=tuple(adapters.untracked_wrappers(listed, tracked_files())),
         linked=links_in(prepared(tmp_path_factory.mktemp("made-up-home"), listed)),
         naming_an_agent=tuple(naming_an_agent(MADE_UP_TEXTS, adapters.words(listed))),
+        pane_options=tuple(source.pane_options(pane_option_files(listed))),
+        unshown_usage=tuple(unshown_usage(without_usage)),
+        shown_usage=tuple(unshown_usage(adapter)),
+        usageless=refusal(lambda: usage_line(silent)),
+        not_shown=not_shown(without_usage),
     )
+
+
+@dataclass(frozen=True)
+class Stripped:
+    usage: str
+    unshown_usage: tuple[str, ...]
+
+
+@pytest.fixture(scope="class", params=adapters.ADAPTERS, ids=wrapper_name)
+def stripped(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Stripped:
+    adapter: plugin.Adapter = request.param
+    usage = usage_line(adapter)
+    without_usage = rewritten(adapter, tmp_path_factory.mktemp(WITHOUT_USAGE), lambda text: text.replace(usage, ""))
+    return Stripped(usage=usage, unshown_usage=tuple(unshown_usage(without_usage)))
 
 
 def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
@@ -326,10 +385,11 @@ def test_should_name_only_items_the_source_defines_when_the_readme_lists_a_kind(
     assert_that(unknown).described_as(f"{kind}s the README names but the source does not define").is_empty()
 
 
-def test_should_show_the_usage_of_the_install_command_when_the_readme_explains_the_hooks() -> None:
-    usage = f"{plugin.ADAPTER_COMMAND} {source.adapter_usage()}"
-
-    assert_that(README.read_text(encoding="utf-8")).contains(usage)
+@pytest.mark.parametrize("adapter", adapters.ADAPTERS, ids=wrapper_name)
+def test_should_show_the_usage_of_the_install_command_when_the_readme_explains_the_hooks(
+    adapter: plugin.Adapter,
+) -> None:
+    assert_that(unshown_usage(adapter)).described_as(not_shown(adapter)).is_empty()
 
 
 class TestAMadeUpAdapter:
@@ -373,6 +433,21 @@ class TestAMadeUpAdapter:
     ) -> None:
         assert_that(made_up.naming_an_agent).is_equal_to((TEXT_WITH_THE_WORD, TEXT_WITH_A_FURTHER_WORD))
 
+    def test_should_read_the_pane_option_when_a_wrapper_sets_it(self, made_up: MadeUp) -> None:
+        assert_that(made_up.pane_options).contains(MADE_UP_OPTION)
+
+    def test_should_report_the_usage_when_the_document_does_not_show_it(self, made_up: MadeUp) -> None:
+        assert_that(made_up.unshown_usage).is_equal_to((MADE_UP_USAGE_LINE,))
+
+    def test_should_report_nothing_when_the_document_shows_the_usage(self, made_up: MadeUp) -> None:
+        assert_that(made_up.shown_usage).is_empty()
+
+    def test_should_name_the_wrapper_when_it_prints_no_usage(self, made_up: MadeUp) -> None:
+        assert_that(made_up.usageless).contains(MADE_UP_COMMAND)
+
+    def test_should_name_the_document_when_it_does_not_show_the_usage(self, made_up: MadeUp) -> None:
+        assert_that(made_up.not_shown).contains(MADE_UP_DOCUMENT)
+
     def test_should_pick_the_entry_and_the_files_under_scripts_and_share_when_names_are_handed_in(
         self, made_up: MadeUp
     ) -> None:
@@ -380,3 +455,8 @@ class TestAMadeUpAdapter:
 
     def test_should_report_the_file_when_a_file_under_scripts_names_an_install_path(self, made_up: MadeUp) -> None:
         assert_that(made_up.naming_an_install_path).is_equal_to((MADE_UP_WRAPPER,))
+
+
+class TestADocumentWithoutItsAdaptersParts:
+    def test_should_report_the_usage_when_the_document_has_lost_it(self, stripped: Stripped) -> None:
+        assert_that(stripped.unshown_usage).is_equal_to((stripped.usage,))

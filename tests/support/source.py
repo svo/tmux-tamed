@@ -17,7 +17,6 @@ FORMAT = re.compile(r"^set -g (@agent_\w+) ", re.MULTILINE)
 PANE_OPTION = re.compile(r"set-option -p\b[^@\n]*(@agent_\w+)")
 USAGE = re.compile(r"usage: %s (.*?)\\n")
 OPTION_FILES = (plugin.ENTRY, plugin.CONF, plugin.SCRIPT)
-PANE_OPTION_FILES = (plugin.SCRIPT, plugin.ADAPTER, plugin.CONF)
 
 
 def unique(names: Iterable[str]) -> list[str]:
@@ -79,12 +78,12 @@ def formats() -> list[str]:
     return unique(FORMAT.findall(text_of(plugin.CONF)))
 
 
-def pane_options() -> list[str]:
-    return unique(name for path in PANE_OPTION_FILES for name in PANE_OPTION.findall(text_of(path)))
+def pane_options(files: Iterable[Path]) -> list[str]:
+    return unique(name for path in files for name in PANE_OPTION.findall(text_of(path)))
 
 
-def adapter_usage() -> str:
-    found = USAGE.search(text_of(plugin.ADAPTER))
+def adapter_usage(wrapper: Path) -> str:
+    found = USAGE.search(text_of(wrapper))
     if found is None:
-        raise ValueError(f"{plugin.ADAPTER} prints no usage")
+        raise ValueError(f"{wrapper} prints no usage")
     return found.group(1)
