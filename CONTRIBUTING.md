@@ -86,7 +86,7 @@ Running `./test.sh` needs only Docker.
 
    The words an adapter declares are found in any letter case and inside longer text, so choose words the core's files (`tamed.tmux`, `scripts/tamed`, `share/tamed.conf`) do not hold. The checks read the tracked files, so stage new files before the gate runs.
 
-   For JSON and YAML, an adapter finds two tools in the builder image and the development box: `jq` and [mikefarah's `yq`](https://github.com/mikefarah/yq). Nothing in the repository uses `yq` yet, so the macOS job does not install it and `bin/test` on a Mac does not need it. The first adapter that uses it adds `yq`, its name in Homebrew, to the job's `brew install` line in `.github/workflows/test.yml` and to the tools listed under Testing.
+   For JSON and YAML, an adapter finds two tools in the builder image, the development box and the macOS job: `jq` and [mikefarah's `yq`](https://github.com/mikefarah/yq), which Homebrew has as `yq`. Nothing in the repository uses `yq` yet, so `bin/test` on a Mac does not need it. The first adapter that uses it adds `yq` to the tools listed under Testing.
 
 ### Testing
 
