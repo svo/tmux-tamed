@@ -91,7 +91,7 @@ The other way round, an install through the plugin's folder cannot tell which li
 | `SessionStart` | `startup\|resume\|clear` | `ready 'Claude Code'` |
 | `UserPromptSubmit` | | `working` |
 | `PreToolUse` | `AskUserQuestion\|ExitPlanMode` | `waiting 'Claude Code'` |
-| `PermissionRequest` | | `asking 'Claude Code' 2 'esc to interrupt'` |
+| `PermissionRequest` | | `asking 'Claude Code' 3 'esc to interrupt'` |
 | `PostToolBatch` | | `working` |
 | `Notification` | `permission_prompt\|idle_prompt\|elicitation_dialog\|elicitation_url_dialog` | `waiting 'Claude Code'` |
 | `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
@@ -188,7 +188,7 @@ tamed handles the rest itself: a working agent that prints nothing for `@tamed_q
 
 Agents often run no hook when a request is approved, and Claude Code runs none. `asking <label> <depth> <pattern>` therefore starts a watcher. While the pane waits on that request, the watcher looks at it every second for the first minute and every five seconds after that. Each time, it takes the last `depth` lines of the pane, counted up from the last line that is not blank, and when one of them matches `pattern`, an extended regular expression as the system's `awk` reads it, it runs `working`. Keep to what every `awk` reads alike: the `awk` of Debian 12, mawk 1.3.4 20200120, takes the braces of an interval expression such as `{3}` as plain characters, so a pattern with one matches on macOS and never on Debian.
 
-Choose a pattern the agent shows only while it works and hides while it asks. The Claude Code adapter uses a depth of `2` and `esc to interrupt`, which Claude Code's footer shows while it is busy. The watcher stops once the pane no longer waits, or when a newer `asking` takes over. A depth of `0` or an empty pattern makes `asking` the same as `waiting`.
+Choose a pattern the agent shows only while it works and hides while it asks, and a depth that reaches it but no further. The Claude Code adapter uses `esc to interrupt`, which Claude Code's footer shows while it is busy, and a depth of `3`. The footer is not always the last line: Claude Code can show two lines under it, such as a notice about the weekly usage limit and, when run with `--debug`, a `Debug` marker. With more lines than that under the footer, the watcher misses the approval and the pane shows waiting until the approved tool has run. A larger depth is not safer: an open permission dialog shows the command or the diff you are asked to approve, which can itself contain `esc to interrupt`, and a watcher that looks too far up would mark the pane working while the request still waits for you. The watcher stops once the pane no longer waits, or when a newer `asking` takes over. A depth of `0` or an empty pattern makes `asking` the same as `waiting`.
 
 ### The Title Protocol
 
