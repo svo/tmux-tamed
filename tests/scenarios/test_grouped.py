@@ -8,7 +8,7 @@ from assertpy import assert_that
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WINDOW, AgentState, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE, REQUEST
-from tests.support.screen import GRACE, Screen
+from tests.support.screen import GRACE, REDRAW_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 GROUPED = ("g1", "g2", "g3")
@@ -24,6 +24,12 @@ CHECK_MARGIN = 1.5
 FIRST_SAMPLE_DELAY = 1.5
 FRONT_POLL = 0.02
 SECOND_WATCHER_WINDOW = 1.5
+AWAY = "away"
+RENAMED = "renamed"
+WAITING_AWAY = f"waiting: {AWAY}"
+WAITING_RENAMED = f"waiting: {RENAMED}"
+WAITING_OTHER = f"waiting: {OTHER}"
+WAITING_AWAY_AND_OTHER = f"{WAITING_AWAY} {OTHER}"
 
 
 @dataclass(frozen=True)
@@ -572,3 +578,155 @@ class TestUnlinkWindow:
         self, unlinked: Rearranged
     ) -> None:
         assert_that(unlinked.holders).is_equal_to(SESSIONS - {OTHER})
+
+
+@dataclass(frozen=True)
+class Redrawn:
+    before: str
+    after: str
+
+
+@dataclass(frozen=True)
+class AwayAndOther:
+    fake: FakeAgent
+    other_pane: str
+
+
+def session_with_one_pane(server: TmuxServer, name: str) -> str:
+    pane = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", name)
+    server.wait_until(lambda: subscribed(server, name), SUBSCRIBE_TIMEOUT)
+    return pane
+
+
+def waiting_away(server: TmuxServer, beside: bool) -> AwayAndOther:
+    first = session_with_one_pane(server, AWAY)
+    fake = (
+        agent.start_in_split(server, first, WINDOW) if beside else agent.start_in_window(server, WINDOW, session=AWAY)
+    )
+    claude_code.start_session(fake)
+    return AwayAndOther(fake, session_with_one_pane(server, OTHER))
+
+
+def redrawn_after(screen: Screen, act: Callable[[], object], accepted: Callable[[str], bool]) -> Redrawn:
+    before = screen.wait_for_text(WAITING_AWAY)
+    screen.restart_status_timer()
+    act()
+    return Redrawn(before, screen.wait_for_capture(accepted, REDRAW_TIMEOUT))
+
+
+def showing(text: str) -> Callable[[str], bool]:
+    return lambda capture: text in capture
+
+
+def without(text: str) -> Callable[[str], bool]:
+    return lambda capture: text not in capture
+
+
+class SeenFromAnotherSession:
+    def test_should_show_the_waiting_session_to_a_client_on_another_session_when_the_agent_waits(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.before).contains(WAITING_AWAY)
+
+
+class TestRenameSessionOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        waiting_away(server, beside=False)
+        return redrawn_after(
+            screen, lambda: server.tmux("rename-session", "-t", AWAY, RENAMED), showing(WAITING_RENAMED)
+        )
+
+    def test_should_drop_the_old_name_at_once_from_the_status_line_of_a_client_on_another_session_when_the_session_is_renamed(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).does_not_contain(WAITING_AWAY)
+
+    def test_should_show_the_new_name_at_once_in_the_status_line_of_a_client_on_another_session_when_the_session_is_renamed(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_RENAMED)
+
+
+class TestJoinPaneOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=True)
+        join = ("join-pane", "-d", "-s", away.fake.pane, "-t", away.other_pane)
+        return redrawn_after(screen, lambda: server.tmux(*join), showing(WAITING_OTHER))
+
+    def test_should_move_the_waiting_session_at_once_in_the_status_line_of_a_client_on_another_session_when_the_pane_is_joined(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_OTHER)
+
+
+class TestSwapPaneOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=True)
+        swap = ("swap-pane", "-d", "-s", away.fake.pane, "-t", away.other_pane)
+        return redrawn_after(screen, lambda: server.tmux(*swap), showing(WAITING_OTHER))
+
+    def test_should_move_the_waiting_session_at_once_in_the_status_line_of_a_client_on_another_session_when_the_pane_is_swapped(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_OTHER)
+
+
+class TestKillWindowOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=False)
+        return redrawn_after(screen, lambda: server.tmux("kill-window", "-t", away.fake.window), without(WAITING_AWAY))
+
+    def test_should_drop_the_session_at_once_from_the_status_line_of_a_client_on_another_session_when_the_window_is_killed(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).does_not_contain(WAITING_AWAY)
+
+
+class TestMoveWindowOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=False)
+        move = ("move-window", "-d", "-s", away.fake.window, "-t", f"{OTHER}:")
+        return redrawn_after(screen, lambda: server.tmux(*move), showing(WAITING_OTHER))
+
+    def test_should_move_the_waiting_session_at_once_in_the_status_line_of_a_client_on_another_session_when_the_window_is_moved(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_OTHER)
+
+
+class TestLinkWindowOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=False)
+        link = ("link-window", "-d", "-s", away.fake.window, "-t", f"{OTHER}:")
+        return redrawn_after(screen, lambda: server.tmux(*link), showing(WAITING_AWAY_AND_OTHER))
+
+    def test_should_add_the_linking_session_at_once_to_the_status_line_of_a_client_on_another_session_when_the_window_is_linked(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_AWAY_AND_OTHER)
+
+
+class TestSwapWindowOfAWaitingAgentSeenFromAnotherSession(SeenFromAnotherSession):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def redrawn(cls, server: TmuxServer, screen: Screen) -> Redrawn:
+        away = waiting_away(server, beside=False)
+        swap = ("swap-window", "-d", "-s", away.fake.window, "-t", value(server, "window_id", away.other_pane))
+        return redrawn_after(screen, lambda: server.tmux(*swap), showing(WAITING_OTHER))
+
+    def test_should_move_the_waiting_session_at_once_in_the_status_line_of_a_client_on_another_session_when_the_window_is_swapped(
+        self, redrawn: Redrawn
+    ) -> None:
+        assert_that(redrawn.after).contains(WAITING_OTHER)

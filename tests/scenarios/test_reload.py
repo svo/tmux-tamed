@@ -18,6 +18,17 @@ CHANGED_QUIET = "7"
 QUIET_OBSERVE = "observe quiet"
 QUIET_TIMEOUT = 15.0
 HOOK_SCOPES = (("-g",), ("-g", "-w"), ("-g", "-p"))
+REDRAW_OPTION = "@tamed_redraw"
+REDRAW_EVENTS = (
+    "after-kill-pane",
+    "after-swap-window",
+    "pane-exited",
+    "pane-moved",
+    "session-closed",
+    "session-renamed",
+    "window-linked",
+    "window-unlinked",
+)
 EARLIER_CONDITION = "#{?@agent_working,#{?#{e|>:#{t/d:pane_last_output_time},15},quiet,live},}"
 
 
@@ -62,6 +73,7 @@ class Reload:
     next_bindings: int
     menu_bindings: int
     title_hooks: int
+    redraw_hooks: tuple[str, ...]
     before: Marks
     after: Marks
 
@@ -73,6 +85,11 @@ def bindings(server: TmuxServer, key: str) -> int:
 def title_hooks(server: TmuxServer) -> int:
     lines = server.tmux("show-hooks", "-g", "-w").splitlines()
     return sum(1 for line in lines if line.startswith(f"{plugin.TITLE_HOOK}["))
+
+
+def redraw_hooks(server: TmuxServer) -> tuple[str, ...]:
+    lines = [line for scope in HOOK_SCOPES for line in server.tmux("show-hooks", *scope).splitlines()]
+    return tuple(sorted(line.split("[", 1)[0] for line in lines if REDRAW_OPTION in line))
 
 
 def watch_running(server: TmuxServer) -> bool:
@@ -113,6 +130,7 @@ class TestReload:
             bindings(server, NEXT_KEY),
             bindings(server, MENU_KEY),
             title_hooks(server),
+            redraw_hooks(server),
             before,
             Marks.read(fake),
         )
@@ -135,6 +153,11 @@ class TestReload:
 
     def test_should_keep_one_title_hook_when_the_conf_is_sourced_twice(self, reloaded: Reload) -> None:
         assert_that(reloaded.title_hooks).is_equal_to(1)
+
+    def test_should_keep_one_tamed_redraw_hook_for_each_redrawing_event_when_the_conf_is_sourced_twice(
+        self, reloaded: Reload
+    ) -> None:
+        assert_that(reloaded.redraw_hooks).is_equal_to(REDRAW_EVENTS)
 
     def test_should_keep_the_status_right_when_the_conf_is_sourced_twice(self, reloaded: Reload) -> None:
         assert_that(reloaded.second.status_right).is_equal_to(reloaded.first.status_right)

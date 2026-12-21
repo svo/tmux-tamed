@@ -125,6 +125,7 @@ set -g @tamed_trees off
 | `@tamed_tree_window_prefix` | empty | A format shown in front of every window in the trees |
 | `@tamed_tree_session_prefix` | empty | A format shown in front of every session in the trees |
 | `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
+| `@tamed_redraw` | set by tamed | Not meant to be set: tamed's hooks write it, always `1`, because writing an option redraws every client. They do so when a session is killed or renamed, a pane is killed with `kill-pane`, a window is killed, a pane's program exits, a pane or window is moved or swapped into another session, or a window is linked into another session, so that the status line and any open tree of every client show the change at once instead of at their next `status-interval`. Known Limitations lists the changes tmux fires no hook for |
 
 Turning a part off or emptying a key never unbinds or resets anything you set yourself. A changed key takes effect the next time tamed loads; the key it bound before stays bound until the server restarts or you unbind it. A key tmux does not know, such as `Ctrl-s` for `C-s`, binds nothing: the rest of tamed still loads, and tmux's messages (`prefix ~`) name the key.
 
@@ -257,6 +258,8 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 - The waiting message closes at the first key pressed in a client, as every tmux message does, so while you type in another pane it shows only briefly; the bell, the status line and the window name keep showing the waiting agent. tmux can keep a message open through key presses only by discarding those keys
 - tmux keeps one current window per session, so `prefix a` or a pick from the sessions menu also changes the window that every other client of that session shows. Grouped sessions, made with `new-session -t`, give each client a view of its own
 - A menu or a tree belongs to the window it opens in, not to the client: it shows on every client that shows that window and any of them can use it, so when one client closes it, it closes for all, and the keys the others type next reach the pane
+- The sessions menu shows the sessions as they were when it opened, since tmux cannot change a menu while it is open. An agent that starts waiting meanwhile still shows its message and rings the bell beneath the menu, and the menu lists it the next time it opens
+- tmux fires no hook when `x` in a tree kills a pane that shares its window with other panes, when `respawn-window -k` kills a window's other panes, or for anything a command run inside another hook does, such as a `kill-session` in a `client-detached` hook. A client attached to another session keeps showing the agent or session that went until its next `status-interval` tick, or with `status-interval` at `0` until something redraws every client, such as an agent changing state
 
 ## Upgrading from tmux-agent-status
 
