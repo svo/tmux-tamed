@@ -9,6 +9,7 @@ BELL = "bell"
 ATTACH_TIMEOUT = 10.0
 GRACE = 2.0
 STATUS_TIMEOUT = 10.0
+REDRAW_TIMEOUT = 3.0
 
 
 def attach_command(inner: TmuxServer, session: str) -> str:
@@ -54,6 +55,13 @@ class Screen:
 
     def show(self, target: str) -> None:
         self.inner.tmux("switch-client", "-c", self.client, "-t", target)
+
+    @property
+    def shown_session(self) -> str:
+        return self.inner.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{self.client}}}", "-F", "#{session_id}")
+
+    def restart_status_timer(self) -> None:
+        self.show(self.shown_session)
 
     def capture(self) -> str:
         return "\n".join(self.outer.run("capture-pane", "-p", "-t", self.pane).stdout.splitlines())
