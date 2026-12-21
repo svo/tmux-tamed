@@ -10,6 +10,7 @@ ATTACH_TIMEOUT = 10.0
 GRACE = 2.0
 STATUS_TIMEOUT = 10.0
 REDRAW_TIMEOUT = 3.0
+WIDTH_TIMEOUT = 5.0
 
 
 def attach_command(inner: TmuxServer, session: str) -> str:
@@ -52,6 +53,14 @@ class Screen:
     @property
     def shown_pane(self) -> str:
         return self.inner.tmux("display-message", "-p", "-c", self.client, "#{pane_id}")
+
+    @property
+    def width(self) -> str:
+        return self.inner.tmux("display-message", "-p", "-c", self.client, "#{client_width}")
+
+    def resize(self, width: str) -> None:
+        self.outer.tmux("resize-window", "-t", self.pane, "-x", width)
+        self.inner.wait_until(lambda: self.width == width, WIDTH_TIMEOUT)
 
     def show(self, target: str) -> None:
         self.inner.tmux("switch-client", "-c", self.client, "-t", target)

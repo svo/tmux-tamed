@@ -12,7 +12,7 @@ tamed marks the panes where coding agents such as Claude Code are working or wai
 
 An agent's pane is either working or waiting for you. The agent's hooks tell tamed which, and tamed notices by itself when a working agent goes quiet, exits or is stopped with Ctrl-Z.
 
-- **Status line**: `status-right` starts with ` waiting: <sessions> ` in black on orange, naming every session with a waiting agent in the order the sessions were created, the same order as the session tree on `prefix s`, followed by `<n> working`
+- **Status line**: `status-right` starts with ` waiting: <sessions> ` in black on orange, naming every session with a waiting agent in the order the sessions were created, the same order as the session tree on `prefix s`, followed by `<n> working`. On a client narrower than 100 columns it counts the agents instead, as in ` 3 waiting ` in black on orange followed by `2 working`, so that the window list keeps its room (see [The Status Line on a Narrow Client](#the-status-line-on-a-narrow-client))
 - **Window names**: a window with a waiting agent shows ` (<title> waiting...)` after its name, or ` (2 waiting...)` when two of its panes wait
 - **Trees** on `prefix s` and `prefix w`: every pane shows its agent's state and age, such as `(waiting 3m)` or `(working 1h05m)`, every window the titles of its waiting agents, and every session is orange while an agent in it waits and green while one works. Choosing a session or window line goes where tmux goes, to that session's or window's current pane, not to its agent: choose the agent's pane line, or use `prefix S` or `prefix a`, to reach the agent
 - **Sessions menu** on `prefix S`: the sessions with waiting agents first, longest waiting first, then those with working agents, then the rest; picking one closes the tree under the menu and switches to the session, onto the pane of its agent, keeping a zoomed window zoomed, now on that pane, as tmux's own trees do. Of agents that started waiting, or working, in the same second, the one whose pane was created first, with the lowest pane number (`%9` before `%10`), counts as the longer waiting or working: its session comes first, and its session's row names it and leads to it. That is the order the panes were created, which is not necessarily the order the agents' hooks arrived in. Sessions that show the same agent, as grouped sessions and a window linked into several sessions do, come in the order the sessions were created. Each row fits the client's width: the agent's title is shortened with `…`, or left out, so that the row fits; when the name and state alone are too wide to show, the `(attached)` mark, then the state give way, and the end of a name is cut, with `…`, only when the name alone is wider than the client
@@ -144,10 +144,43 @@ On the sessions menu, `q` or `Close` closes the menu and the tree under it, and 
 
 ### What tamed Adds to Your Formats
 
-- `status-right` gets `#{E:@agent_status_right}` in front, unless it already names `@agent_status_right` or `@agent_session_waiting`. `status-right-length` grows to 120 when it is shorter and never shrinks
+- `status-right` gets `#{?#{e|<:#{client_width},100},#{E:@agent_status_right_compact},#{E:@agent_status_right}}` in front, which shows `@agent_status_right_compact` on a client narrower than 100 columns and `@agent_status_right` on a wider one, unless it already names `@agent_status_right` or `@agent_session_waiting`. `status-right-length` grows to 120 when it is shorter and never shrinks
 - `window-status-format` and `window-status-current-format` get `#{E:@agent_window_suffix}` right after their first `#W` or `#{window_name}`, or at the end when they have neither, unless they already contain it
 
-To place tamed's parts yourself, put `#{E:@agent_status_right}` and `#{E:@agent_window_suffix}` where you want them before tamed loads, and it leaves them there. The [formats](#formats) below build other layouts.
+To place tamed's parts yourself, put `#{E:@agent_status_right}` and `#{E:@agent_window_suffix}` where you want them before tamed loads, and it leaves them there. `#{E:@agent_status_right}` names the sessions at every width; put the whole `#{?...}` text above in its place to get the counts on a narrow client. The [formats](#formats) below build other layouts.
+
+### The Status Line on a Narrow Client
+
+tmux gives `status-left` and `status-right` their room first, and the window list gets what is left. tmux's own `status-right-length` of 40 keeps the window list whole down to about 60 columns. tamed raises it to 120 so that its part and yours fit, and that raise is what crowds out the window list: with three sessions waiting and tmux's default `status-right`, their names cut the window list at 100 columns and leave none of it at 80.
+
+So on a client narrower than 100 columns, tamed's part counts the agents instead of naming their sessions:
+
+```
+[main] 0:shell* 1:editor  2:logs   3 waiting  2 working "laptop" 09:41 18-Dec-26
+```
+
+` 3 waiting ` is in black on orange, as the names are on a wider client. It counts the waiting agents as `2 working` counts the working ones: two waiting agents in one session count as two, and an agent in a window that several sessions share counts once. Nothing shows while no agent waits or works. tmux draws the status line for each client, so a wide and a narrow client of the same session each get the form for their own width. The limit of 100 columns is fixed. In the example the window list stays whole down to 80 columns; a long pane title, of which tmux's default `status-right` shows up to 21 characters, takes room from it. `@agent_status_right` itself still names every session, for tools that read it.
+
+A server that already ran an earlier tamed, or the tmux-agent-status configuration, keeps the names at every width after a reload. Its `status-right` still holds the part that names the sessions: the `#{E:@agent_status_right}` that tamed added, or the same text written out in full by tmux-agent-status. tamed leaves a `status-right` that names `@agent_status_right` or `@agent_session_waiting` alone, as it does when you placed the part yourself. A configuration that sets `status-right` before tamed loads picks the counts up with the next reload; otherwise restart the server, or run `tmux set -gu status-right` and reload.
+
+To keep the names on a narrow client, give tamed's part a line of its own. Set `@tamed_status` to `off` before tamed loads, above TPM's `run` line or tamed's `run-shell` line, since tamed reads it as it loads; tamed then leaves `status-right` and `status-right-length` alone. Put the part on the second line:
+
+```
+set -g @tamed_status off
+set -g status 2
+set -g status-format[1] '#[align=right]#{E:@agent_status_right}'
+```
+
+The first line keeps tmux's own layout and its whole window list, and the second names the waiting sessions at every width. It costs a row of the screen, and `status-format[1]` replaces tmux's own second line.
+
+From 100 columns up the names show, and they can still cut the window list. To keep the whole window list beside them, make `status-right` shorter. Set `status-right-length` after tamed loads, below TPM's `run` line or tamed's `run-shell` line, since tamed raises a shorter value that it finds when it loads:
+
+```
+run '~/.tmux/plugins/tpm/tpm'
+set -g status-right-length 60
+```
+
+tmux then cuts `status-right` to 60 cells and keeps its start, so the end of the line goes first: your own part, such as the clock, then the working count, then the last names. Below 100 columns the counts show either way.
 
 ## For Adapters and Other Tools
 
@@ -222,12 +255,14 @@ Global options to expand with `#{E:...}`, as in `#{E:@agent_window_suffix}`.
 
 | Format | Shows |
 | --- | --- |
-| `@agent_status_right` | tamed's part of `status-right`: the sessions with waiting agents and the number of working ones |
+| `@agent_status_right` | tamed's part of `status-right` on a client 100 columns wide or wider: the sessions with waiting agents and the number of working ones |
+| `@agent_status_right_compact` | tamed's part of `status-right` on a client narrower than 100 columns: ` <n> waiting ` in black on orange and `<n> working`, counting agents instead of naming sessions |
 | `@agent_window_suffix` | ` (<title> waiting...)`, or ` (<n> waiting...)` when several panes of the window wait; tamed puts it after window names |
 | `@agent_session_waiting` | Not empty when the session has a waiting agent |
 | `@agent_session_working` | Not empty when the session has a working agent |
 | `@agent_window_waiting` | The number of waiting agents in the window |
 | `@agent_working_count` | The number of working agents on the server, counting a window that several sessions share once |
+| `@agent_waiting_count` | The number of waiting agents on the server, counting a window that several sessions share once |
 | `@agent_minutes` | Whole minutes since the pane started waiting or working |
 | `@agent_age` | Those minutes as `5m` or `1h05m` |
 | `@agent_tree_state` | ` (waiting <age>)` or ` (working <age>)` for the pane |
@@ -265,7 +300,7 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 
 tamed grew out of a configuration with the commands `tmux-agent-status` and `tmux-agent-status-claude` in `~/.local/bin` and the settings of `tmux-agent-status.conf` in `~/.tmux.conf`. A setup wrote those settings there as a block between `# BEGIN ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS` and `# END ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS`; a configuration made by hand may source the file instead. To move to tamed:
 
-1. Remove those settings from `~/.tmux.conf`, the whole block or the line that sources `tmux-agent-status.conf`, and stop whatever wrote the block from writing it again. Load tamed through TPM or `run-shell` instead, and reload. On a running server tamed replaces the old configuration's hooks and subscriptions and keeps the marks
+1. Remove those settings from `~/.tmux.conf`, the whole block or the line that sources `tmux-agent-status.conf`, and stop whatever wrote the block from writing it again. Load tamed through TPM or `run-shell` instead, and reload. On a running server tamed replaces the old configuration's hooks and subscriptions and keeps the marks. It leaves the old `status-right`, which names the waiting sessions at every width; to get tamed's, which counts the agents on a client narrower than 100 columns, run `tmux set -gu status-right` before you reload, or restart the server (see [The Status Line on a Narrow Client](#the-status-line-on-a-narrow-client))
 2. Install the hooks under the new name, through the links described in [The Claude Code Hooks](#the-claude-code-hooks), and remove the old ones. `--remove` matches any part of a command, so the old core's path also removes the hooks that call `tmux-agent-status-claude`; give the path as your settings spell it:
 
    ```bash
