@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code, tmux
+from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE
 from tests.support.screen import STATUS_TIMEOUT, Screen
@@ -401,3 +401,115 @@ class TestLabelsEndingInASemicolon:
         self, labels: SemicolonLabels
     ) -> None:
         assert_that(labels.stopped_after_quiet).is_equal_to(SEMICOLON_LABEL)
+
+
+ALONE_WINDOW = "alone"
+BESIDE_WORK_WINDOW = "beside"
+SECOND_WINDOW = "second"
+THIRD_WINDOW = "third"
+ONE_OTHER = plugin.OTHERS_WAITING.format(1)
+TWO_OTHERS = plugin.OTHERS_WAITING.format(2)
+
+
+@dataclass(frozen=True)
+class MessageCounts:
+    alone: str
+    beside_work: str
+    one_other: str
+    two_others: str
+
+
+def message_mark(window: str) -> str:
+    return f"{LABEL} {plugin.MESSAGE_MARK} {window}"
+
+
+def message_of(screen: Screen, window: str, count: str = "") -> str:
+    return screen.wait_for_line(message_mark(window), count)
+
+
+def stopped_in(server: TmuxServer, window: str) -> FakeAgent:
+    fake = agent.start_in_window(server, window)
+    claude_code.stop(fake)
+    return fake
+
+
+class TestWaitingMessageCountsTheOtherWaitingAgents:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def counts(cls, server: TmuxServer, screen: Screen) -> MessageCounts:
+        alone = stopped_in(server, ALONE_WINDOW)
+        shown_alone = message_of(screen, ALONE_WINDOW)
+        claude_code.prompt(alone)
+        stopped_in(server, BESIDE_WORK_WINDOW)
+        shown_beside_work = message_of(screen, BESIDE_WORK_WINDOW)
+        stopped_in(server, SECOND_WINDOW)
+        shown_one_other = message_of(screen, SECOND_WINDOW, ONE_OTHER)
+        stopped_in(server, THIRD_WINDOW)
+        return MessageCounts(
+            shown_alone, shown_beside_work, shown_one_other, message_of(screen, THIRD_WINDOW, TWO_OTHERS)
+        )
+
+    def test_should_show_no_count_in_the_waiting_message_when_no_other_agent_is_waiting(
+        self, counts: MessageCounts
+    ) -> None:
+        assert_that(counts.alone).is_equal_to(message_mark(ALONE_WINDOW))
+
+    def test_should_leave_working_agents_out_of_the_waiting_message_when_the_only_other_agent_is_working(
+        self, counts: MessageCounts
+    ) -> None:
+        assert_that(counts.beside_work).is_equal_to(message_mark(BESIDE_WORK_WINDOW))
+
+    def test_should_leave_the_announcing_agent_out_of_the_count_when_one_other_agent_is_waiting(
+        self, counts: MessageCounts
+    ) -> None:
+        assert_that(counts.one_other).is_equal_to(message_mark(SECOND_WINDOW) + ONE_OTHER)
+
+    def test_should_count_the_other_waiting_agents_in_the_waiting_message_when_two_others_are_waiting(
+        self, counts: MessageCounts
+    ) -> None:
+        assert_that(counts.two_others).is_equal_to(message_mark(THIRD_WINDOW) + TWO_OTHERS)
+
+
+EARLIER_WINDOW = "earlier"
+LATE_WINDOW = "late"
+
+
+@dataclass(frozen=True)
+class OvertakenAnnouncement:
+    held: bool
+    waiting_when_shown: str
+    message: str
+
+
+def working_before_its_message(server: TmuxServer, screen: Screen) -> OvertakenAnnouncement:
+    stopped_in(server, EARLIER_WINDOW)
+    message_of(screen, EARLIER_WINDOW)
+    late = agent.start_in_window(server, LATE_WINDOW)
+    server.hold_front()
+    claude_code.stop(late)
+    with server.front_held() as held:
+        plugin.run(server, "working", pane=late.pane)
+    message = screen.wait_for_line(f"{plugin.MESSAGE_MARK} {LATE_WINDOW}", ONE_OTHER)
+    return OvertakenAnnouncement(held, late.option("@agent_waiting"), message)
+
+
+class TestWaitingMessageOfAnAgentWorkingAgainBeforeItShows:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def overtaken(cls, server: TmuxServer, screen: Screen) -> OvertakenAnnouncement:
+        return working_before_its_message(server, screen)
+
+    def test_should_hold_the_announcement_after_marking_the_pane_when_the_core_asks_for_the_frontmost_application(
+        self, overtaken: OvertakenAnnouncement
+    ) -> None:
+        assert_that(overtaken.held).is_true()
+
+    def test_should_no_longer_mark_the_announced_pane_waiting_when_its_message_shows(
+        self, overtaken: OvertakenAnnouncement
+    ) -> None:
+        assert_that(overtaken.waiting_when_shown).is_empty()
+
+    def test_should_count_the_other_waiting_agent_in_the_message_when_the_announced_agent_works_again_before_it_shows(
+        self, overtaken: OvertakenAnnouncement
+    ) -> None:
+        assert_that(overtaken.message).ends_with(ONE_OTHER)

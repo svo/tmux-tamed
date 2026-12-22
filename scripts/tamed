@@ -20,6 +20,9 @@ quiet="#{e|>:$idle,$silence}"
 back='#{&&:#{!:#{pane_dead}},#{==:#{pane_current_command},#{@agent_command}}}'
 condition="#{?@agent_working,#{?$gone,gone,#{?$quiet,quiet,live}},#{?@agent_waiting,#{?$gone,gone,waiting},#{?@agent_suspended,#{?$back,resumed,suspended},}}}"
 marked='#{||:#{||:#{@agent_waiting},#{@agent_working}},#{@agent_suspended}}'
+first_holder='#{||:#{==:#{window_linked_sessions_list},#{session_name}},#{m:#{q:session_name}#,*,#{window_linked_sessions_list}}}'
+others_waiting="#{e|-:#{n:#{S:#{W:#{?$first_holder,#{P:#{?@agent_waiting,x,}},}}}},#{?@agent_waiting,1,0}}"
+also_waiting="#{?#{e|>:$others_waiting,0}, (+$others_waiting waiting),}"
 
 inspect() {
     read -r window waiting labelled covered since period state <<EOF
@@ -146,7 +149,7 @@ announce() {
 
     tmux list-clients -F '#{client_name} #{client_pid} #{window_id}' | while read -r client process shown; do
         tmux display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
-            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'
+            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting"
         [ -c "$client" ] || continue
         if [ "$shown" = "$window" ] && [ "$covered" = 0 ]; then
             while [ "${process:-0}" -gt 1 ] && [ "$process" != "${front:-$process}" ]; do

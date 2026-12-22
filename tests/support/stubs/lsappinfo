@@ -1,5 +1,7 @@
 #!/bin/sh
 
+[ "$1" != front ] || [ ! -p "$FAKE_FRONT_GATE_FILE" ] || cat "$FAKE_FRONT_GATE_FILE" >/dev/null
+
 front=$FAKE_FRONT_PID
 [ -z "$FAKE_FRONT_PID_FILE" ] || [ ! -f "$FAKE_FRONT_PID_FILE" ] || front=$(cat "$FAKE_FRONT_PID_FILE")
 [ -n "$front" ] || exit 0

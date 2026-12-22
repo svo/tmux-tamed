@@ -5,7 +5,8 @@ import secrets
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 TMUX = shutil.which("tmux")
@@ -15,6 +16,7 @@ STUBS = Path(__file__).resolve().parent / "stubs"
 RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
+FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
@@ -98,6 +100,13 @@ def path_without(directories: Sequence[str], commands: Collection[str], mirrors:
     ]
 
 
+def writers_of(fifo: Path) -> list[int]:
+    try:
+        return [os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)]
+    except OSError:
+        return []
+
+
 def display_arguments(fmt: str, target: str | None) -> list[str]:
     arguments = ["display-message", "-p"]
     if target is not None:
@@ -121,6 +130,7 @@ class TmuxServer:
         self.sockets.mkdir(parents=True, exist_ok=True)
         self.name = f"tamed-{secrets.token_hex(4)}"
         self.front_pid_file = work / "front_pid"
+        self.front_gate_file = work / "front_gate"
         self.wake_file = work / "wake"
         self.clock_file = work / "clock"
         self.environment = self.build_environment(dict(variables or {}))
@@ -133,6 +143,7 @@ class TmuxServer:
         environment["PATH"] = os.pathsep.join(path_without(directories, self.missing, self.work / "path"))
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
+        environment[FRONT_GATE_FILE_VARIABLE] = str(self.front_gate_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment.update(variables)
@@ -213,6 +224,25 @@ class TmuxServer:
 
     def set_front_pid(self, pid: int | None) -> None:
         self.front_pid_file.write_text("" if pid is None else f"{pid}\n", encoding="utf-8")
+
+    def hold_front(self) -> None:
+        os.mkfifo(self.front_gate_file)
+
+    @contextmanager
+    def front_held(self, timeout: float = 10.0) -> Iterator[bool]:
+        writers: list[int] = []
+
+        def asked() -> bool:
+            writers.extend(writers_of(self.front_gate_file))
+            return bool(writers)
+
+        held = self.wait_until(asked, timeout)
+        try:
+            yield held
+        finally:
+            self.front_gate_file.unlink(missing_ok=True)
+            for writer in writers:
+                os.close(writer)
 
     def set_wake_time(self, seconds: int | None) -> None:
         self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
