@@ -69,7 +69,7 @@ Change any of these only with a path that keeps existing users working: accept t
 | `@agent_command` | `pane_current_command` when the pane was marked; a shell in front that differs from it means the agent has gone |
 | `@agent_asking` | `<token> <depth> <pattern>` while an approval watcher runs |
 | `@agent_suspended` | `<pid> <working\|waiting> <since> [label]` while the agent is stopped with Ctrl-Z |
-| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter so that other tools can restore the conversation |
+| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter so that other tools can restore the conversation. `forget` leaves it, so it stays after the agent has gone (`test_should_keep_the_resume_id_when_the_agent_is_gone`) |
 | `@tamed_claude_askers` | The Claude Code adapter's own, not part of the contract: the agents with a question or a permission request open, `main` or a subagent's `agent_id`, separated by spaces |
 
 ### Commands
