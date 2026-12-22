@@ -75,6 +75,9 @@ class Screen:
     def capture(self) -> str:
         return "\n".join(self.outer.run("capture-pane", "-p", "-t", self.pane).stdout.splitlines())
 
+    def styled_capture(self) -> str:
+        return "\n".join(self.outer.run("capture-pane", "-e", "-p", "-t", self.pane).stdout.splitlines())
+
     def status_line(self) -> str:
         return self.capture().rsplit("\n", 1)[-1]
 

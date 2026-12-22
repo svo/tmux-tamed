@@ -1,4 +1,6 @@
+import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import pytest
@@ -82,6 +84,44 @@ SOLO_SESSION = "solo"
 GONE_CLIENT = "gone"
 PICKER_TIMEOUT = 5.0
 LEAVE_TIMEOUT = 2.0
+UNHURRIED_QUIET = "600"
+ALPHA = "Alpha"
+ASK = "Ask"
+KILO = "Kilo"
+LIMA = "Lima"
+MIXED_SESSION = "mix"
+MIXED_WINDOW = "trio"
+JOBS_WINDOW = "jobs"
+SOLO_TITLE = "Wait"
+LONE_SESSION = "lone"
+LONE_TITLE = "Solo"
+CREW_SESSION = "crew"
+CREW_WINDOW = "duo"
+OSCAR = "Oscar"
+PAPA = "Papa"
+MARKED_SESSION = "marked"
+MARKED_WINDOW = "flagged"
+QUEBEC = "Quebec"
+ROMEO = "Romeo"
+MARKED_WORKING = f"({ROMEO} working 0m)"
+STYLE = re.compile(r"\x1b\[[0-9;]*m")
+MIXED_WAITING = f"({ALPHA} waiting 0m) ({ASK} waiting 0m)"
+MIXED_WORKING = f"({KILO} working 0m)"
+MIXED_SESSION_ROW = f"{MIXED_SESSION}: 2 windows {MIXED_WAITING} ({LIMA} working 0m) {MIXED_WORKING}"
+MIXED_WINDOW_ROW = f"{MIXED_WINDOW} {MIXED_WAITING}* {MIXED_WORKING}"
+JOBS_WINDOW_ROW = f'{JOBS_WINDOW}-: "{claude_code.titled(LIMA)}"'
+SOLO_WINDOW_ROW = f'{SOLO_SESSION} ({SOLO_TITLE} waiting 0m)*: "{claude_code.titled(SOLO_TITLE)}"'
+LONE_SESSION_ROW = f"{LONE_SESSION}: 1 windows ({LONE_TITLE} working 0m)"
+CREW_WINDOW_ROW = f"{CREW_WINDOW}*"
+MIXED_NOTE = f"({ALPHA} waiting 0m +1, 2 working)"
+FRONTEND_SESSION = "frontend"
+FRONTEND_TITLE = "Fix login"
+FRONTEND_NOTE = f"({FRONTEND_TITLE} waiting 0m)"
+EXACT_FIT_SESSION = "api"
+EXACT_FIT_TITLE = "Fix"
+EXACT_FIT_NOTE = f"({EXACT_FIT_TITLE} waiting 0m, 1 working)"
+WIDER_NARROW_WIDTH = "90"
+NARROWEST_WIDTHS = ("21", "22", "23", "24")
 
 
 @dataclass(frozen=True)
@@ -114,6 +154,14 @@ class Listing:
 class NarrowMenu:
     rows: tuple[str, ...]
     names: tuple[str, ...]
+    notes: dict[str, str]
+
+
+@dataclass(frozen=True)
+class MixedSessions:
+    session_tree: str
+    window_tree: str
+    styled_window_tree: str
     notes: dict[str, str]
 
 
@@ -306,6 +354,87 @@ def narrow_menu(server: TmuxServer, screen: Screen, shell: str, width: str) -> N
     shown = open_menu(server, screen)
     names, notes = entries_of(shown)
     return NarrowMenu(tuple(rows_of(shown)), names, notes)
+
+
+def close_menu(screen: Screen) -> None:
+    screen.send("q")
+    screen.wait_for_text_gone(CLOSE)
+
+
+def narrow_menu_closed(server: TmuxServer, screen: Screen, shell: str, width: str) -> NarrowMenu:
+    menu = narrow_menu(server, screen, shell, width)
+    close_menu(screen)
+    return menu
+
+
+def menus_at(server: TmuxServer, screen: Screen, shell: str, widths: Sequence[str]) -> dict[str, NarrowMenu]:
+    return {width: narrow_menu_closed(server, screen, shell, width) for width in widths}
+
+
+def panes_beside(server: TmuxServer, first: FakeAgent, name: str, count: int) -> list[FakeAgent]:
+    fakes = [first]
+    for index in range(1, count):
+        fakes.append(agent.start_in_split(server, fakes[-1].pane, f"{name}-{index}"))
+    return fakes
+
+
+def working_then_waiting(
+    server: TmuxServer, first: FakeAgent, name: str, waiting: Sequence[str], working: Sequence[str]
+) -> FakeAgent:
+    fakes = panes_beside(server, first, name, len(working) + len(waiting))
+    for fake, title in zip(fakes, (*working, *waiting), strict=True):
+        entitle(fake, title)
+    for fake in fakes[: len(working)]:
+        claude_code.prompt(fake)
+    for fake in fakes[len(working) :]:
+        claude_code.start_session(fake)
+    return first
+
+
+def mixed_session(server: TmuxServer, session: str, waiting: Sequence[str], working: Sequence[str]) -> FakeAgent:
+    return working_then_waiting(server, agent.start_in_session(server, session), session, waiting, working)
+
+
+def mixed_window(
+    server: TmuxServer, session: str, window: str, waiting: Sequence[str], working: Sequence[str]
+) -> FakeAgent:
+    first = agent.start_in_window(server, window, session=session)
+    return working_then_waiting(server, first, window, waiting, working)
+
+
+def press_tree_key(server: TmuxServer, screen: Screen, key: str) -> tuple[str, str]:
+    pane = screen.shown_pane
+    screen.send(PREFIX, key)
+    shown = screen.wait_for_text(LONE_SESSION_ROW)
+    styled = screen.styled_capture()
+    screen.send("q")
+    server.wait_until(lambda: mode_of(server, pane) == NO_MODE)
+    return shown, styled
+
+
+def tree_row(capture: str, pattern: str) -> str:
+    found = (re.search(pattern, line) for line in capture.splitlines())
+    return next((match.group(0).rstrip() for match in found if match), "")
+
+
+def session_row(capture: str, session: str) -> str:
+    return tree_row(capture, rf"(?<= ){re.escape(session)}: .*")
+
+
+def window_row(capture: str, window: str) -> str:
+    return tree_row(capture, rf"(?<=\d: ){re.escape(window)}\b.*")
+
+
+def styled_window_row(capture: str, window: str) -> str:
+    return next((line for line in capture.splitlines() if window_row(STYLE.sub("", line), window)), "")
+
+
+def style_at(line: str, text: str) -> str:
+    before, found, _ = line.partition(text)
+    if not found:
+        return f"missing {text}"
+    styles = STYLE.findall(before)
+    return styles[-1] if styles else ""
 
 
 def pick_first_entry(server: TmuxServer, screen: Screen) -> tuple[str, str]:
@@ -1096,3 +1225,125 @@ class TestSessionsMenuOnATinyClient:
 
     def test_should_open_the_sessions_menu_when_a_name_cannot_be_shortened_to_fit(self, menu: NarrowMenu) -> None:
         assert_that(menu.names).contains(CLOSE)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsWithWaitingAndWorkingAgents:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def mixed(cls, server: TmuxServer, screen: Screen) -> MixedSessions:
+        working_in_session(server, MIXED_SESSION, LIMA)
+        server.tmux("rename-window", "-t", f"{MIXED_SESSION}:", JOBS_WINDOW)
+        trio = mixed_window(server, MIXED_SESSION, MIXED_WINDOW, (ALPHA, ASK), (KILO,))
+        server.tmux("select-window", "-t", trio.pane)
+        waiting_in_session(server, SOLO_SESSION, SOLO_TITLE)
+        crew = mixed_session(server, CREW_SESSION, (), (OSCAR, PAPA))
+        server.tmux("rename-window", "-t", crew.pane, CREW_WINDOW)
+        marked = mixed_session(server, MARKED_SESSION, (QUEBEC,), (ROMEO,))
+        server.tmux("rename-window", "-t", marked.pane, MARKED_WINDOW)
+        server.tmux("select-pane", "-m", "-t", marked.pane)
+        working_in_session(server, LONE_SESSION, LONE_TITLE)
+        session_tree, _ = press_tree_key(server, screen, SESSION_TREE_KEY)
+        window_tree, styled_window_tree = press_tree_key(server, screen, WINDOW_TREE_KEY)
+        _, notes = entries_of(open_menu(server, screen))
+        return MixedSessions(session_tree, window_tree, styled_window_tree, notes)
+
+    def test_should_list_the_working_agents_after_the_waiting_ones_when_the_session_tree_shows_a_session_with_both(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(session_row(mixed.session_tree, MIXED_SESSION)).is_equal_to(MIXED_SESSION_ROW)
+
+    def test_should_list_the_working_agents_after_the_waiting_ones_when_the_window_tree_shows_a_session_with_both(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(session_row(mixed.window_tree, MIXED_SESSION)).is_equal_to(MIXED_SESSION_ROW)
+
+    def test_should_list_the_working_agent_after_the_waiting_ones_and_the_window_flags_when_a_window_holds_both(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(window_row(mixed.window_tree, MIXED_WINDOW)).is_equal_to(MIXED_WINDOW_ROW)
+
+    def test_should_draw_the_working_agents_in_the_colour_of_the_window_name_when_a_window_holds_both(
+        self, mixed: MixedSessions
+    ) -> None:
+        row = styled_window_row(mixed.styled_window_tree, MIXED_WINDOW)
+        assert_that(style_at(row, MIXED_WORKING)).is_equal_to(style_at(row, MIXED_WINDOW))
+
+    def test_should_draw_the_working_agents_in_the_colour_of_the_window_name_when_a_marked_window_holds_both(
+        self, mixed: MixedSessions
+    ) -> None:
+        row = styled_window_row(mixed.styled_window_tree, MARKED_WINDOW)
+        assert_that(style_at(row, MARKED_WORKING)).is_equal_to(style_at(row, MARKED_WINDOW))
+
+    def test_should_show_only_the_pane_title_in_the_window_row_when_the_windows_only_agent_works(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(window_row(mixed.window_tree, JOBS_WINDOW)).is_equal_to(JOBS_WINDOW_ROW)
+
+    def test_should_list_no_agent_in_the_window_row_when_all_agents_of_a_window_with_several_panes_work(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(window_row(mixed.window_tree, CREW_WINDOW)).is_equal_to(CREW_WINDOW_ROW)
+
+    def test_should_list_the_waiting_agent_and_the_pane_title_when_a_single_pane_window_waits(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(window_row(mixed.window_tree, SOLO_SESSION)).is_equal_to(SOLO_WINDOW_ROW)
+
+    def test_should_list_only_the_working_agents_in_the_session_row_when_all_agents_of_a_session_work(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(session_row(mixed.session_tree, LONE_SESSION)).is_equal_to(LONE_SESSION_ROW)
+
+    def test_should_count_the_working_agents_in_the_note_when_a_session_has_waiting_and_working_agents(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(mixed.notes.get(MIXED_SESSION, "")).is_equal_to(MIXED_NOTE)
+
+    def test_should_show_no_working_count_when_all_agents_of_a_session_wait(self, mixed: MixedSessions) -> None:
+        assert_that(mixed.notes.get(SOLO_SESSION, "")).is_equal_to(f"({SOLO_TITLE} waiting 0m)")
+
+    def test_should_show_no_working_count_when_all_agents_of_a_session_work(self, mixed: MixedSessions) -> None:
+        assert_that(mixed.notes.get(LONE_SESSION, "")).is_equal_to(f"({LONE_TITLE} working 0m)")
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestWorkingCountOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menus(cls, server: TmuxServer, screen: Screen) -> dict[str, NarrowMenu]:
+        shell = screen.shown_pane
+        mixed_session(server, FRONTEND_SESSION, (FRONTEND_TITLE,), (KILO,))
+        mixed_session(server, EXACT_FIT_SESSION, (EXACT_FIT_TITLE,), (LIMA,))
+        return menus_at(server, screen, shell, (NARROW_WIDTH, WIDER_NARROW_WIDTH))
+
+    def test_should_show_the_working_count_when_the_row_with_it_fills_the_byte_limit_exactly_at_80_columns(
+        self, menus: dict[str, NarrowMenu]
+    ) -> None:
+        assert_that(menus[NARROW_WIDTH].notes.get(EXACT_FIT_SESSION, "")).is_equal_to(EXACT_FIT_NOTE)
+
+    def test_should_keep_the_title_and_leave_out_the_working_count_when_the_row_has_no_room_for_both_at_80_columns(
+        self, menus: dict[str, NarrowMenu]
+    ) -> None:
+        assert_that(menus[NARROW_WIDTH].notes.get(FRONTEND_SESSION, "")).is_equal_to(FRONTEND_NOTE)
+
+    def test_should_keep_the_title_and_leave_out_the_working_count_when_the_row_has_no_room_for_both_at_90_columns(
+        self, menus: dict[str, NarrowMenu]
+    ) -> None:
+        assert_that(menus[WIDER_NARROW_WIDTH].notes.get(FRONTEND_SESSION, "")).is_equal_to(FRONTEND_NOTE)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestWorkingCountOnTheNarrowestClients:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rows(cls, server: TmuxServer, screen: Screen) -> dict[str, str]:
+        shell = screen.shown_pane
+        mixed_session(server, MIXED_SESSION, (ALPHA, ASK), (KILO,))
+        menus = menus_at(server, screen, shell, NARROWEST_WIDTHS)
+        return {width: row_starting(menu.rows, MIXED_SESSION) for width, menu in menus.items()}
+
+    def test_should_show_only_the_session_name_when_neither_the_state_nor_the_working_count_fits(
+        self, rows: dict[str, str]
+    ) -> None:
+        assert_that(rows).is_equal_to(dict.fromkeys(NARROWEST_WIDTHS, MIXED_SESSION))
