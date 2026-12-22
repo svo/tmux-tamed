@@ -34,6 +34,7 @@ The wake is the `N` that `sysctl -n kern.waketime` prints as `{ sec = N, usec = 
 - The microseconds of the wake: tamed reads whole seconds, as tmux does for the last output, so the wait can be up to a second shorter than the quiet period counted from the exact wake
 - Panes marked waiting before the wake: they stay waiting. Panes whose agent runs a hook during the wait: the hook's mark stands, and the wait ends with nothing to do
 - Telling a sleep apart from a wake without one, such as a display that only went dark: only `kern.waketime` counts
+- A dark wake that turns into a full wake. When the user wakes the Mac during a dark wake, a wake with the screen off, macOS records no new wake: `kern.waketime` stays the dark wake's, and the quiet period counts from it. A silent pane can then be marked before the user is back, or less than the full quiet period after. Neither `sysctl` nor `ioreg` gives the time of the full wake, and reading it from `pmset -g log`, Apple's free-text power log, took over four seconds on the Mac it was checked on
 
 ## Platforms
 
