@@ -247,7 +247,7 @@ Read them with `tmux display-message -p -t <pane> '#{@agent_waiting}'`.
 | `@agent_command` | The pane's command when it was marked; a shell in front instead means the agent has gone |
 | `@agent_asking` | `<token> <depth> <pattern>` while the watcher of `asking` runs |
 | `@agent_suspended` | `<pid> <working\|waiting> <since> [label]` while the agent is stopped with Ctrl-Z |
-| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation |
+| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation. It stays on the pane after the agent has gone, so a tool that should resume only the agents still running checks `@agent_waiting`, `@agent_working` or `@agent_suspended` as well |
 
 ### Formats
 
@@ -308,6 +308,15 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 tamed grew out of a configuration with the commands `tmux-agent-status` and `tmux-agent-status-claude` in `~/.local/bin` and the settings of `tmux-agent-status.conf` in `~/.tmux.conf`. A setup wrote those settings there as a block between `# BEGIN ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS` and `# END ANSIBLE MANAGED BLOCK FOR TMUX-AGENT-STATUS`; a configuration made by hand may source the file instead. To move to tamed:
 
 1. Remove those settings from `~/.tmux.conf`, the whole block or the line that sources `tmux-agent-status.conf`, and stop whatever wrote the block from writing it again. Load tamed through TPM or `run-shell` instead, and reload. On a running server tamed replaces the old configuration's hooks and subscriptions and keeps the marks. It leaves the old `status-right`, which names the waiting sessions at every width; to get tamed's, which counts the agents on a client narrower than 100 columns, run `tmux set -gu status-right` before you reload, or restart the server (see [The Status Line on a Narrow Client](#the-status-line-on-a-narrow-client))
+
+   The old tree format showed `@bookmark_pane_flag`, `@bookmark_window_flag` and `@bookmark_session_flag` in front of each pane, window and session, where tamed's shows `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix`. To keep those flags in the trees, set the prefixes to them:
+
+   ```
+   set -g @tamed_tree_pane_prefix '#{E:@bookmark_pane_flag}'
+   set -g @tamed_tree_window_prefix '#{E:@bookmark_window_flag}'
+   set -g @tamed_tree_session_prefix '#{E:@bookmark_session_flag}'
+   ```
+
 2. Install the hooks under the new name, through the links described in [The Claude Code Hooks](#the-claude-code-hooks), and remove the old ones. `--remove` matches any part of a command, so the old core's path also removes the hooks that call `tmux-agent-status-claude`; give the path as your settings spell it:
 
    ```bash

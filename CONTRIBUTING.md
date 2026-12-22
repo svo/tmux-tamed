@@ -141,10 +141,10 @@ Changes to behaviour also deserve a live check with a real agent in a private tm
 
 1. Rename the `Unreleased` section of `CHANGELOG.md` to the version and its date, and start a new, empty `Unreleased` section above it.
 
-2. Tag the release and push the tag:
+2. Tag the release with an annotated tag and push the tag:
 
    ```bash
-   git tag vX.Y.Z
+   git tag -a vX.Y.Z -m "tamed X.Y.Z"
    git push origin vX.Y.Z
    ```
 
