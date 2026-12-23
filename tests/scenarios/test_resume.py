@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code
+from tests.support import agent, claude_code, plugin
 from tests.support.agent import WINDOW, FakeAgent
 from tests.support.tmux import TmuxServer
 
@@ -21,6 +21,12 @@ class Resume:
     after_prompt: str
     after_stop: str
     after_subagent_prompt: str
+
+
+@dataclass(frozen=True)
+class TakenOver:
+    before_the_title: str
+    after_the_title: str
 
 
 def start(fake: FakeAgent, session: str) -> str:
@@ -62,3 +68,25 @@ class TestResume:
 
     def test_should_keep_the_prompted_session_when_a_subagent_submits_a_prompt(self, resume: Resume) -> None:
         assert_that(resume.after_subagent_prompt).is_equal_to(claude_code.resume_command(PROMPTED_SESSION))
+
+
+class TestTitleAfterAHostAgentHasGone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def taken_over(cls, server: TmuxServer) -> TakenOver:
+        fake = agent.start_in_shell(server, WINDOW)
+        start(fake, STARTED_SESSION)
+        fake.exit()
+        server.wait_until(lambda: fake.option("@agent_waiting") == "", agent.WAIT_TIMEOUT)
+        before = fake.option(RESUME_OPTION)
+        plugin.signal_by_title(server, fake.pane, "working")
+        fake.wait_for_option("@agent_working")
+        return TakenOver(before, fake.option(RESUME_OPTION))
+
+    def test_should_keep_the_host_conversation_when_no_title_has_signalled(self, taken_over: TakenOver) -> None:
+        assert_that(taken_over.before_the_title).is_equal_to(claude_code.resume_command(STARTED_SESSION))
+
+    def test_should_drop_the_host_conversation_when_a_title_marks_the_pane_after_its_agent_has_gone(
+        self, taken_over: TakenOver
+    ) -> None:
+        assert_that(taken_over.after_the_title).is_empty()
