@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A `waiting` or `working` title now drops the pane's `@agent_resume`. An agent in a container marks its pane through titles, which carry no session id, so when an agent had run on the host in the same pane before, the pane was marked again beside the host agent's old conversation, and a tool that resumes the marked panes, as the README describes, started that conversation, or failed to, in place of the container's. `@agent_resume` still stays on the pane after its agent has gone, until such a title arrives, and an agent on the host that runs its hooks through `tamed-claude` keeps it as before
+
 ## [0.2.0] - 2026-12-22
 
 ### Changed

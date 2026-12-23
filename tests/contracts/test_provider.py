@@ -22,6 +22,8 @@ WAITING_STATE = "(waiting 0m)"
 WORKING_STATE = "(working 0m)"
 SESSION_LINE = f"{tmux.SESSION}: 2 windows (attached) {WAITING_STATE}"
 BACK_TO_BACK_PANES = 10
+RESUME_OPTION = "@agent_resume"
+HOST_CONVERSATION = "claude 11111111-1111-4111-8111-111111111111"
 TITLE_CHANGES_PER_SIGNAL = 2
 SIGNAL_COMMANDS = ("waiting", "working", "clear")
 
@@ -64,6 +66,7 @@ class PaneState:
     waiting: str
     working: str
     label: str
+    resume: str
     marks: tuple[str, ...]
     title: str
 
@@ -73,6 +76,7 @@ class PaneState:
             server.display("#{@agent_waiting}", pane),
             server.display("#{@agent_working}", pane),
             server.display("#{@agent_label}", pane),
+            server.display(f"#{{{RESUME_OPTION}}}", pane),
             marks(server, pane),
             server.display("#{pane_title}", pane),
         )
@@ -83,6 +87,10 @@ class TitleSignals:
     server: TmuxServer
     pane: str
     title_format: str
+
+    def send_after_a_host_agent(self, signal: str, settled: Callable[[], bool]) -> PaneState:
+        self.server.tmux("set-option", "-p", "-t", self.pane, RESUME_OPTION, HOST_CONVERSATION)
+        return self.send(signal, settled)
 
     def send(self, signal: str, settled: Callable[[], bool]) -> PaneState:
         self.server.tmux("send-keys", "-t", self.pane, title_command(self.title_format, signal), "Enter")
@@ -102,8 +110,10 @@ def exercise_title_protocol(server: TmuxServer, title_format: str) -> TitleProto
     pane = agent.new_shell_window(server, "typed")
     title_before = server.display("#{pane_title}", pane)
     signals = TitleSignals(server, pane, title_format)
-    after_waiting = signals.send(f"waiting {SIGNALLED_LABEL}", lambda: marked(server, pane, "@agent_waiting"))
-    after_working = signals.send("working", lambda: marked(server, pane, "@agent_working"))
+    after_waiting = signals.send_after_a_host_agent(
+        f"waiting {SIGNALLED_LABEL}", lambda: marked(server, pane, "@agent_waiting")
+    )
+    after_working = signals.send_after_a_host_agent("working", lambda: marked(server, pane, "@agent_working"))
     after_clear = signals.send("clear", lambda: marks(server, pane) == ())
     return TitleProtocol(title_before, after_waiting, after_working, after_clear)
 
@@ -126,6 +136,12 @@ class TitleProtocolBehaviour:
 
     def test_should_restore_the_pane_title_when_the_title_signals_working(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_working.title).is_equal_to(protocol.title_before)
+
+    def test_should_drop_the_host_conversation_when_the_title_signals_waiting(self, protocol: TitleProtocol) -> None:
+        assert_that(protocol.after_waiting.resume).is_empty()
+
+    def test_should_drop_the_host_conversation_when_the_title_signals_working(self, protocol: TitleProtocol) -> None:
+        assert_that(protocol.after_working.resume).is_empty()
 
     def test_should_forget_every_mark_when_the_title_signals_clear(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_clear.marks).is_empty()

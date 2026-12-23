@@ -1,6 +1,5 @@
 import os
 import re
-import shlex
 import signal
 from dataclasses import dataclass
 
@@ -30,7 +29,6 @@ FULL_INTERVAL = 0.2
 OTHER_SESSION = "other"
 HOOK_TIMEOUT = 3.0
 LINES_AFTER_HOOK = 7
-TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
 SIGNALLED_WINDOWS = ("signalled", "next")
 
 
@@ -296,10 +294,6 @@ def accepted(terminal: str) -> int:
         os.close(descriptor)
 
 
-def signal_by_title(server: TmuxServer, pane: str, signal: str) -> None:
-    server.tmux("send-keys", "-t", pane, f"printf '{TITLE_SIGNAL}' {shlex.quote(signal)}", "Enter")
-
-
 def stall_and_stop(server: TmuxServer, screen: Screen, fake: FakeAgent) -> StalledTerminal:
     signalled, following = (agent.new_shell_window(server, name) for name in SIGNALLED_WINDOWS)
     server.tmux("new-session", "-d", "-s", OTHER_SESSION)
@@ -312,8 +306,8 @@ def stall_and_stop(server: TmuxServer, screen: Screen, fake: FakeAgent) -> Stall
         fake.print(LINES_AFTER_HOOK)
         hook_finished = server.wait_until(lambda: fake.shows(f"line {LINES_AFTER_HOOK}"), HOOK_TIMEOUT)
         other_screen = other.wait_for_text(MESSAGE, HOOK_TIMEOUT)
-        signal_by_title(server, signalled, f"waiting {LABEL}")
-        signal_by_title(server, following, "working")
+        plugin.signal_by_title(server, signalled, f"waiting {LABEL}")
+        plugin.signal_by_title(server, following, "working")
         applied = server.wait_until(lambda: server.display("#{@agent_working}", following) != "", HOOK_TIMEOUT)
     finally:
         os.kill(terminal, signal.SIGCONT)

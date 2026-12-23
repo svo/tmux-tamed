@@ -226,7 +226,7 @@ Choose a pattern the agent shows only while it works and hides while it asks, an
 
 ### The Title Protocol
 
-A process that cannot run tamed's commands, such as an agent inside a container, can set its pane's title instead. A title of `tamed waiting <label>`, `tamed working` or `tamed clear` runs that command for the pane; the label is letters, digits and spaces. The old prefix works the same, as `tmux-agent-status waiting <label>`, `tmux-agent-status working` and `tmux-agent-status clear`, and stays accepted with no end date.
+A process that cannot run tamed's commands, such as an agent inside a container, can set its pane's title instead. A title of `tamed waiting <label>`, `tamed working` or `tamed clear` runs that command for the pane; the label is letters, digits and spaces. The old prefix works the same, as `tmux-agent-status waiting <label>`, `tmux-agent-status working` and `tmux-agent-status clear`, and stays accepted with no end date. A `waiting` or `working` title also drops the pane's `@agent_resume`, which an agent that ran on the host earlier may have left.
 
 Saving the title before and restoring it afterwards gives the pane its own title back:
 
@@ -247,7 +247,7 @@ Read them with `tmux display-message -p -t <pane> '#{@agent_waiting}'`.
 | `@agent_command` | The pane's command when it was marked; a shell in front instead means the agent has gone |
 | `@agent_asking` | `<token> <depth> <pattern>` while the watcher of `asking` runs |
 | `@agent_suspended` | `<pid> <working\|waiting> <since> [label]` while the agent is stopped with Ctrl-Z |
-| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation. It stays on the pane after the agent has gone, so a tool that should resume only the agents still running checks `@agent_waiting`, `@agent_working` or `@agent_suspended` as well |
+| `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation. It stays on the pane after the agent has gone, so a tool that should resume only the agents still running checks `@agent_waiting`, `@agent_working` or `@agent_suspended` as well. A `waiting` or `working` title drops it, since the agent that sends titles is another one, such as an agent in a container, whose conversation this is not |
 
 ### Formats
 

@@ -11,6 +11,7 @@ from tests.support.tmux import SESSION, TmuxServer
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_FOLDER = "scripts"
 SHARE_FOLDER = "share"
+TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
 
 
 def script_path(name: str) -> Path:
@@ -136,6 +137,10 @@ def run_together(server: TmuxServer, copies: int, *arguments: str, pane: str | N
     job = ("run-shell", "-b", shell_command(server, arguments, pane))
     sequence = [word for _ in range(copies) for word in (*job, ";")]
     server.tmux(*sequence[:-1])
+
+
+def signal_by_title(server: TmuxServer, pane: str, signal: str) -> None:
+    server.tmux("send-keys", "-t", pane, f"printf '{TITLE_SIGNAL}' {shlex.quote(signal)}", "Enter")
 
 
 def title_hook_fires(server: TmuxServer) -> int:
