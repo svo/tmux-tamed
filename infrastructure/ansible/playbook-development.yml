@@ -68,6 +68,8 @@
     - jq
     - yq
     - shfmt
+    - fzf
+    - ripgrep
     - tmux
 
   post_tasks:

@@ -1,0 +1,9 @@
+- name: Install ripgrep text search
+  ansible.builtin.apt:
+    pkg: ripgrep
+  become: true
+
+- name: Verify ripgrep installation
+  ansible.builtin.command:
+    cmd: rg --version
+  changed_when: false

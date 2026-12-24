@@ -1,0 +1,29 @@
+- name: Install ca-certificates for downloads over https
+  ansible.builtin.apt:
+    pkg: ca-certificates
+  become: true
+
+- name: Download the fzf fuzzy finder
+  ansible.builtin.get_url:
+    url: "{{ fzf_url }}"
+    dest: "{{ fzf_archive }}"
+    checksum: "{{ fzf_checksums[fzf_architecture] }}"
+    mode: '0644'
+
+- name: Install the fzf fuzzy finder
+  ansible.builtin.unarchive:
+    src: "{{ fzf_archive }}"
+    dest: "{{ fzf_folder }}"
+    remote_src: true
+    mode: '0755'
+  become: true
+
+- name: Remove the fzf download
+  ansible.builtin.file:
+    path: "{{ fzf_archive }}"
+    state: absent
+
+- name: Verify fzf installation
+  ansible.builtin.command:
+    cmd: "{{ fzf_folder }}/fzf --version"
+  changed_when: false
