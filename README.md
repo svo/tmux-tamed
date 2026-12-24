@@ -97,7 +97,7 @@ The other way round, an install through the plugin's folder cannot tell which li
 | `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
 | `SessionEnd` | | `clear` |
 
-Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume`. In three cases it runs something other than the hook's command:
+Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume` and drops `@agent_remote_resume`. In three cases it runs something other than the hook's command:
 
 - A turn that ends while a background subagent or workflow is running, a `Stop` whose `background_tasks` lists one with the status `running`, runs `working` instead of `waiting`, unless an agent of the session still has a request open (see below). Claude Code starts a turn of its own once the work reports, and the bell rings when that turn ends. A turn that ends with only background shells or monitors running still marks the pane waiting, since they may be servers or watchers that never end
 - `PostToolBatch` runs `working` only when no other agent of the session, the main agent or a subagent, whose input names an `agent_id`, still has a question or a permission request open. So a background subagent's tools do not end a request the main agent is waiting on, answering the main agent's question does not hide a subagent's request, and a subagent whose own request you approved is seen working again once its tools have run. `tamed-claude` keeps the agents with a request open in the pane option `@tamed_claude_askers`: an agent is added by its `PreToolUse` or `PermissionRequest`, removed by its own `PostToolBatch`, or the main agent's `Stop`, and the list is emptied by a new prompt and when a session starts or ends
@@ -234,6 +234,12 @@ Saving the title before and restoring it afterwards gives the pane its own title
 printf '\033[22;2t\033]2;tamed waiting %s\033\\\033[23;2t' 'Container Agent'
 ```
 
+A title of `tamed resume <agent> <id>` records the conversation such an agent holds in `@agent_remote_resume`, so that other tools can resume it where the agent runs. It marks nothing and drops `@agent_resume`, since that conversation is not on the host. The agent's name is lower-case letters, digits and dashes and starts with a letter; the id is letters, digits, `-` and `_` and starts with a letter or a digit; the whole title is at most 160 characters. tamed ignores any other, because a tool puts the id into a command and a title can come from any machine the pane shows. The old prefix has no such title. Send it before `tamed working` at each prompt, and after `tamed clear` when a session starts, since `clear` drops the conversation:
+
+```bash
+printf '\033[22;2t\033]2;tamed resume claude %s\033\\\033[23;2t' "$session_id"
+```
+
 ### Pane Options
 
 Read them with `tmux display-message -p -t <pane> '#{@agent_waiting}'`.
@@ -248,6 +254,7 @@ Read them with `tmux display-message -p -t <pane> '#{@agent_waiting}'`.
 | `@agent_asking` | `<token> <depth> <pattern>` while the watcher of `asking` runs |
 | `@agent_suspended` | `<pid> <working\|waiting> <since> [label]` while the agent is stopped with Ctrl-Z |
 | `@agent_resume` | `claude <session id>`, written by the Claude Code adapter, so that other tools can resume the conversation. It stays on the pane after the agent has gone, so a tool that should resume only the agents still running checks `@agent_waiting`, `@agent_working` or `@agent_suspended` as well. A `waiting` or `working` title drops it, since the agent that sends titles is another one, such as an agent in a container, whose conversation this is not |
+| `@agent_remote_resume` | `<agent> <id>`, such as `claude <session id>`, from a `tamed resume` title: the conversation of an agent that does not run on the host, such as one in a container. Resume it there, not on the host. It stays after the agent has gone, as `@agent_resume` does, until a `clear` title, or until Claude Code starts or gets a prompt on the host in that pane. At most one of the two is set |
 
 ### Formats
 

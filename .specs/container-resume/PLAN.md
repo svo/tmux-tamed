@@ -29,7 +29,7 @@ Within the hook the option changes come before the `run-shell` of the same title
 - `TitleProtocolBehaviour`, which runs once per prefix: the pane has `@agent_resume` set before `waiting` and again before `working`; each drops it. `@agent_remote_resume` is set before `waiting`, survives `waiting` and `working`, and goes at `clear`. `marks` lists every `@agent_` option, so the existing check that `clear` leaves none covers the new option too
 - `TestResumeTitle`: the title's exact bytes record the conversation, drop `@agent_resume`, leave the marks as they were, give the pane its title back and leave another pane alone
 - `TestResumeThenWorkingSentBackToBack`: every pane is working and holds the conversation. It uses `signal_back_to_back`
-- `TestRejectedResumeTitles`: one pane per rejected title (no id, a leading dash, `;`, a space and third word, an upper-case agent name, over 160 characters), each followed by a `working` signal so the fixture knows that the title was handled; no pane has `@agent_remote_resume`
+- `TestCheckedResumeTitles`: the longest id that passes, the old prefix, and one pane per rejected title (no id, a leading dash, `;`, a space and third word, an upper-case agent name, over 160 characters), each followed by a `working` signal so the fixture knows that the title was handled; no pane has `@agent_remote_resume`
 - The container script in this repository contains the `printf` of the new title, next to the present test for the old one
 
 ### Core command (`scripts/tamed`)
@@ -66,9 +66,9 @@ As in the spec's table: a new title that an earlier tamed ignores, a new option 
 
 1. [x] specification and plan
 2. [x] stale host conversation: failing tests in `TitleProtocolBehaviour` and `TestTitleAfterAHostAgentHasGone`, then part 2 of the hook, with its documentation
-3. [ ] the new title: failing `TestResumeTitle`, `TestResumeThenWorkingSentBackToBack`, `TestRejectedResumeTitles` and `TestRemoteResumeWhenTheAgentHasGone`, then parts 1 and 3 of the hook, with the README row the documentation check asks for
-4. [ ] adapter: failing `TestHostAgentAfterARemoteOne`, then the wrapper
-5. [ ] the image's script: failing contract test, then the script
+3. [x] the new title: failing `TestResumeTitle`, `TestResumeThenWorkingSentBackToBack`, `TestCheckedResumeTitles` and `TestRemoteResumeWhenTheAgentHasGone`, then parts 1 and 3 of the hook, with the README row the documentation check asks for
+4. [x] adapter: failing `TestHostAgentAfterARemoteOne`, then the wrapper
+5. [x] the image's script: failing contract test, then the script
 6. [ ] `./test.sh` passes, and `bin/test` on macOS, run at the same time; a live check with Claude Code on the host after a container in the same pane, and with a rebuilt container
 
 Task 2 can be released by itself; it needs no change to any image.

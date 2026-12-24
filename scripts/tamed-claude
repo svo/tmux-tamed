@@ -143,7 +143,8 @@ EOF
 case $event in
 SessionStart | UserPromptSubmit)
     [ -z "$session" ] || [ -n "$subagent" ] ||
-        tmux set-option -p -t "$TMUX_PANE" @agent_resume "claude $session"
+        tmux set-option -p -t "$TMUX_PANE" @agent_resume "claude $session" \; \
+            set-option -p -u -t "$TMUX_PANE" @agent_remote_resume
     ;;
 esac
 

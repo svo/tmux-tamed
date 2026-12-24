@@ -24,6 +24,20 @@ SESSION_LINE = f"{tmux.SESSION}: 2 windows (attached) {WAITING_STATE}"
 BACK_TO_BACK_PANES = 10
 RESUME_OPTION = "@agent_resume"
 HOST_CONVERSATION = "claude 11111111-1111-4111-8111-111111111111"
+REMOTE_RESUME_OPTION = "@agent_remote_resume"
+REMOTE_CONVERSATION = "claude 22222222-2222-4222-8222-222222222222"
+RESUME_SIGNAL = f"resume {REMOTE_CONVERSATION}"
+LONGEST_ID = "a" * 140
+REJECTED_RESUME_SIGNALS = (
+    "resume claude",
+    "resume claude --help",
+    "resume claude a;b",
+    "resume claude #{pane_id}",
+    "resume claude first second",
+    "resume Claude first",
+    "resume 1claude first",
+    f"resume claude {LONGEST_ID}a",
+)
 TITLE_CHANGES_PER_SIGNAL = 2
 SIGNAL_COMMANDS = ("waiting", "working", "clear")
 
@@ -67,6 +81,7 @@ class PaneState:
     working: str
     label: str
     resume: str
+    remote_resume: str
     marks: tuple[str, ...]
     title: str
 
@@ -77,6 +92,7 @@ class PaneState:
             server.display("#{@agent_working}", pane),
             server.display("#{@agent_label}", pane),
             server.display(f"#{{{RESUME_OPTION}}}", pane),
+            server.display(f"#{{{REMOTE_RESUME_OPTION}}}", pane),
             marks(server, pane),
             server.display("#{pane_title}", pane),
         )
@@ -110,6 +126,7 @@ def exercise_title_protocol(server: TmuxServer, title_format: str) -> TitleProto
     pane = agent.new_shell_window(server, "typed")
     title_before = server.display("#{pane_title}", pane)
     signals = TitleSignals(server, pane, title_format)
+    server.tmux("set-option", "-p", "-t", pane, REMOTE_RESUME_OPTION, REMOTE_CONVERSATION)
     after_waiting = signals.send_after_a_host_agent(
         f"waiting {SIGNALLED_LABEL}", lambda: marked(server, pane, "@agent_waiting")
     )
@@ -143,6 +160,12 @@ class TitleProtocolBehaviour:
     def test_should_drop_the_host_conversation_when_the_title_signals_working(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_working.resume).is_empty()
 
+    def test_should_keep_the_remote_conversation_when_the_title_signals_waiting(self, protocol: TitleProtocol) -> None:
+        assert_that(protocol.after_waiting.remote_resume).is_equal_to(REMOTE_CONVERSATION)
+
+    def test_should_keep_the_remote_conversation_when_the_title_signals_working(self, protocol: TitleProtocol) -> None:
+        assert_that(protocol.after_working.remote_resume).is_equal_to(REMOTE_CONVERSATION)
+
     def test_should_forget_every_mark_when_the_title_signals_clear(self, protocol: TitleProtocol) -> None:
         assert_that(protocol.after_clear.marks).is_empty()
 
@@ -173,12 +196,97 @@ class TestOldTitleProtocol(TitleProtocolBehaviour):
     ) -> None:
         assert_that(consumer_script).contains(f"printf '{OLD_TITLE_FORMAT}'")
 
+    def test_should_type_the_bytes_the_consumer_script_writes_when_the_resume_title_is_exercised(
+        self, consumer_script: str
+    ) -> None:
+        assert_that(consumer_script).contains(f"printf '{TAMED_TITLE_FORMAT}'".replace("%s", "resume claude %s"))
+
+
+@dataclass(frozen=True)
+class RecordedConversation:
+    title_before: str
+    working_before: str
+    pane: PaneState
+    other_pane: PaneState
+
+
+class TestResumeTitle:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def recorded(cls, server: TmuxServer) -> RecordedConversation:
+        pane, other_pane = (agent.new_shell_window(server, name) for name in ("typed", "other"))
+        title_before = server.display("#{pane_title}", pane)
+        signals = TitleSignals(server, pane, TAMED_TITLE_FORMAT)
+        working = signals.send("working", lambda: marked(server, pane, "@agent_working")).working
+        after = signals.send_after_a_host_agent(RESUME_SIGNAL, lambda: marked(server, pane, REMOTE_RESUME_OPTION))
+        return RecordedConversation(title_before, working, after, PaneState.read(server, other_pane))
+
+    def test_should_record_the_conversation_when_the_title_signals_resume(self, recorded: RecordedConversation) -> None:
+        assert_that(recorded.pane.remote_resume).is_equal_to(REMOTE_CONVERSATION)
+
+    def test_should_drop_the_host_conversation_when_the_title_signals_resume(
+        self, recorded: RecordedConversation
+    ) -> None:
+        assert_that(recorded.pane.resume).is_empty()
+
+    def test_should_keep_the_working_time_when_the_title_signals_resume(self, recorded: RecordedConversation) -> None:
+        assert_that(recorded.pane.working).is_equal_to(recorded.working_before)
+
+    def test_should_restore_the_pane_title_when_the_title_signals_resume(self, recorded: RecordedConversation) -> None:
+        assert_that(recorded.pane.title).is_equal_to(recorded.title_before)
+
+    def test_should_leave_another_pane_alone_when_the_title_signals_resume(
+        self, recorded: RecordedConversation
+    ) -> None:
+        assert_that(recorded.other_pane.marks).is_empty()
+
+
+@dataclass(frozen=True)
+class CheckedConversations:
+    longest: str
+    rejected: tuple[str, ...]
+    old_prefix: str
+
+
+def conversation_after(server: TmuxServer, title_format: str, signal: str) -> str:
+    pane = agent.new_shell_window(server, "typed")
+    typed = back_to_back(title_format, (signal, "working"))
+    server.tmux("send-keys", "-t", pane, typed, "Enter")
+    if not server.wait_until(lambda: marked(server, pane, "@agent_working"), MARK_TIMEOUT):
+        raise TimeoutError(f"the title after {signal} did not mark pane {pane} within {MARK_TIMEOUT} seconds")
+    return server.display(f"#{{{REMOTE_RESUME_OPTION}}}", pane)
+
+
+class TestCheckedResumeTitles:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def checked(cls, server: TmuxServer) -> CheckedConversations:
+        return CheckedConversations(
+            conversation_after(server, TAMED_TITLE_FORMAT, f"resume claude {LONGEST_ID}"),
+            tuple(conversation_after(server, TAMED_TITLE_FORMAT, signal) for signal in REJECTED_RESUME_SIGNALS),
+            conversation_after(server, OLD_TITLE_FORMAT, RESUME_SIGNAL),
+        )
+
+    def test_should_record_the_conversation_when_the_title_has_the_longest_id(
+        self, checked: CheckedConversations
+    ) -> None:
+        assert_that(checked.longest).is_equal_to(f"claude {LONGEST_ID}")
+
+    def test_should_record_no_conversation_when_the_title_is_malformed(self, checked: CheckedConversations) -> None:
+        assert_that("".join(checked.rejected)).is_empty()
+
+    def test_should_record_no_conversation_when_the_old_prefix_signals_resume(
+        self, checked: CheckedConversations
+    ) -> None:
+        assert_that(checked.old_prefix).is_empty()
+
 
 @dataclass(frozen=True)
 class BackToBackSignals:
     panes: tuple[str, ...]
     working: tuple[str, ...]
     waiting: tuple[str, ...]
+    remote: tuple[str, ...]
     marked: tuple[str, ...]
 
     @classmethod
@@ -187,6 +295,7 @@ class BackToBackSignals:
             panes,
             panes_marked(server, panes, "@agent_working"),
             panes_marked(server, panes, "@agent_waiting"),
+            panes_marked(server, panes, REMOTE_RESUME_OPTION),
             panes_with_marks(server, panes),
         )
 
@@ -219,6 +328,23 @@ class TestWaitingThenWorkingSentBackToBack:
         self, signals: BackToBackSignals
     ) -> None:
         assert_that(signals.waiting).is_empty()
+
+
+class TestResumeThenWorkingSentBackToBack:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def signals(cls, server: TmuxServer) -> BackToBackSignals:
+        return signal_back_to_back(server, (RESUME_SIGNAL, "working"))
+
+    def test_should_mark_every_pane_working_when_each_pane_signals_resume_then_working_back_to_back(
+        self, signals: BackToBackSignals
+    ) -> None:
+        assert_that(signals.working).is_equal_to(signals.panes)
+
+    def test_should_record_every_conversation_when_each_pane_signals_resume_then_working_back_to_back(
+        self, signals: BackToBackSignals
+    ) -> None:
+        assert_that(signals.remote).is_equal_to(signals.panes)
 
 
 class TestWorkingThenClearSentBackToBack:
