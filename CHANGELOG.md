@@ -6,9 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
 ### Added
 
 - A pane title of `tamed resume <agent> <id>` records the conversation of an agent that does not run on the host, such as one in a container, in the new pane option `@agent_remote_resume`, so that a tool that restores a workspace can resume it where it runs. The id has an option of its own because tools written for `@agent_resume` would resume it on the host. An earlier tamed ignores the title, so a container can send it to any version, and the titles that exist do not change
+
+### Deprecated
+
+- The command names `tmux-agent-status` and `tmux-agent-status-claude` still work through links in this release, although 0.2.0 said they would go after it. Nothing in this release changes them
 
 ### Fixed
 
@@ -85,6 +91,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
 - A label or an `asking` pattern that ends in `;` keeps the `;`, when the pane is marked and when a suspended agent is resumed; tmux read it as the end of its command and dropped it, so messages showed the label without it and the watcher looked for the pattern without it. The sessions menu opens when it lists a session whose name ends in `;` and that has neither a client nor an agent, so that nothing follows the name; before, nothing opened and no error showed
 
-[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/svo/tmux-tamed/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/svo/tmux-tamed/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/svo/tmux-tamed/releases/tag/v0.1.0
