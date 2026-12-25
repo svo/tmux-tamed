@@ -26,6 +26,7 @@ STOPPED_CLOCK = 1_000_000_000
 FILE_LINE = "3"
 WIKILINK_NOTE = "Plans"
 NOTHING = "Nothing to follow under the cursor"
+NO_NOTE = "No note to open"
 GIT = shutil.which("git") or "git"
 
 
@@ -65,6 +66,14 @@ def git_subjects(folder: Path) -> list[str]:
 def window_paths(server: TmuxServer) -> list[str]:
     listed = server.tmux("list-windows", "-F", "#{pane_current_path}")
     return [resolved(path) for path in listed.splitlines()]
+
+
+def follow_selection(server: TmuxServer, screen: Screen, text: str) -> int:
+    selection = shlex.join(
+        [str(plugin.tool_path("follow")), "selection", screen.client, screen.shown_pane, str(server.work)]
+    )
+    command = f"{shlex.join(['printf', '%s', text])} | {selection}"
+    return server.run("run-shell", command, check=False).returncode
 
 
 @dataclass(frozen=True)
@@ -148,6 +157,32 @@ class TestFollowAWikilink:
 
     def test_should_commit_the_new_note_when_follow_cursor_has_opened_a_wikilink(self, wikilink: Wikilink) -> None:
         assert_that(wikilink.commits).is_equal_to([f"Add {WIKILINK_NOTE}.md"])
+
+
+@dataclass(frozen=True)
+class Unchanged:
+    messages: str
+    status: int
+
+
+class TestFollowANoteLeftUnchanged:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def unchanged(cls, server: TmuxServer, screen: Screen) -> Unchanged:
+        notes = server.work / "notes"
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] again")
+        status = follow_selection(server, screen, str(notes / f"{WIKILINK_NOTE}.md"))
+        return Unchanged(server.tmux("show-messages"), status)
+
+    def test_should_say_nothing_when_follow_selection_opens_the_note_of_a_wikilink_again(
+        self, unchanged: Unchanged
+    ) -> None:
+        assert_that(unchanged.messages).does_not_contain(NO_NOTE)
+
+    def test_should_succeed_when_follow_selection_opens_a_note_left_unchanged(self, unchanged: Unchanged) -> None:
+        assert_that(unchanged.status).is_equal_to(0)
 
 
 @pytest.mark.server_settings(VI_KEYS)

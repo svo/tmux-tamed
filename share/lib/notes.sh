@@ -40,6 +40,7 @@ record() {
     git -C "$history" add -A -- . ':(exclude).*' ':(exclude)*/.*' &&
         ! git -C "$history" diff --cached --quiet &&
         git -C "$history" "$@" commit -q -m "$message"
+    return 0
 }
 
 recorded() {

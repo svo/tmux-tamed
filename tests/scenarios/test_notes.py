@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from assertpy import assert_that
 
+from tests.support import plugin
 from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
@@ -153,6 +155,19 @@ class TestDailyNoteWithoutHistory:
 
     def test_should_keep_no_history_when_tamed_notes_history_is_off(self, history: bool) -> None:
         assert_that(history).is_false()
+
+
+class TestDailyNoteOpenedAgainUnchanged:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def status(cls, server: TmuxServer, screen: Screen) -> int:
+        use_notes(server, server.work / "notes")
+        command = shlex.join([str(plugin.tool_path("notes")), "daily", screen.client])
+        server.run("run-shell", command, check=False)
+        return server.run("run-shell", command, check=False).returncode
+
+    def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, status: int) -> None:
+        assert_that(status).is_equal_to(0)
 
 
 @dataclass(frozen=True)
