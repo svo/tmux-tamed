@@ -20,6 +20,7 @@ LOOKS_WITHOUT_ACTING = 3.5
 WATCHER_START = 3.0
 TURNED_ON = "set -g @tamed_macos on"
 TURNED_OFF = "set -g @tamed_macos off"
+SETUP_WATCHER = MACOS_STUBS / "tmux-documents-access"
 LONG_MESSAGES = "set -g display-time 10000"
 APPLICATION = "com.apple.Terminal"
 RESET = ["reset", "SystemPolicyDocumentsFolder", APPLICATION]
@@ -40,6 +41,16 @@ def watcher(server: TmuxServer) -> str:
 def watcher_after_start(server: TmuxServer) -> str:
     server.wait_until(lambda: watcher(server) != "", WATCHER_START)
     return watcher(server)
+
+
+def setup_watcher(server: TmuxServer) -> str:
+    return server.tmux("show-options", "-gqv", "@documents_access_watch")
+
+
+def start_setup_watcher(server: TmuxServer) -> str:
+    server.tmux("run-shell", "-b", shlex.join([str(SETUP_WATCHER), "watch", str(INTERVAL)]))
+    server.wait_until(lambda: setup_watcher(server) != "", WAIT_TIMEOUT)
+    return setup_watcher(server)
 
 
 def start_quick_watcher(server: TmuxServer) -> str:
@@ -210,6 +221,82 @@ class TestMacosWithTheSuitesSettings:
 
     def test_should_start_no_watcher_when_a_server_keeps_the_suites_settings(self, started: str) -> None:
         assert_that(started).is_empty()
+
+
+@dataclass(frozen=True)
+class Stopped:
+    ended: bool
+    option: str
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestMacosTurnedOffWhileItWatches:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer) -> Stopped:
+        earlier = start_quick_watcher(server)
+        server.tmux("set-option", "-g", "@tamed_macos", "off")
+        plugin.load(server)
+        ended = server.wait_until(lambda: not running(earlier), WAIT_TIMEOUT)
+        return Stopped(ended, server.tmux("show-options", "-gq", "@tamed_macos_watch"))
+
+    def test_should_end_the_watcher_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, stopped: Stopped
+    ) -> None:
+        assert_that(stopped.ended).is_true()
+
+    def test_should_unset_tamed_macos_watch_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, stopped: Stopped
+    ) -> None:
+        assert_that(stopped.option).is_empty()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestSetupsDocumentsWatcherWhenTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer) -> Stopped:
+        earlier = start_setup_watcher(server)
+        plugin.load(server)
+        ended = server.wait_until(lambda: not running(earlier), WAIT_TIMEOUT)
+        return Stopped(ended, server.tmux("show-options", "-gq", "@documents_access_watch"))
+
+    def test_should_end_the_setups_watcher_when_tamed_macos_load_finds_it_running(self, stopped: Stopped) -> None:
+        assert_that(stopped.ended).is_true()
+
+    def test_should_unset_documents_access_watch_when_tamed_macos_load_finds_it_set(self, stopped: Stopped) -> None:
+        assert_that(stopped.option).is_empty()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestSetupsDocumentsWatcherStartedAfterTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ended(cls, server: TmuxServer) -> bool:
+        later = start_setup_watcher(server)
+        start_quick_watcher(server)
+        return server.wait_until(lambda: not running(later), WAIT_TIMEOUT)
+
+    def test_should_end_the_setups_watcher_when_tamed_macos_watch_takes_its_first_look(self, ended: bool) -> None:
+        assert_that(ended).is_true()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_OFF)
+class TestSetupsDocumentsWatcherWithTamedMacosOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> bool:
+        earlier = start_setup_watcher(server)
+        plugin.load(server)
+        time.sleep(LOOKS_WITHOUT_ACTING)
+        return running(earlier)
+
+    def test_should_keep_the_setups_watcher_when_tamed_macos_is_off(self, kept: bool) -> None:
+        assert_that(kept).is_true()
 
 
 @dataclass(frozen=True)

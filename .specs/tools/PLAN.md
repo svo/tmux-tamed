@@ -109,6 +109,7 @@ The contract only grows: new commands, new options and the adapters' optional `r
 - Keys bound to the helpers' commands are taken over by the tools, and the workspace hooks replace the helper's at index 43
 - `load` of bookmarks copies every pane's `@bookmark` to `@tamed_bookmark` and unsets `@bookmark`, once, in one `tmux` call per pane that has one; a saved workspace's bookmark column restores as `@tamed_bookmark`
 - notes commit to a repository marked by `tamed-notes.commit` or by the helper's `tmux-notes.commit`
+- `tamed-macos load`, with the tool on, and its watcher's first look unset the helper's `@documents_access_watch` when it is set, so that the helper's watcher ends at its next look and tamed's replaces it
 - workspaces read the files the helper wrote, with or without #10's column for a remote conversation, under the same header, and keep writing that header
 - A `CHANGELOG.md` entry names each migration, and each has a scenario for the helper's form beside the tool's
 

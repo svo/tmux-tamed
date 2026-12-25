@@ -1,0 +1,7 @@
+#!/bin/sh
+
+[ "$1" = watch ] || exit 1
+tmux set-option -g @documents_access_watch "$$" || exit 0
+while sleep "${2:-30}"; do
+    [ "$(tmux show-options -gqv @documents_access_watch)" = "$$" ] || exit 0
+done
