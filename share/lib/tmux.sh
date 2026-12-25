@@ -57,6 +57,10 @@ bind_tool_key() {
     tmux bind-key -N "$note" -T "$table" "$(literal "$key")" "$@" 2>&1
 }
 
+tree_closer() {
+    printf "if -F -t %s '##{==:##{pane_mode},tree-mode}' 'send-keys -t %s q'\n" "$1" "$1"
+}
+
 tool_command() {
     printf '#{q;d:@tamed_command}/tamed-%s\n' "$1"
 }

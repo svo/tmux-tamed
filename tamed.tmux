@@ -12,7 +12,7 @@ long_name='#{window_name}'
 default_quiet=15
 status_width=120
 client_wait=60
-tools='palette search'
+tools='palette search switch bookmarks'
 
 server_version() {
     version=$(tmux display-message -p '#{version}')

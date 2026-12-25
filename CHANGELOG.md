@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - tamed loads tools, each a command of its own under `scripts/` that binds its own key, on unless its option is `off`. The first two come from a setup that installed them as separate scripts: a command palette on `prefix P` (`tamed-palette`, `@tamed_palette`, `@tamed_palette_key`), which lists the key bindings by their notes and runs the chosen one, and a pane search on `prefix F` (`tamed-search`, `@tamed_search`, `@tamed_search_key`), which searches the text of every pane with a preview and goes to the chosen line in copy mode. Both need `fzf` 0.60 or later and say so when it is missing. A tool never takes a key that something else holds, except a key bound to the script it replaces, so a setup that bound `tmux-palette` or `tmux-search` hands its key over when tamed loads. The tools share their tmux helpers through `share/lib/tmux.sh`
+- A switcher on `prefix O` (`tamed-switch`, `@tamed_switch`, `@tamed_switch_key`) lists the other sessions with their agents' states, and the projects under the folders `@tamed_project_roots` names, and switches to the chosen session or creates one for the project. `@tamed_project_roots` is empty by default, so it lists only sessions until it is set; the setup script it replaces looked in a fixed folder
+- Bookmarks (`tamed-bookmarks`, `@tamed_bookmarks`): `prefix B` (`@tamed_bookmarks_toggle_key`) bookmarks the active pane, or removes its bookmark, and `prefix b` (`@tamed_bookmarks_menu_key`) opens a menu of the bookmarked panes over the window tree. The bookmark is the pane option `@tamed_bookmark`, and the formats `@tamed_bookmark_pane_flag`, `@tamed_bookmark_window_flag` and `@tamed_bookmark_session_flag` show it as `★ `
+
+### Changed
+
+- `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix` default to the bookmark flags while the bookmarks are on, so the trees show bookmarks. A prefix you set stays, except one set to exactly the old `#{E:@bookmark_pane_flag}`, `#{E:@bookmark_window_flag}` or `#{E:@bookmark_session_flag}`, as the README advised in 0.2.0, which tamed replaces with its own flag; the bookmarks that the setup script `tmux-bookmark` kept in `@bookmark` move to `@tamed_bookmark` when tamed loads, so they keep their stars
 
 ## [0.3.0] - 2026-12-25
 

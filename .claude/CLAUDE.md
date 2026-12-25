@@ -186,9 +186,12 @@ Read when `tamed.tmux` runs, with the earlier behaviour as the defaults. `@tamed
 | `@tamed_trees` | on | Agent trees on `s` and `w` |
 | `@tamed_status` | on | Add tamed to `status-right` |
 | `@tamed_window_names` | on | Add tamed to window names |
-| `@tamed_palette`, `@tamed_search` | on | Load the tool; read by the tool's own `load` |
-| `@tamed_palette_key`, `@tamed_search_key` | `P`, `F` | Prefix key for the tool; empty binds no key |
-| `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix`, `@tamed_tree_session_prefix` | empty | Formats in front of each pane, window and session in the trees |
+| `@tamed_palette`, `@tamed_search`, `@tamed_switch`, `@tamed_bookmarks` | on | Load the tool; read by the tool's own `load` |
+| `@tamed_palette_key`, `@tamed_search_key`, `@tamed_switch_key`, `@tamed_bookmarks_toggle_key`, `@tamed_bookmarks_menu_key` | `P`, `F`, `O`, `B`, `b` | Prefix key for the tool; empty binds no key |
+| `@tamed_project_roots` | empty | Folders, separated by `:`, whose projects the switcher lists; `~/` is expanded by `expanded` in `share/lib/paths.sh` |
+| `@tamed_bookmark` | unset | A pane option, the bookmark's time; the options check finds it in the tool's source, so the README's option table lists it |
+| `@tamed_bookmark_pane_flag`, `@tamed_bookmark_window_flag`, `@tamed_bookmark_session_flag` | written by `tamed-bookmarks load` | Formats that show `★ ` for a bookmarked pane, and for its window and session |
+| `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix`, `@tamed_tree_session_prefix` | the bookmark flags, or empty with the bookmarks `off` | Formats in front of each pane, window and session in the trees. `tamed-bookmarks load` sets each that is unset or names exactly the helper's old flag, such as `#{E:@bookmark_pane_flag}`, and leaves any other |
 | `@tamed_command` | written by `tamed.tmux` | Read-only: the absolute path of `scripts/tamed` |
 | `@tamed_redraw` | written by tamed's hooks | Not meant to be set: always `1`, written to redraw every client (hard-won fact 22) |
 
@@ -236,8 +239,8 @@ Keep these documented in the README rather than working around them in the core:
 | `scripts/tamed-claude` | The Claude Code hook wrapper and its `install` command |
 | `share/tamed.conf` | The `@agent_*` formats and the hooks, sourced by `tamed.tmux` |
 | `share/claude-code-hooks.jq` | Merges tamed's hooks into Claude Code's `settings.json` |
-| `scripts/tamed-<tool>` | The tools, `palette` and `search`: one command each, with `load` and the actions its keys run |
-| `share/lib/*.sh` | Functions the tools share, `tmux.sh` first; a tool sources each by the literal path `${0%/*}/../share/lib/<module>.sh`, which `shellcheck -x` follows through `source-path=SCRIPTDIR` in `.shellcheckrc`. A module holds functions only and sources no other module |
+| `scripts/tamed-<tool>` | The tools, `palette`, `search`, `switch` and `bookmarks`: one command each, with `load` and the actions its keys run |
+| `share/lib/*.sh` | Functions the tools share, `tmux.sh` first; a tool sources each by the literal path `${0%/*}/../share/lib/<module>.sh`, which `shellcheck -x` follows through `source-path=SCRIPTDIR` in `.shellcheckrc`. A module holds functions only and sources no other module; it may call the functions of the modules its tools source before it, as `projects.sh` calls `setting` from `tmux.sh` and `expanded` from `paths.sh` |
 | `tests/` | pytest suite: scenarios, contracts, boundaries, coverage, the hook filter's properties; `tests/support/` holds the helpers, the fake agent and the stubs |
 | `bin/` | Development scripts: `test` (the one quality gate), `create-image`, `setup-image-requirements`, `run-local` |
 | `*.sh` | Run the development scripts in the builder image: `test.sh`, `build.sh`, `push.sh`, `create-latest.sh` |

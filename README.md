@@ -24,7 +24,7 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - `tmux`: 3.8 or later
 - macOS or Linux, with `/bin/sh`, `ps`, `sed`, `awk` and `date` as the system provides them
 - `jq`: 1.6 or later, for the Claude Code hooks
-- `fzf`: 0.60 or later, for the tools; without it a tool's key says `fzf is not installed`
+- `fzf`: 0.60 or later, for the palette, the pane search and the switcher; without it their keys say `fzf is not installed`
 
 ## Installation
 
@@ -126,9 +126,19 @@ set -g @tamed_trees off
 | `@tamed_palette_key` | `P` | Prefix key for the command palette; empty binds no key |
 | `@tamed_search` | `on` | `off` loads no pane search |
 | `@tamed_search_key` | `F` | Prefix key for the pane search; empty binds no key |
-| `@tamed_tree_pane_prefix` | empty | A format shown in front of every pane in the trees |
-| `@tamed_tree_window_prefix` | empty | A format shown in front of every window in the trees |
-| `@tamed_tree_session_prefix` | empty | A format shown in front of every session in the trees |
+| `@tamed_switch` | `on` | `off` loads no switcher |
+| `@tamed_switch_key` | `O` | Prefix key for the switcher; empty binds no key |
+| `@tamed_project_roots` | empty | Folders, separated by `:`, whose projects the switcher lists: each folder one or two levels below a root that holds a `.git`. A root may start with `~/`. Empty lists no projects, only sessions |
+| `@tamed_bookmarks` | `on` | `off` loads no bookmarks |
+| `@tamed_bookmarks_toggle_key` | `B` | Prefix key that bookmarks the active pane, or removes its bookmark; empty binds no key |
+| `@tamed_bookmarks_menu_key` | `b` | Prefix key for the bookmarks menu; empty binds no key |
+| `@tamed_bookmark` | unset | A pane option, not a global one: the time, in seconds since the epoch, when the pane was bookmarked; `prefix B` sets and unsets it |
+| `@tamed_bookmark_pane_flag` | set by tamed | A format that shows `★ ` for a bookmarked pane |
+| `@tamed_bookmark_window_flag` | set by tamed | A format that shows `★ ` for a window with a bookmarked pane |
+| `@tamed_bookmark_session_flag` | set by tamed | A format that shows `★ ` for a session with a bookmarked pane |
+| `@tamed_tree_pane_prefix` | `#{E:@tamed_bookmark_pane_flag}` | A format shown in front of every pane in the trees; empty when the bookmarks are `off` |
+| `@tamed_tree_window_prefix` | `#{E:@tamed_bookmark_window_flag}` | A format shown in front of every window in the trees; empty when the bookmarks are `off` |
+| `@tamed_tree_session_prefix` | `#{E:@tamed_bookmark_session_flag}` | A format shown in front of every session in the trees; empty when the bookmarks are `off` |
 | `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
 | `@tamed_redraw` | set by tamed | Not meant to be set: tamed's hooks write it, always `1`, because writing an option redraws every client. They do so when a session is killed or renamed, a pane is killed with `kill-pane`, a window is killed, a pane's program exits, a pane or window is moved or swapped into another session, or a window is linked into another session, so that the status line and any open tree of every client show the change at once instead of at their next `status-interval`. Known Limitations lists the changes tmux fires no hook for |
 
@@ -144,17 +154,22 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `prefix w` | The window tree with agent states | `@tamed_trees` |
 | `prefix P` | The command palette | `@tamed_palette_key` |
 | `prefix F` | The pane search | `@tamed_search_key` |
+| `prefix O` | The switcher | `@tamed_switch_key` |
+| `prefix B` | Bookmarks the active pane, or removes its bookmark | `@tamed_bookmarks_toggle_key` |
+| `prefix b` | The window tree with the bookmarks menu over it | `@tamed_bookmarks_menu_key` |
 
 `prefix ?` lists them with a note each.
 
-A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette` or `tmux-search`, counts as the tool's own.
+A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch` or `tmux-bookmark`, counts as the tool's own.
 
 ### Tools
 
-Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`, and each needs `fzf`.
+Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`, and all but the bookmarks need `fzf`.
 
 - **Command palette** (`prefix P`, `tamed-palette`): a searchable list of the key bindings in the prefix and root tables, each by its note, or its command when it has none, with its key beside it. Enter runs the chosen binding as if its key had been pressed, so a prefix key works from the palette whatever the prefix is. Copy-mode keys and mouse keys are left out, since they cannot run from the palette
 - **Pane search** (`prefix F`, `tamed-search`): searches the text of every pane, its scrollback included, and previews the lines around each match. Enter goes to the match's pane, in copy mode with the cursor on the matched line
+- **Switcher** (`prefix O`, `tamed-switch`): lists the other sessions, the most recently used first, with their agents' states, then the projects under `@tamed_project_roots` that have no session yet, each named after its folders below the root, with a preview of the session's pane or the project's last commit and files. Enter switches to the session, or creates one for the project, in its folder; Enter on a name that matches nothing, or Alt-Enter on any name, creates a session with the name as typed, in the current pane's folder
+- **Bookmarks** (`prefix B`, `prefix b`, `tamed-bookmarks`): `prefix B` bookmarks the active pane, or removes its bookmark, in the pane option `@tamed_bookmark`, and says which. `prefix b` opens the window tree with a menu of the bookmarked panes over it, oldest first, the first nine numbered; picking one closes the tree and goes there. The trees show `★ ` in front of a bookmarked pane and of its window and session, through the tree prefixes. A bookmark that the setup script `tmux-bookmark` made, in `@bookmark`, moves to `@tamed_bookmark` when tamed loads, and a tree prefix set to exactly the script's flag, such as `#{E:@bookmark_pane_flag}`, is replaced by tamed's; any other prefix you set stays
 
 On the sessions menu, `q` or `Close` closes the menu and the tree under it, and so does a pick. Escape, `C-c` and `C-g` close only the menu and leave the tree, which a second Escape or `q` closes. While the menu is open it takes every key, so `prefix a` does nothing until it closes.
 
@@ -332,13 +347,7 @@ tamed grew out of a configuration with the commands `tmux-agent-status` and `tmu
 
 1. Remove those settings from `~/.tmux.conf`, the whole block or the line that sources `tmux-agent-status.conf`, and stop whatever wrote the block from writing it again. Load tamed through TPM or `run-shell` instead, and reload. On a running server tamed replaces the old configuration's hooks and subscriptions and keeps the marks. It leaves the old `status-right`, which names the waiting sessions at every width; to get tamed's, which counts the agents on a client narrower than 100 columns, run `tmux set -gu status-right` before you reload, or restart the server (see [The Status Line on a Narrow Client](#the-status-line-on-a-narrow-client))
 
-   The old tree format showed `@bookmark_pane_flag`, `@bookmark_window_flag` and `@bookmark_session_flag` in front of each pane, window and session, where tamed's shows `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix`. To keep those flags in the trees, set the prefixes to them:
-
-   ```
-   set -g @tamed_tree_pane_prefix '#{E:@bookmark_pane_flag}'
-   set -g @tamed_tree_window_prefix '#{E:@bookmark_window_flag}'
-   set -g @tamed_tree_session_prefix '#{E:@bookmark_session_flag}'
-   ```
+   The old tree format showed `@bookmark_pane_flag`, `@bookmark_window_flag` and `@bookmark_session_flag` in front of each pane, window and session, where tamed's shows `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix`. tamed's [bookmarks](#tools) show their own flags there and take over the bookmarks the old flags showed, so the stars stay in the trees without any setting. A prefix set to exactly an old flag, as 0.2.0's README advised, is replaced by tamed's, so those lines can go
 
 2. Install the hooks under the new name, through the links described in [The Claude Code Hooks](#the-claude-code-hooks), and remove the old ones. `--remove` matches any part of a command, so the old core's path also removes the hooks that call `tmux-agent-status-claude`; give the path as your settings spell it:
 
