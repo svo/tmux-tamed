@@ -17,6 +17,7 @@ edit_in_popup() {
     set -f
     eval "set -- $editor"
     set +f
+    needs "$client" "$1" || return 1
     if [ -n "$at" ] && takes_line "$1"; then
         set -- "$@" "$at"
     fi

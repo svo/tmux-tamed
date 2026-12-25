@@ -126,11 +126,11 @@ follow() {
 
     case $target in
     http://* | https://* | mailto:*)
-        open_elsewhere "$target"
+        open_elsewhere "$client" "$target"
         return 0
         ;;
     www.*)
-        open_elsewhere "https://$target"
+        open_elsewhere "$client" "https://$target"
         return 0
         ;;
     file://*)
@@ -188,7 +188,7 @@ follow() {
         if [ -x "$path" ]; then
             say "$client" "Not opening the executable $(shortened "$path")"
         else
-            open_elsewhere "$path"
+            open_elsewhere "$client" "$path"
         fi
     else
         edit "$path" "$line"

@@ -29,6 +29,7 @@ NOTHING = "Nothing to follow under the cursor"
 NO_NOTE = "No note to open"
 OUTSIDE = "../outside"
 NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
+NO_OPENER = "xdg-open is not installed"
 GIT = shutil.which("git") or "git"
 
 
@@ -150,6 +151,19 @@ class TestFollowALinkWithOpen:
 
     def test_should_open_the_link_with_open_when_follow_cursor_finds_no_xdg_open(self, opened: str) -> None:
         assert_that(opened).is_equal_to(URL)
+
+
+@pytest.mark.server_without("xdg-open", "open")
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowALinkWithoutAnOpener:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        follow_the_link_under_the_cursor(server, screen)
+        return screen.wait_for_text(NO_OPENER, WAIT_TIMEOUT)
+
+    def test_should_say_that_xdg_open_is_missing_when_follow_cursor_finds_no_opener(self, shown: str) -> None:
+        assert_that(shown).contains(NO_OPENER)
 
 
 @dataclass(frozen=True)

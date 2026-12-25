@@ -41,6 +41,7 @@ FIRST_LINE = "# alpha"
 TYPED_OVER_A_MATCH = "alp"
 OLDER_TIME = 1_000_000_000
 NEWER_TIME = 2_000_000_000
+MISSING_EDITOR = "no-such-editor"
 GIT = shutil.which("git") or "git"
 
 
@@ -168,6 +169,20 @@ class TestDailyNoteOpenedAgainUnchanged:
 
     def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, status: int) -> None:
         assert_that(status).is_equal_to(0)
+
+
+@pytest.mark.server_environment(VISUAL=MISSING_EDITOR)
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestDailyNoteWithoutTheEditor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        use_notes(server, server.work / "notes")
+        press(screen, DAILY_KEY)
+        return screen.wait_for_text(f"{MISSING_EDITOR} is not installed", WAIT_TIMEOUT)
+
+    def test_should_say_that_the_editor_is_missing_when_notes_daily_cannot_find_it(self, shown: str) -> None:
+        assert_that(shown).contains(f"{MISSING_EDITOR} is not installed")
 
 
 @dataclass(frozen=True)

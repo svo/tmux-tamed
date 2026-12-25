@@ -27,7 +27,7 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - `fzf`: 0.60 or later, for the palette, the pane search, the switcher and the notes finder; without it their keys say `fzf is not installed`
 - `ripgrep` (`rg`), for the notes finder; without it its key says `rg is not installed`
 - `git`, for the notes' history; without it the notes keep none
-- `xdg-open` on Linux, or `open` on macOS, for the links and files that following a link opens outside tmux
+- `xdg-open` on Linux, or `open` on macOS, for the links and files that following a link opens outside tmux; without either, following one says `xdg-open is not installed`
 - `vagrant`, only to resume a conversation that an agent held inside a project's Vagrant machine
 
 ## Installation
@@ -193,7 +193,7 @@ A tool's key is left alone when something else is bound to it already, so a key 
 
 ### Tools
 
-Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`. The palette, the pane search, the switcher and the notes finder need `fzf`, and the finder `ripgrep` too. The notes and following open files in `$VISUAL`, or `$EDITOR`, or `vi`, in a popup, at the line they name when the editor is `vi`, `vim`, `nvim` or `view`.
+Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`. The palette, the pane search, the switcher and the notes finder need `fzf`, and the finder `ripgrep` too. The notes and following open files in `$VISUAL`, or `$EDITOR`, or `vi`, in a popup, at the line they name when the editor is `vi`, `vim`, `nvim` or `view`; when the editor's command is missing, they say that it is not installed instead.
 
 - **Command palette** (`prefix P`, `tamed-palette`): a searchable list of the key bindings in the prefix and root tables, each by its note, or its command when it has none, with its key beside it. Enter runs the chosen binding as if its key had been pressed, so a prefix key works from the palette whatever the prefix is. Copy-mode keys and mouse keys are left out, since they cannot run from the palette
 - **Pane search** (`prefix F`, `tamed-search`): searches the text of every pane, its scrollback included, and previews the lines around each match. Enter goes to the match's pane, in copy mode with the cursor on the matched line

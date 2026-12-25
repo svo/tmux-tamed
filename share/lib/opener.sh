@@ -2,8 +2,10 @@
 
 open_elsewhere() {
     if command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$1"
+        xdg-open "$2"
+    elif command -v open >/dev/null 2>&1; then
+        open "$2"
     else
-        open "$1"
+        say "$1" 'xdg-open is not installed'
     fi
 }
