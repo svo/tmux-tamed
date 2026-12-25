@@ -105,6 +105,9 @@ QUEBEC = "Quebec"
 ROMEO = "Romeo"
 MARKED_WORKING = f"({ROMEO} working 0m)"
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
+SELECTED_STYLE = "bg=colour201"
+SELECTED_MARK = "\x1b[48;5;201m"
+FIRST_ENTRY = "g"
 MIXED_WAITING = f"({ALPHA} waiting 0m) ({ASK} waiting 0m)"
 MIXED_WORKING = f"({KILO} working 0m)"
 MIXED_SESSION_ROW = f"{MIXED_SESSION}: 2 windows {MIXED_WAITING} ({LIMA} working 0m) {MIXED_WORKING}"
@@ -140,6 +143,7 @@ class Menu:
     screen: str
     names: tuple[str, ...]
     notes: dict[str, str]
+    selected: str
     picked: str
     closed: str
 
@@ -437,8 +441,14 @@ def style_at(line: str, text: str) -> str:
     return styles[-1] if styles else ""
 
 
+def selected_entry(styled: str) -> str:
+    rows = (STYLE.sub("", line) for line in styled.splitlines() if SELECTED_MARK in line and MENU_BORDER in line)
+    return next((row.strip(f"{MENU_BORDER} ").partition(NOTE_GAP)[0] for row in rows), "")
+
+
 def pick_first_entry(server: TmuxServer, screen: Screen) -> tuple[str, str]:
     before = screen.shown_pane
+    screen.send(FIRST_ENTRY)
     screen.send("Enter")
     server.wait_until(lambda: screen.shown_pane != before)
     return screen.shown_pane, screen.wait_for_text_gone(CLOSE)
@@ -447,8 +457,9 @@ def pick_first_entry(server: TmuxServer, screen: Screen) -> tuple[str, str]:
 def browse_sessions(server: TmuxServer, screen: Screen) -> Menu:
     shown = open_menu(server, screen)
     names, notes = entries_of(shown)
+    selected = selected_entry(screen.styled_capture())
     picked, closed = pick_first_entry(server, screen)
-    return Menu(shown, names, notes, picked, closed)
+    return Menu(shown, names, notes, selected, picked, closed)
 
 
 def next_without_others(server: TmuxServer, screen: Screen, pane: str) -> Reaction:
@@ -644,6 +655,7 @@ def pick_from_the_menu_key(server: TmuxServer, screen: Screen, shell: str, hidde
     screen.send(PREFIX, MENU_KEY)
     screen.wait_for_text(CLOSE)
     opened = mode_of(server, shell)
+    screen.send(FIRST_ENTRY)
     screen.send("Enter")
     server.wait_until(lambda: pane_shown(server, screen) != shell)
     landed = pane_shown(server, screen)
@@ -652,6 +664,7 @@ def pick_from_the_menu_key(server: TmuxServer, screen: Screen, shell: str, hidde
     return ZoomedPick(hidden, landed, (zoomed, after), (opened, mode_of(server, shell)))
 
 
+@pytest.mark.server_settings(f"set -g menu-selected-style {SELECTED_STYLE}")
 class TestNavigationAcrossSessions:
     @pytest.fixture(scope="class")
     @classmethod
@@ -731,6 +744,11 @@ class TestNavigationAcrossSessions:
 
     def test_should_offer_q_to_close_when_the_sessions_menu_opens(self, navigation: Navigation) -> None:
         assert_that(navigation.menu.notes[CLOSE]).is_equal_to("(q)")
+
+    def test_should_select_the_clients_own_session_when_the_sessions_menu_opens_while_agents_wait(
+        self, navigation: Navigation
+    ) -> None:
+        assert_that(navigation.menu.selected).is_equal_to(tmux.SESSION)
 
     def test_should_switch_the_client_to_the_longest_waiting_agent_when_the_first_entry_is_picked(
         self, navigation: Navigation
