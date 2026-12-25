@@ -200,18 +200,23 @@ find)
 choose)
     "$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
         --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
-        --sync --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
+        --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
         --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
-        --bind 'load:change-border-label(loaded)' --bind "ctrl-t:transform:$self toggle" \
+        --bind "load:transform:$self loaded" --bind "ctrl-t:transform:$self toggle" \
         --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
         --preview "$self preview {1} {2}" --preview-window 'down,40%,border-top' >"$2"
     ;;
 pick)
-    if [ "${FZF_MATCH_COUNT:-0}" -gt 0 ]; then
-        printf accept
-    elif [ -n "$FZF_BORDER_LABEL" ]; then
-        printf print-query
-    fi
+    case $FZF_BORDER_LABEL in
+    loaded) printf accept-or-print-query ;;
+    *) printf 'change-border-label(pending)+accept-non-empty' ;;
+    esac
+    ;;
+loaded)
+    case $FZF_BORDER_LABEL in
+    pending) printf 'change-border-label(loaded)+accept-or-print-query' ;;
+    *) printf 'change-border-label(loaded)' ;;
+    esac
     ;;
 toggle)
     case $FZF_PROMPT in

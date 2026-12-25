@@ -52,7 +52,7 @@ Support:
 - `tests/conftest.py`: a marker `server_stubs(folder)` that puts one more folder of stubs first on the server's `PATH`, for the stubs no other class should meet, such as an `ls` that reports a blocked Documents folder
 - Stubs: `xdg-open` and `open` append their arguments to the file `FAKE_OPENED_FILE` names, which every `TmuxServer` points into its work folder; `tccutil` records its arguments the same way; `defaults` keeps Terminal's preferences in a plist in the work folder, through the real `plutil` on macOS
 - A fake editor that records its arguments, for notes and follow
-- fzf runs for real inside the popups the screen shows; the scenarios wait for its prompt before they type, and the notes finder runs fzf with `--sync`, so that its prompt shows only once its list has loaded and its `load` event has set the mark that Enter reads
+- fzf runs for real inside the popups the screen shows; the scenarios wait for its prompt before they type. The notes finder takes keys while its list loads: an Enter that matches nothing yet sets its border label to `pending`, and its `load` event then accepts the match or prints the query, so a scenario need not wait for the list
 
 Boundaries (`tests/test_boundaries.py`):
 

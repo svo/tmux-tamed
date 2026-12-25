@@ -31,6 +31,9 @@ NOTES_PROMPT = "Notes:"
 ALL_PROMPT = "Notes and projects:"
 ONE_MATCH = " 1/"
 NO_MATCH = " 0/"
+NOTHING_LISTED = " 0/0"
+BOTH_LISTED = " 2/2"
+ATTEMPTS = 3
 DAILY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
 OWNER_ONLY = 0o700
 MARKED = "true"
@@ -331,23 +334,69 @@ class TestFindCreatesANote:
         assert_that(created.commits).is_equal_to([f"Add {TYPED_NOTE}.md"])
 
 
+@dataclass(frozen=True)
+class TypedAhead:
+    listed: str
+    edit: list[str]
+    path: str
+
+
 @pytest.mark.server_stubs(SLOW_RIPGREP)
-class TestFindCreatesANoteOnceTheNotesHaveLoaded:
+class TestFindCreatesANoteTypedBeforeTheNotesHaveLoaded:
     @pytest.fixture(scope="class")
     @classmethod
-    def made(cls, server: TmuxServer, screen: Screen) -> bool:
+    def typed_ahead(cls, server: TmuxServer, screen: Screen) -> TypedAhead:
         notes = use_notes(server, server.work / "notes")
         notes.mkdir()
         (notes / "alpha.md").write_text(f"{FIRST_LINE}\n", encoding="utf-8")
         open_finder(screen)
-        screen.send(TYPED_NOTE)
-        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
-        screen.send("Enter")
-        first_edit(server)
-        return (notes / f"{TYPED_NOTE}.md").exists()
+        listed = screen.wait_for_text(NOTHING_LISTED, WAIT_TIMEOUT)
+        screen.send(TYPED_NOTE, "Enter")
+        return TypedAhead(listed, first_edit(server)[1:], str(notes / f"{TYPED_NOTE}.md"))
 
-    def test_should_create_the_note_when_enter_follows_the_prompt_of_a_slow_notes_list(self, made: bool) -> None:
-        assert_that(made).is_true()
+    def test_should_take_keys_before_its_list_has_loaded_when_notes_choose_reads_a_slow_notes_list(
+        self, typed_ahead: TypedAhead
+    ) -> None:
+        assert_that(typed_ahead.listed).contains(NOTHING_LISTED)
+
+    def test_should_create_the_note_as_typed_when_notes_loaded_finds_an_enter_pressed_before_the_list(
+        self, typed_ahead: TypedAhead
+    ) -> None:
+        assert_that(typed_ahead.edit).is_equal_to([typed_ahead.path])
+
+
+def create_typed_with_its_enter(server: TmuxServer, screen: Screen, note: Path) -> list[list[str]]:
+    before = len(server.edited())
+    open_finder(screen)
+    screen.wait_for_text(BOTH_LISTED, WAIT_TIMEOUT)
+    screen.send(TYPED_NOTE, "Enter")
+    server.wait_until(lambda: len(server.edited()) > before, WAIT_TIMEOUT)
+    screen.wait_for_text_gone(NOTES_PROMPT, WAIT_TIMEOUT)
+    note.unlink(missing_ok=True)
+    return [edit[1:] for edit in server.edited()[before:]][:1]
+
+
+@dataclass(frozen=True)
+class Opened:
+    edits: list[list[str]]
+    path: str
+
+
+class TestFindCreatesANoteTypedWithItsEnter:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> Opened:
+        notes = use_notes(server, server.work / "notes")
+        notes.mkdir()
+        (notes / "alpha.md").write_text(f"{FIRST_LINE}\n", encoding="utf-8")
+        note = notes / f"{TYPED_NOTE}.md"
+        edits = [edit for _ in range(ATTEMPTS) for edit in create_typed_with_its_enter(server, screen, note)]
+        return Opened(edits, str(note))
+
+    def test_should_create_the_note_as_typed_when_notes_pick_runs_before_the_typed_name_is_matched(
+        self, opened: Opened
+    ) -> None:
+        assert_that(opened.edits).is_equal_to([[opened.path]] * ATTEMPTS)
 
 
 class TestFindCreatesANoteAsTyped:
