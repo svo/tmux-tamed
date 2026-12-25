@@ -60,6 +60,7 @@ CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
 REJECTED_KEY = "Ctrl-s"
+REJECTED_WORKSPACES_KEY = "Ctrl-q"
 PREFIX = "C-b"
 POPUP_TIMEOUT = 10.0
 OUTSIDE = (0, "", "")
@@ -248,7 +249,9 @@ class Rejected:
     other_key: str
 
 
-@pytest.mark.server_settings(f"set -g @tamed_palette_key {REJECTED_KEY}")
+@pytest.mark.server_settings(
+    f"set -g @tamed_palette_key {REJECTED_KEY}", f"set -g @tamed_workspaces_key {REJECTED_WORKSPACES_KEY}"
+)
 @pytest.mark.plugin_load_may_fail
 class TestToolKeyThatTmuxRejects:
     @pytest.fixture(scope="class")
@@ -262,6 +265,9 @@ class TestToolKeyThatTmuxRejects:
 
     def test_should_name_the_rejected_key_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
         assert_that(rejected.output).contains(REJECTED_KEY)
+
+    def test_should_name_the_rejected_key_when_tamed_workspaces_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.output).contains(REJECTED_WORKSPACES_KEY)
 
     def test_should_still_bind_the_other_tools_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
         assert_that(rejected.other_key).contains(tool_command(SEARCH))
