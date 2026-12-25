@@ -40,6 +40,7 @@ ATTACHED_VARIABLE = "FAKE_TMUX_ATTACHED"
 REAL_TMUX_VARIABLE = "FAKE_TMUX_REAL"
 MACOS_ONLY_COMMANDS = ("lsappinfo", "sysctl")
 DEFAULT_SHELL = "set -g default-shell /bin/sh"
+NO_DOCUMENTS_WATCHER = "set -g @tamed_macos off"
 SESSION = "main"
 WIDTH = "200"
 HEIGHT = "50"
@@ -200,7 +201,9 @@ class TmuxServer:
 
     def start(self, command: str | None = None, settings: Sequence[str] = ()) -> None:
         conf = self.work / f"{self.name}.conf"
-        conf.write_text("".join(f"{line}\n" for line in (DEFAULT_SHELL, *settings)), encoding="utf-8")
+        conf.write_text(
+            "".join(f"{line}\n" for line in (DEFAULT_SHELL, NO_DOCUMENTS_WATCHER, *settings)), encoding="utf-8"
+        )
         arguments = ["-f", str(conf), "new-session", "-d", "-x", WIDTH, "-y", HEIGHT, "-s", SESSION]
         if command is not None:
             arguments.append(command)
