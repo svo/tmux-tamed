@@ -59,7 +59,7 @@ bookmarked() {
                     hidden++
                     next
                 }
-                print $2, (listed < 10 ? listed : ""), esc($3)
+                print $2, (listed < 10 ? listed : ""), ($3 ~ /^-/ ? "#[default]" : "") esc($3)
             }
             END {
                 if (hidden)

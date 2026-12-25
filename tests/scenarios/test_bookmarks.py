@@ -28,6 +28,7 @@ WINDOW_FLAG = "#{E:@tamed_bookmark_window_flag}"
 SESSION_FLAG = "#{E:@tamed_bookmark_session_flag}"
 USER_PREFIX = "<p>"
 IN_NO_MODE = "0"
+DASHED_SESSION = "-dash"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -111,6 +112,35 @@ class TestBookmarksMenuGoesToABookmarkedPane:
 
     def test_should_close_the_tree_under_the_menu_when_bookmarks_menu_goes_to_a_pane(self, chosen: Chosen) -> None:
         assert_that(chosen.pane_mode).is_equal_to(IN_NO_MODE)
+
+
+@dataclass(frozen=True)
+class ChosenWithADash:
+    menu: str
+    session: str
+
+
+class TestBookmarksMenuGoesToASessionNamedWithADash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> ChosenWithADash:
+        pane = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", DASHED_SESSION)
+        server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+        press(screen, MENU_KEY)
+        menu = screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        screen.send("1")
+        server.wait_until(lambda: client_format(server, screen, "#{session_name}") == DASHED_SESSION, WAIT_TIMEOUT)
+        return ChosenWithADash(menu, client_format(server, screen, "#{session_name}"))
+
+    def test_should_show_the_whole_session_name_when_bookmarks_menu_lists_a_session_named_with_a_dash(
+        self, chosen: ChosenWithADash
+    ) -> None:
+        assert_that(chosen.menu).contains(f"{DASHED_SESSION} › ")
+
+    def test_should_go_to_the_bookmarked_pane_when_bookmarks_menu_lists_it_under_a_session_named_with_a_dash(
+        self, chosen: ChosenWithADash
+    ) -> None:
+        assert_that(chosen.session).is_equal_to(DASHED_SESSION)
 
 
 @dataclass(frozen=True)
