@@ -28,6 +28,7 @@ SEMICOLON_FOLDER = "semi;"
 TYPED_IN_SEMICOLON_FOLDER = "colon-idea"
 BACKSLASHED_SESSION = "a\\b"
 LISTED_BACKSLASHED_SESSION = "a\\\\b"
+SLASHED_PROJECT = "epsilon"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -244,6 +245,25 @@ class TestSwitchToASessionWhoseNameHoldsABackslash:
         self, found: FoundByName
     ) -> None:
         assert_that(found.as_listed).is_equal_to(found.existing)
+
+
+class TestSwitchWithARootEndingInASlash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def session(cls, server: TmuxServer, screen: Screen) -> str:
+        projects = server.work / PROJECTS
+        make_project(projects / SLASHED_PROJECT)
+        server.tmux("set-option", "-g", "@tamed_project_roots", f"{projects}/")
+        opened(screen)
+        screen.send(SLASHED_PROJECT)
+        screen.wait_for_capture(lambda capture: ONE_MATCH in capture and SLASHED_PROJECT in capture, WAIT_TIMEOUT)
+        screen.send("Enter")
+        return switched_to(server, screen, SLASHED_PROJECT)
+
+    def test_should_name_the_session_after_the_project_when_tamed_project_roots_ends_in_a_slash(
+        self, session: str
+    ) -> None:
+        assert_that(session).is_equal_to(SLASHED_PROJECT)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_switch_key {CHOSEN_KEY}")
