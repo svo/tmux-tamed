@@ -1,0 +1,258 @@
+#!/bin/sh
+
+[ -n "$TMUX" ] || exit 0
+
+. "${0%/*}/../share/lib/tmux.sh"
+. "${0%/*}/../share/lib/paths.sh"
+. "${0%/*}/../share/lib/editor.sh"
+. "${0%/*}/../share/lib/notes.sh"
+. "${0%/*}/../share/lib/opener.sh"
+
+count() {
+    printf '%s' "$1" | tr -cd "$2" | wc -c | tr -d ' '
+}
+
+unescape() {
+    format=$(printf '%s' "$1" | awk '
+        BEGIN { hex = "0123456789abcdef" }
+        {
+            out = ""
+            while (match($0, /%[0-9A-Fa-f][0-9A-Fa-f]/)) {
+                text = substr($0, 1, RSTART - 1)
+                gsub(/\\/, "&&", text)
+                code = tolower(substr($0, RSTART + 1, 2))
+                out = out text sprintf("\\0%03o", 16 * (index(hex, substr(code, 1, 1)) - 1) + index(hex, substr(code, 2, 1)) - 1)
+                $0 = substr($0, RSTART + RLENGTH)
+            }
+            gsub(/\\/, "&&")
+            printf "%s", out $0
+        }
+    ')
+    printf '%b' "$format"
+}
+
+under_cursor() {
+    printf '%s\n%s\n' "$1" "$2" | LC_ALL=C awk '
+        function span(pattern, rest, offset) {
+            rest = line
+            offset = 0
+            while (match(rest, pattern)) {
+                if (at >= offset + RSTART && at < offset + RSTART + RLENGTH) {
+                    print substr(rest, RSTART, RLENGTH)
+                    return 1
+                }
+                offset += RSTART + RLENGTH - 1
+                rest = substr(rest, RSTART + RLENGTH)
+            }
+            return 0
+        }
+        NR == 1 { line = $0 }
+        NR == 2 { at = length($0) + 1 }
+        END {
+            if (span("\\[\\[[^]]*\\]\\]") || span("\\[[^]]*\\]\\([^)]*\\)"))
+                exit
+            if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/)
+                exit
+            start = at
+            while (start > 1 && substr(line, start - 1, 1) !~ /[[:space:]]/)
+                start--
+            stop = at
+            while (stop < length(line) && substr(line, stop + 1, 1) !~ /[[:space:]]/)
+                stop++
+            print substr(line, start, stop - start + 1)
+        }
+    '
+}
+
+edit() {
+    edit_in_popup "$client" "$1" "${2:++$2}" "$(shortened "$1")" "${1%/*}"
+    recorded "$notes" "$1"
+}
+
+binary() {
+    [ -s "$1" ] && ! LC_ALL=C grep -qI '' "$1"
+}
+
+wikilink() {
+    name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    [ -n "$name" ] || return 1
+    case $name in
+    *.md) ;;
+    *) name=$name.md ;;
+    esac
+    found=$(find "$notes" -path "$notes/.*" -prune -o -type f -path "*/$name" -print 2>/dev/null | awk '
+        { depth = gsub(/\//, "/") }
+        found == "" || depth < shallowest { found = $0; shallowest = depth }
+        END { print found }
+    ')
+    if [ -z "$found" ]; then
+        found=$notes/$name
+        prepare_notes "$notes" && mkdir -p "${found%/*}" && : >>"$found" || return 1
+    fi
+    edit "$found"
+}
+
+follow() {
+    target=$(printf '%s' "$1" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    exact=$2
+    [ -n "$target" ] || {
+        say "$client" 'Nothing to follow under the cursor'
+        return 0
+    }
+
+    case $target in
+    *'[['*']]'*)
+        name=${target#*\[\[}
+        name=${name%%\]\]*}
+        name=${name%%|*}
+        name=${name%%#*}
+        wikilink "$name" || say "$client" "No note to open in $target"
+        return 0
+        ;;
+    *']('*')'*)
+        target=${target#*\]\(}
+        target=${target%%\)*}
+        ;;
+    esac
+
+    while [ -z "$exact" ]; do
+        case $target in
+        [\(\[\<\{\"\'\`]*) target=${target#?} ;;
+        *[.,\;:!?\>\}\"\'\`]) target=${target%?} ;;
+        *\)) [ "$(count "$target" '(')" -lt "$(count "$target" ')')" ] && target=${target%?} || break ;;
+        *\]) [ "$(count "$target" '[')" -lt "$(count "$target" ']')" ] && target=${target%?} || break ;;
+        *) break ;;
+        esac
+    done
+
+    [ -n "$target" ] || return 0
+
+    case $target in
+    http://* | https://* | mailto:*)
+        open_elsewhere "$target"
+        return 0
+        ;;
+    www.*)
+        open_elsewhere "https://$target"
+        return 0
+        ;;
+    file://*)
+        target=${target#file://}
+        case $target in
+        /*) ;;
+        */*) target=/${target#*/} ;;
+        esac
+        target=$(unescape "$target")
+        ;;
+    [A-Za-z]*://*)
+        say "$client" "Not following ${target%%:*} links: $target"
+        return 0
+        ;;
+    esac
+
+    path=$target
+    line=
+    case $path in
+    *'#L'[0-9]*)
+        line=${path##*#L}
+        line=${line%%[!0-9]*}
+        path=${path%#L*}
+        ;;
+    *)
+        for _ in 1 2; do
+            last=${path##*:}
+            case $last in
+            '' | *[!0-9]*) break ;;
+            esac
+            [ "$last" != "$path" ] || break
+            path=${path%:*}
+            line=$last
+        done
+        ;;
+    esac
+
+    case $path in
+    \~ | \~/*) path=$(expanded "$path") ;;
+    /*) ;;
+    *)
+        if [ ! -e "$dir/$path" ] && root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && [ -e "$root/$path" ]; then
+            path=$root/$path
+        else
+            path=$dir/$path
+        fi
+        ;;
+    esac
+
+    if [ -d "$path" ]; then
+        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_text "$path")"
+    elif [ ! -f "$path" ]; then
+        say "$client" "Nothing to follow at $target"
+    elif binary "$path"; then
+        if [ -x "$path" ]; then
+            say "$client" "Not opening the executable $(shortened "$path")"
+        else
+            open_elsewhere "$path"
+        fi
+    else
+        edit "$path" "$line"
+    fi
+}
+
+starts() {
+    exec >/dev/null 2>&1
+    client=$2
+    pane=$3
+    dir=$4
+    notes=$(notes_folder)
+}
+
+case $1 in
+load)
+    switched_on @tamed_follow || exit 0
+    command=$(tool_command follow)
+    status=0
+    bind_tool_key copy-mode-vi "$(setting @tamed_follow_key O)" 'Follow the link, path or selection under the cursor' follow tmux-follow \
+        if -F '#{selection_present}' \
+        "send -X pipe-and-cancel \"$command selection #{q:client_name} #{pane_id} #{q:pane_current_path}\"" \
+        "run-shell -b \"$command cursor #{q:client_name} #{pane_id} #{q:pane_current_path}\"" || status=1
+    bind_tool_key root "$(setting @tamed_follow_click_key MouseUp1Pane)" 'Follow the terminal hyperlink under the mouse' follow tmux-follow \
+        if -F '#{mouse_hyperlink}' \
+        "run-shell -b \"$command link #{q:client_name} #{pane_id} #{q:pane_current_path} #{q:mouse_hyperlink}\"" \
+        '\;' send-keys -M || status=1
+    exit "$status"
+    ;;
+selection)
+    starts "$@"
+    follow "$(cat)"
+    ;;
+cursor)
+    starts "$@"
+    unit=$(printf '\037')
+    IFS=$unit read -r x target line <<EOF
+$(tmux display-message -p -t "$pane" "#{copy_cursor_x}$unit#{copy_cursor_hyperlink}$unit#{copy_cursor_line}")
+EOF
+    exact=
+    if [ -n "$target" ]; then
+        exact=1
+    else
+        before=
+        [ "$((x))" -eq 0 ] || before=$(tmux set-option -p -t "$pane" @tamed_follow_line "($(printf '%s' "$line" | tr '#' _))" \; \
+            display-message -p -t "$pane" "#{=$((x + 1)):@tamed_follow_line}" \; set-option -pu -t "$pane" @tamed_follow_line)
+        target=$(under_cursor "$line" "${before#?}")
+    fi
+    tmux send-keys -t "$pane" -X cancel
+    follow "$target" "$exact"
+    ;;
+link)
+    starts "$@"
+    now=$(date +%s)
+    case $(tmux show-options -pqv -t "$pane" @tamed_follow_link) in
+    "$now $5" | "$((now - 1)) $5") exit 0 ;;
+    esac
+    tmux set-option -p -t "$pane" @tamed_follow_link "$(literal "$now $5")"
+    follow "$5" 1
+    ;;
+*)
+    exit 1
+    ;;
+esac

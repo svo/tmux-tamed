@@ -1,0 +1,330 @@
+#!/bin/sh
+
+[ -n "$TMUX" ] || exit 0
+
+. "${0%/*}/../share/lib/tmux.sh"
+. "${0%/*}/../share/lib/paths.sh"
+. "${0%/*}/../share/lib/projects.sh"
+. "${0%/*}/../share/lib/editor.sh"
+. "${0%/*}/../share/lib/notes.sh"
+
+tab=$(printf '\t')
+sep=$(printf '\037')
+self=$(shell_quoted "$0")
+notes_header='Enter opens or creates · Alt-Enter creates as typed · Ctrl-T adds project files'
+all_header='Enter opens or creates · Alt-Enter creates as typed · Ctrl-T shows notes only'
+
+today() {
+    [ -e "$note" ] && return 0
+    prepare_notes "$notes" && mkdir -p "${note%/*}" || return 1
+    template=$notes/Templates/Daily.md
+    if [ -f "$template" ]; then
+        sed -e "s/{{title}}/$title/g" -e "s/{{date}}/$title/g" -e "s/{{time}}/$time/g" "$template"
+    else
+        printf '# %s\n' "$title"
+    fi | (set -C && cat >"$note")
+    [ -e "$note" ]
+}
+
+create() {
+    name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|//*|/|g' -e 's|^/||' -e 's|/$||')
+    name=${name%.md}
+    case /$name/ in
+    // | *//* | */.* | */[[:space:]]* | *[[:space:]]/*)
+        say "$client" "Not a note name: $1"
+        return 1
+        ;;
+    *[]\[\\:*?\"\<\>\|#^]*)
+        say "$client" "Note names cannot contain any of [ ] \\ : * ? \" < > | # ^"
+        return 1
+        ;;
+    esac
+    file=$notes/$name.md
+    if [ ! -e "$file" ]; then
+        prepare_notes "$notes" && mkdir -p "${file%/*}" && printf '# %s\n' "${name##*/}" | (set -C && cat >"$file")
+    fi
+    [ -f "$file" ] || {
+        say "$client" "Could not create $(shortened "$file")"
+        return 1
+    }
+    found=$(find -H "$notes" -path "$notes/.*" -prune -o -ipath "$file" -print)
+    [ "$(printf '%s\n' "$found" | grep -c '')" -ne 1 ] || file=$found
+}
+
+newest() {
+    if stat -c %Y / >/dev/null 2>&1; then
+        set -- -c "%Y$tab%n"
+    else
+        set -- -f "%m$tab%N"
+    fi
+    LC_ALL=C grep -v '[[:cntrl:]]' | awk '!seen[$0]++' | tr '\n' '\0' | xargs -0 stat "$@" | LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 | cut -f 2-
+}
+
+locate() {
+    case /$1/ in
+    */../* | */./*) return 0 ;;
+    esac
+    {
+        printf '%s\n' "$notes/$1"
+        case $1 in
+        \~/*) expanded "$1" ;;
+        /*) printf '%s\n' "$1" ;;
+        *) project_roots | while IFS= read -r root; do printf '%s\n' "$root/$1"; done ;;
+        esac
+    } | while IFS= read -r path; do
+        [ ! -f "$path.md" ] || {
+            printf '%s\n' "$path.md"
+            exit 0
+        }
+    done
+}
+
+skipped() {
+    setting @tamed_project_skip '' | tr ':' '\n' | while IFS= read -r skip; do
+        [ -z "$skip" ] || printf '%s\n' "!**/$skip/**"
+    done
+}
+
+projects() {
+    folders=$(project_folders | cut -f 1)
+    [ -n "$folders" ] || return 0
+    set -- --files --hidden --type-add 'note:*.md' -t note -g '!.git'
+    while IFS= read -r glob; do
+        [ -z "$glob" ] || set -- "$@" -g "$glob"
+    done <<EOF
+$(skipped)
+EOF
+    printf '%s\n' "$folders" | tr '\n' '\0' | xargs -0 rg "$@" -- |
+        notes=$notes awk 'index($0, ENVIRON["notes"] "/") != 1'
+}
+
+starts() {
+    client=$2
+    notes=$(notes_folder)
+    title=$(date +%Y-%m-%d)
+    time=$(date +%H:%M)
+    note=$notes/Daily/$title.md
+}
+
+case $1 in
+load)
+    switched_on @tamed_notes || exit 0
+    command=$(tool_command notes)
+    status=0
+    bind_tool_key prefix "$(setting @tamed_notes_daily_key N)" "Open today's daily note" notes tmux-notes \
+        run-shell -b "$command daily #{q:client_name}" || status=1
+    bind_tool_key prefix "$(setting @tamed_notes_find_key J)" 'Find a note by name or text, or create one' notes tmux-notes \
+        run-shell -b "$command find #{q:client_name}" || status=1
+    bind_tool_key copy-mode-vi "$(setting @tamed_notes_clip_key C)" "Clip the selection or line to today's daily note" notes tmux-notes \
+        if -F '#{!:#{selection_present}}' 'send -X select-line' '\;' send -X pipe-and-cancel "$command clip #{q:client_name} #{pane_id}" || status=1
+    exit "$status"
+    ;;
+daily)
+    exec >/dev/null 2>&1
+    starts "$@"
+    today || {
+        say "$client" "Could not create $(shortened "$note")"
+        exit 0
+    }
+    edit_in_popup "$client" "$note" + "$title" "$notes"
+    recorded "$notes" "$note"
+    ;;
+clip)
+    exec >/dev/null 2>&1
+    starts "$@"
+    IFS=$tab read -r source path <<EOF
+$(tmux display-message -p -t "$3" '#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}	#{pane_current_path}')
+EOF
+    text=$(cat)
+    [ -n "$text" ] || exit 0
+    today || {
+        say "$client" "Could not create $(shortened "$note")"
+        exit 0
+    }
+    fence=$(printf '%s\n' "$text" | awk '
+        {
+            while (match($0, /`+/)) {
+                if (RLENGTH > longest)
+                    longest = RLENGTH
+                $0 = substr($0, RSTART + RLENGTH)
+            }
+        }
+        END {
+            for (size = longest < 3 ? 3 : longest + 1; size > 0; size--)
+                printf "`"
+        }
+    ')
+    gap='\n'
+    [ -z "$(tail -c 1 "$note")" ] || gap='\n\n'
+    lines=$(printf '%s\n' "$text" | wc -l | tr -d ' ')
+    [ "$lines" = 1 ] && amount="$lines line" || amount="$lines lines"
+    tick=$(printf '\140')
+    if printf "$gap"'**%s** · %s · %s%s%s\n\n%s\n%s\n%s\n' "$time" "$source" "$tick" "$(shortened "$path")" "$tick" "$fence" "$text" "$fence" >>"$note"; then
+        say "$client" "Clipped $amount to $(shortened "$note")"
+        record "$notes" "Clip $amount to ${note#"$notes"/}"
+    else
+        say "$client" "Could not add the clip to $(shortened "$note")"
+    fi
+    ;;
+find)
+    exec >/dev/null 2>&1
+    client=$2
+    needs "$client" fzf && needs "$client" rg || exit 0
+    notes=$(notes_folder)
+    chosen=$(mktemp "${TMPDIR:-/tmp}/tamed-notes.XXXXXX") || exit 0
+    trap 'rm -f "$chosen"' EXIT
+    tmux display-popup -c "$client" -E -w 90% -h 85% -T ' Notes ' -- "$0" choose "$chosen"
+    choice=$(cat "$chosen")
+    line=
+    case $choice in
+    '') exit 0 ;;
+    *"$tab"*)
+        name=${choice%%"$tab"*}
+        if [ -z "$name" ]; then
+            name=${choice#"$tab"}
+        else
+            line=${name##*:}
+            name=${name%:*}
+            case $line in
+            '' | *[!0-9]*) line= ;;
+            esac
+        fi
+        file=$(locate "$name")
+        [ -n "$file" ] || {
+            say "$client" "Not found: $name"
+            exit 0
+        }
+        ;;
+    *) create "$choice" || exit 0 ;;
+    esac
+    case $file in
+    "$notes"/*) heading=${file#"$notes"/} ;;
+    *) heading=$(shortened "$file") ;;
+    esac
+    case $file in
+    "$notes"/*) start=$notes ;;
+    *) start=${file%/*} ;;
+    esac
+    edit_in_popup "$client" "$file" "${line:++$line}" "$heading" "$start"
+    recorded "$notes" "$file"
+    ;;
+choose)
+    "$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
+        --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
+        --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
+        --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
+        --bind 'load:change-border-label(loaded)' --bind "ctrl-t:transform:$self toggle" \
+        --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
+        --preview "$self preview {1} {2}" --preview-window 'down,40%,border-top' >"$2"
+    ;;
+pick)
+    if [ "${FZF_MATCH_COUNT:-0}" -gt 0 ]; then
+        printf accept
+    elif [ -n "$FZF_BORDER_LABEL" ]; then
+        printf print-query
+    fi
+    ;;
+toggle)
+    case $FZF_PROMPT in
+    'Notes: ') printf 'change-border-label()+change-prompt(Notes and projects: )+change-header(%s)+reload:%s list all' "$all_header" "$self" ;;
+    *) printf 'change-border-label()+change-prompt(Notes: )+change-header(%s)+reload:%s list notes' "$notes_header" "$self" ;;
+    esac
+    ;;
+list)
+    exec 2>/dev/null
+    notes=$(notes_folder)
+    bases=
+    [ "$2" != all ] || bases=$(project_roots)
+    files=$(
+        [ ! -d "$notes" ] || rg --files --no-ignore-vcs -g '*.md' -- "$notes" | newest
+        [ -z "$bases" ] || projects | newest
+    )
+    [ -n "$files" ] || exit 0
+    {
+        printf '%s\n%s\n' "$files" "$sep"
+        printf '%s\n' "$files" | tr '\n' '\0' |
+            xargs -0 rg -j1 -n --no-heading --with-filename --color never --field-match-separator "$sep" -e '\S' --
+    } | LC_ALL=C notes=$notes bases=$bases sep=$sep awk '
+        function shortened(path) {
+            if (index(path, ENVIRON["HOME"] "/") == 1)
+                path = "~/" substr(path, length(ENVIRON["HOME"]) + 2)
+            return path
+        }
+        BEGIN {
+            notes = ENVIRON["notes"]
+            sep = ENVIRON["sep"]
+            count = split(ENVIRON["bases"], bases, "\n")
+            listing = 1
+        }
+        listing && $0 == sep {
+            listing = 0
+            next
+        }
+        listing {
+            if (index($0, notes "/") == 1) {
+                name = substr($0, length(notes) + 2)
+                style = "\033[1m"
+            } else {
+                name = count == 1 && index($0, bases[1] "/") == 1 ? substr($0, length(bases[1]) + 2) : ""
+                sub(/\.md$/, "", name)
+                note = notes "/" name ".md"
+                if (name == "" || (getline line < note) >= 0)
+                    name = shortened($0)
+                close(note)
+                style = "\033[36m"
+            }
+            sub(/\.md$/, "", name)
+            labels[$0] = name
+            printf "\t%s%s\033[0m\n", style, name
+            next
+        }
+        {
+            at = index($0, sep)
+            if (at == 0)
+                next
+            path = substr($0, 1, at - 1)
+            if (!(path in labels))
+                next
+            rest = substr($0, at + 1)
+            at = index(rest, sep)
+            number = substr(rest, 1, at - 1)
+            text = substr(rest, at + 1)
+            gsub(/\t/, " ", text)
+            gsub(/[[:cntrl:]]/, "", text)
+            gsub(/\302[\200-\237]/, "", text)
+            printf "\033[2m%s:%s\033[0m\t%s\n", labels[path], number, text
+        }
+    '
+    ;;
+preview)
+    exec 2>/dev/null
+    notes=$(notes_folder)
+    if [ -n "$2" ]; then
+        name=${2%:*}
+        hit=${2##*:}
+    else
+        name=$3
+        hit=0
+    fi
+    case $hit in
+    '' | *[!0-9]*) hit=0 ;;
+    esac
+    file=$(locate "$name")
+    [ -n "$file" ] || exit 0
+    rows=${FZF_PREVIEW_LINES:-20}
+    first=$((hit - rows / 2))
+    [ "$first" -ge 1 ] || first=1
+    LC_ALL=C awk -v first="$first" -v last=$((first + rows - 1)) -v hit="$hit" '
+        NR > last { exit }
+        NR >= first {
+            gsub(/\t/, "    ")
+            gsub(/[[:cntrl:]]/, "")
+            gsub(/\302[\200-\237]/, "")
+            print (NR == hit ? "\033[7m" $0 "\033[0m" : $0)
+        }
+    ' "$file"
+    ;;
+*)
+    exit 1
+    ;;
+esac
