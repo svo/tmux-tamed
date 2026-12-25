@@ -19,7 +19,7 @@ WAITING_COUNT_FORMAT = "#{E:@agent_waiting_count}"
 TREE_FORMAT = "#{E:@agent_session_tree_format}"
 NEXT_COMMAND = "#{q:@tamed_command} next "
 MENU_COMMAND = "#{q:@tamed_command} sessions "
-TAMED_COMMAND = "@tamed_command"
+CORE_COMMAND = "#{q:@tamed_command} "
 DEFAULT_QUIET = "15"
 WIDE_ENOUGH = "120"
 PREVIOUS_WINDOW_STATUS = "#I:#W#{E:@agent_window_suffix}#{?window_flags,#{window_flags}, }"
@@ -462,10 +462,10 @@ class TestEmptiedKeys:
     def test_should_leave_capital_s_unbound_when_tamed_menu_key_is_empty(self, keys: Keys) -> None:
         assert_that(keys.menu_key).is_empty()
 
-    def test_should_bind_no_key_to_a_tamed_command_when_tamed_next_key_and_tamed_menu_key_are_empty(
+    def test_should_bind_no_key_to_the_core_command_when_tamed_next_key_and_tamed_menu_key_are_empty(
         self, keys: Keys
     ) -> None:
-        assert_that(keys.every_key).does_not_contain(TAMED_COMMAND)
+        assert_that(keys.every_key).does_not_contain(CORE_COMMAND)
 
     def test_should_still_bind_s_to_the_agent_session_tree_when_the_keys_are_empty(self, keys: Keys) -> None:
         assert_that(keys.session_tree_key).contains(TREE_FORMAT)

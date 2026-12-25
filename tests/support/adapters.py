@@ -21,9 +21,11 @@ def tracked_names(listed: Iterable[plugin.Adapter]) -> list[str]:
     return [plugin.tracked_name(adapter.wrapper) for adapter in listed]
 
 
-def unlisted_wrappers(listed: Iterable[plugin.Adapter], tracked: Iterable[str]) -> list[str]:
+def unlisted_wrappers(
+    listed: Iterable[plugin.Adapter], tracked: Iterable[str], tools: Iterable[str] = plugin.TOOLS
+) -> list[str]:
     known = tracked_names(listed)
-    return [name for name in plugin.wrapper_names(tracked) if name not in known]
+    return [name for name in plugin.wrapper_names(tracked, tools) if name not in known]
 
 
 def untracked_wrappers(listed: Iterable[plugin.Adapter], tracked: Collection[str]) -> list[str]:

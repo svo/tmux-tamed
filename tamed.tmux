@@ -12,6 +12,7 @@ long_name='#{window_name}'
 default_quiet=15
 status_width=120
 client_wait=60
+tools='palette search'
 
 server_version() {
     version=$(tmux display-message -p '#{version}')
@@ -146,5 +147,9 @@ bind_chosen_key "$menu_key" 'Choose a session from a menu with waiting agents fi
 
 bind_chosen_key "$next_key" 'Go to the next waiting agent' \
     run-shell -b "TMUX_PANE=#{pane_id} $tamed next #{q:client_name}" || exit_status=1
+
+for tool in $tools; do
+    "$root/scripts/tamed-$tool" load || exit_status=1
+done
 
 exit "$exit_status"

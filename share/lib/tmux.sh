@@ -1,0 +1,62 @@
+#!/bin/sh
+
+literal() {
+    case $1 in
+    *';') printf '%s\\;\n' "${1%;}" ;;
+    *) printf '%s\n' "$1" ;;
+    esac
+}
+
+format_text() {
+    literal "$(printf '%s\n' "$1" | sed 's/#/##/g')"
+}
+
+shell_quoted() {
+    printf "'%s'\n" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+setting() {
+    if [ -n "$(tmux show-options -gq "$1")" ]; then
+        tmux show-options -gqv "$1"
+    else
+        printf '%s\n' "$2"
+    fi
+}
+
+switched_on() {
+    [ "$(setting "$1" on)" != off ]
+}
+
+say() {
+    tmux display-message -c "$1" -l "$(literal "$2")"
+}
+
+needs() {
+    command -v "$2" >/dev/null 2>&1 && return 0
+    say "$1" "$2 is not installed"
+    return 1
+}
+
+bound_elsewhere() {
+    binding=$(tmux list-keys -T "$1" "$(literal "$2")" 2>/dev/null) || return 1
+    case $binding in
+    *"tamed-$3 "* | *"$4 "*) return 1 ;;
+    esac
+    return 0
+}
+
+bind_tool_key() {
+    table=$1
+    key=$2
+    note=$3
+    tool=$4
+    helper=$5
+    shift 5
+    [ -n "$key" ] || return 0
+    ! bound_elsewhere "$table" "$key" "$tool" "$helper" || return 0
+    tmux bind-key -N "$note" -T "$table" "$(literal "$key")" "$@" 2>&1
+}
+
+tool_command() {
+    printf '#{q;d:@tamed_command}/tamed-%s\n' "$1"
+}

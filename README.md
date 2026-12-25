@@ -24,6 +24,7 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - `tmux`: 3.8 or later
 - macOS or Linux, with `/bin/sh`, `ps`, `sed`, `awk` and `date` as the system provides them
 - `jq`: 1.6 or later, for the Claude Code hooks
+- `fzf`: 0.60 or later, for the tools; without it a tool's key says `fzf is not installed`
 
 ## Installation
 
@@ -121,6 +122,10 @@ set -g @tamed_trees off
 | `@tamed_trees` | `on` | `off` leaves `s` and `w` as they are instead of binding them to the trees with agent states |
 | `@tamed_status` | `on` | `off` leaves `status-right` and `status-right-length` as they are |
 | `@tamed_window_names` | `on` | `off` leaves `window-status-format` and `window-status-current-format` as they are |
+| `@tamed_palette` | `on` | `off` loads no command palette |
+| `@tamed_palette_key` | `P` | Prefix key for the command palette; empty binds no key |
+| `@tamed_search` | `on` | `off` loads no pane search |
+| `@tamed_search_key` | `F` | Prefix key for the pane search; empty binds no key |
 | `@tamed_tree_pane_prefix` | empty | A format shown in front of every pane in the trees |
 | `@tamed_tree_window_prefix` | empty | A format shown in front of every window in the trees |
 | `@tamed_tree_session_prefix` | empty | A format shown in front of every session in the trees |
@@ -137,8 +142,19 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `prefix S` | The session tree with the sessions menu over it | `@tamed_menu_key` |
 | `prefix s` | The session tree with agent states | `@tamed_trees` |
 | `prefix w` | The window tree with agent states | `@tamed_trees` |
+| `prefix P` | The command palette | `@tamed_palette_key` |
+| `prefix F` | The pane search | `@tamed_search_key` |
 
 `prefix ?` lists them with a note each.
+
+A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette` or `tmux-search`, counts as the tool's own.
+
+### Tools
+
+Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`, and each needs `fzf`.
+
+- **Command palette** (`prefix P`, `tamed-palette`): a searchable list of the key bindings in the prefix and root tables, each by its note, or its command when it has none, with its key beside it. Enter runs the chosen binding as if its key had been pressed, so a prefix key works from the palette whatever the prefix is. Copy-mode keys and mouse keys are left out, since they cannot run from the palette
+- **Pane search** (`prefix F`, `tamed-search`): searches the text of every pane, its scrollback included, and previews the lines around each match. Enter goes to the match's pane, in copy mode with the cursor on the matched line
 
 On the sessions menu, `q` or `Close` closes the menu and the tree under it, and so does a pick. Escape, `C-c` and `C-g` close only the menu and leave the tree, which a second Escape or `q` closes. While the menu is open it takes every key, so `prefix a` does nothing until it closes.
 

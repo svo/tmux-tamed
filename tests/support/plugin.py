@@ -1,6 +1,6 @@
 import shlex
 import subprocess
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -11,6 +11,9 @@ from tests.support.tmux import SESSION, TmuxServer
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_FOLDER = "scripts"
 SHARE_FOLDER = "share"
+LIB_FOLDER = f"{SHARE_FOLDER}/lib"
+TOOL_PREFIX = "tamed-"
+TOOLS = ("palette", "search")
 TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
 
 
@@ -20,6 +23,14 @@ def script_path(name: str) -> Path:
 
 def share_path(name: str) -> Path:
     return ROOT / SHARE_FOLDER / name
+
+
+def tool_path(tool: str) -> Path:
+    return script_path(f"{TOOL_PREFIX}{tool}")
+
+
+def lib_paths() -> list[Path]:
+    return sorted((ROOT / LIB_FOLDER).glob("*.sh"))
 
 
 CORE_COMMAND = "tamed"
@@ -70,9 +81,23 @@ def tracked_name(script: Path) -> str:
     return f"{SCRIPTS_FOLDER}/{script.name}"
 
 
-def wrapper_names(names: Iterable[str]) -> list[str]:
-    core = tracked_name(SCRIPT)
-    return [name for name in names if name.startswith(f"{SCRIPTS_FOLDER}/") and name != core]
+def tool_names(tools: Iterable[str]) -> list[str]:
+    return [tracked_name(tool_path(tool)) for tool in tools]
+
+
+def untracked_tools(tools: Iterable[str], tracked: Collection[str]) -> list[str]:
+    return [name for name in tool_names(tools) if name not in tracked]
+
+
+def wrapper_names(names: Iterable[str], tools: Iterable[str] = TOOLS) -> list[str]:
+    left_out = {tracked_name(SCRIPT), *tool_names(tools)}
+    return [name for name in names if name.startswith(f"{SCRIPTS_FOLDER}/") and name not in left_out]
+
+
+def agent_free_files(names: Iterable[str], tools: Iterable[str] = TOOLS) -> list[str]:
+    tool_files = set(tool_names(tools))
+    shared = [name for name in names if name in tool_files or name.startswith(f"{LIB_FOLDER}/")]
+    return [*CORE_FILES, *shared]
 
 
 def installed(home: Path, command: str = CORE_COMMAND) -> Path:

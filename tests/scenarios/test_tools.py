@@ -1,0 +1,251 @@
+import os
+import subprocess
+from dataclasses import dataclass
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import plugin
+from tests.support.screen import Screen
+from tests.support.tmux import TmuxServer
+
+
+@dataclass(frozen=True)
+class ToolKey:
+    tool: str
+    key: str
+    note: str
+
+
+PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list")
+SEARCH = ToolKey("search", "F", "Search the text of every pane")
+TOOL_KEYS = (PALETTE, SEARCH)
+CHOSEN_KEY = "K"
+USER_BINDING = "display-message mine"
+HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
+REJECTED_KEY = "Ctrl-s"
+PREFIX = "C-b"
+POPUP_TIMEOUT = 10.0
+OUTSIDE = (0, "", "")
+UNKNOWN = (1, "", "")
+MADE_UP_ACTION = "daydream"
+PANE_LINES = "printf 'before-line\\nmarmalade\\nafter-line\\n'; sleep 600"
+QUERY = "marmalade"
+NEIGHBOUR = "after-line"
+ONE_MATCH = " 1/"
+ESCAPE = "Escape"
+PALETTE_PROMPT = "Command:"
+SEARCH_PROMPT = "Search:"
+PALETTE_QUERY = "every pane"
+MISSING_FZF = "fzf is not installed"
+
+
+def tool_command(tool: str) -> str:
+    return f"tamed-{tool} open"
+
+
+def key_name(tool_key: ToolKey) -> str:
+    return tool_key.tool
+
+
+def note_of(server: TmuxServer, key: str) -> str:
+    return server.run("list-keys", "-N", "-T", "prefix", key, check=False).stdout
+
+
+def bindings(server: TmuxServer) -> dict[str, str]:
+    return {tool_key.tool: server.binding(tool_key.key) for tool_key in TOOL_KEYS}
+
+
+def notes(server: TmuxServer) -> dict[str, str]:
+    return {tool_key.tool: note_of(server, tool_key.key) for tool_key in TOOL_KEYS}
+
+
+def run_tool(tool: str, environment: dict[str, str], *arguments: str) -> tuple[int, str, str]:
+    finished = subprocess.run(
+        [str(plugin.tool_path(tool)), *arguments], env=environment, check=False, capture_output=True, encoding="utf-8"
+    )
+    return finished.returncode, finished.stdout, finished.stderr
+
+
+def outside_tmux() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
+
+
+def inside_tmux() -> dict[str, str]:
+    return {**outside_tmux(), "TMUX": "/nowhere,1,0"}
+
+
+def press(screen: Screen, key: str) -> None:
+    screen.send(PREFIX, key)
+
+
+def close_popup(screen: Screen, prompt: str) -> None:
+    screen.send(ESCAPE)
+    screen.wait_for_text_gone(prompt, POPUP_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class Loaded:
+    bindings: dict[str, str]
+    notes: dict[str, str]
+
+
+class TestToolsLoaded:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def loaded(cls, server: TmuxServer) -> Loaded:
+        return Loaded(bindings(server), notes(server))
+
+    @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
+    def test_should_bind_the_tool_to_its_key_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
+        assert_that(loaded.bindings[tool_key.tool]).contains(tool_command(tool_key.tool))
+
+    @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
+    def test_should_note_what_the_key_does_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
+        assert_that(loaded.notes[tool_key.tool]).contains(tool_key.note)
+
+
+@pytest.mark.server_settings("set -g @tamed_palette off", "set -g @tamed_search off")
+class TestToolsTurnedOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def every_key(cls, server: TmuxServer) -> str:
+        return server.tmux("list-keys")
+
+    def test_should_bind_no_palette_key_when_tamed_palette_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{PALETTE.tool}")
+
+    def test_should_bind_no_search_key_when_tamed_search_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{SEARCH.tool}")
+
+
+@dataclass(frozen=True)
+class Chosen:
+    chosen_key: str
+    default_key: str
+    emptied_key: str
+
+
+@pytest.mark.server_settings(f"set -g @tamed_palette_key {CHOSEN_KEY}", "set -g @tamed_search_key ''")
+class TestToolKeysChosen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer) -> Chosen:
+        return Chosen(server.binding(CHOSEN_KEY), server.binding(PALETTE.key), server.binding(SEARCH.key))
+
+    def test_should_bind_the_chosen_key_when_tamed_palette_key_is_set(self, chosen: Chosen) -> None:
+        assert_that(chosen.chosen_key).contains(tool_command(PALETTE.tool))
+
+    def test_should_leave_the_default_key_unbound_when_tamed_palette_key_is_set(self, chosen: Chosen) -> None:
+        assert_that(chosen.default_key).is_empty()
+
+    def test_should_bind_nothing_when_tamed_search_key_is_empty(self, chosen: Chosen) -> None:
+        assert_that(chosen.emptied_key).is_empty()
+
+
+@pytest.mark.server_settings(f"bind-key P {USER_BINDING}", f'bind-key F "{HELPER_BINDING}"')
+class TestKeysBoundBeforeTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> dict[str, str]:
+        return bindings(server)
+
+    def test_should_keep_the_users_binding_when_the_users_key_is_the_palette_key(self, kept: dict[str, str]) -> None:
+        assert_that(kept[PALETTE.tool]).contains(USER_BINDING)
+
+    def test_should_take_over_the_key_when_the_helper_the_search_replaces_holds_it(self, kept: dict[str, str]) -> None:
+        assert_that(kept[SEARCH.tool]).contains(tool_command(SEARCH.tool))
+
+
+@dataclass(frozen=True)
+class Rejected:
+    status: int
+    output: str
+    other_key: str
+
+
+@pytest.mark.server_settings(f"set -g @tamed_palette_key {REJECTED_KEY}")
+@pytest.mark.plugin_load_may_fail
+class TestToolKeyThatTmuxRejects:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rejected(cls, server: TmuxServer) -> Rejected:
+        loading = plugin.try_load(server)
+        return Rejected(loading.returncode, loading.stdout, server.binding(SEARCH.key))
+
+    def test_should_report_the_failure_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.status).is_not_equal_to(0)
+
+    def test_should_name_the_rejected_key_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.output).contains(REJECTED_KEY)
+
+    def test_should_still_bind_the_other_tools_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
+        assert_that(rejected.other_key).contains(tool_command(SEARCH.tool))
+
+
+class TestToolsLoadedTwice:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def every_key(cls, server: TmuxServer) -> str:
+        plugin.load(server)
+        return server.tmux("list-keys")
+
+    @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
+    def test_should_bind_the_tool_once_when_tamed_loads_twice(self, every_key: str, tool_key: ToolKey) -> None:
+        assert_that(every_key.count(tool_command(tool_key.tool))).is_equal_to(1)
+
+
+@dataclass(frozen=True)
+class Linked:
+    palette: str
+    search: str
+
+
+@pytest.mark.loaded_through_link
+class TestToolsThroughALinkedFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def linked(cls, server: TmuxServer, screen: Screen) -> Linked:
+        server.tmux("new-window", "-d", PANE_LINES)
+        press(screen, PALETTE.key)
+        screen.wait_for_text(PALETTE_PROMPT, POPUP_TIMEOUT)
+        screen.send(PALETTE_QUERY)
+        palette = screen.wait_for_text(SEARCH.note, POPUP_TIMEOUT)
+        close_popup(screen, PALETTE_PROMPT)
+        press(screen, SEARCH.key)
+        screen.wait_for_text(SEARCH_PROMPT, POPUP_TIMEOUT)
+        screen.send(QUERY)
+        search = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and NEIGHBOUR in capture, POPUP_TIMEOUT)
+        close_popup(screen, SEARCH_PROMPT)
+        return Linked(palette, search)
+
+    def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
+        assert_that(linked.palette).contains(SEARCH.note)
+
+    def test_should_preview_the_lines_around_a_match_when_search_preview_runs_through_a_linked_folder(
+        self, linked: Linked
+    ) -> None:
+        assert_that(linked.search).contains(NEIGHBOUR)
+
+
+@pytest.mark.server_without("fzf")
+@pytest.mark.server_settings("set -g display-time 10000")
+class TestToolsWithoutFzf:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> str:
+        press(screen, PALETTE.key)
+        return screen.wait_for_text(MISSING_FZF, POPUP_TIMEOUT)
+
+    def test_should_say_that_fzf_is_missing_when_the_palette_key_is_pressed_without_it(self, shown: str) -> None:
+        assert_that(shown).contains(MISSING_FZF)
+
+
+@pytest.mark.parametrize("tool", plugin.TOOLS)
+def test_should_do_nothing_when_a_tool_runs_outside_tmux(tool: str) -> None:
+    assert_that(run_tool(tool, outside_tmux(), "load")).is_equal_to(OUTSIDE)
+
+
+@pytest.mark.parametrize("tool", plugin.TOOLS)
+def test_should_fail_quietly_when_a_tool_is_given_an_action_it_does_not_know(tool: str) -> None:
+    assert_that(run_tool(tool, inside_tmux(), MADE_UP_ACTION)).is_equal_to(UNKNOWN)
