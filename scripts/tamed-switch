@@ -50,7 +50,14 @@ choices() {
 create() {
     name=$(printf '%s\n' "$1" | sed -e 's/[.:#]/_/g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 0
-    target=$(tmux list-sessions -F "#{session_id}$tab#{session_name}" | awk -F "$tab" -v name="$name" '$2 == name { print $1; exit }')
+    target=$(tmux list-sessions -F "#{session_id}$tab#{session_name}" | name=$name awk -F "$tab" '
+        BEGIN {
+            typed = ENVIRON["name"]
+            listed = typed
+            gsub(/\\/, "&&", listed)
+        }
+        $2 == typed || $2 == listed { print $1; exit }
+    ')
     [ -n "$target" ] || target=$(tmux new-session -d -P -F '#{session_id}' -s "$(format_value "$name")" -c "$(format_value "$2")") || return 0
     tmux switch-client -c "$client" -t "$target"
 }

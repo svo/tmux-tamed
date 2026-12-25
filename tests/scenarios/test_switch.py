@@ -5,7 +5,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer, argument
+from tests.support.tmux import SESSION, TmuxServer, argument
 
 PREFIX = "C-b"
 SWITCH_KEY = "O"
@@ -26,6 +26,8 @@ STYLED_SESSION = "tag_[x]"
 STYLED_QUERY = "tag"
 SEMICOLON_FOLDER = "semi;"
 TYPED_IN_SEMICOLON_FOLDER = "colon-idea"
+BACKSLASHED_SESSION = "a\\b"
+LISTED_BACKSLASHED_SESSION = "a\\\\b"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -202,6 +204,46 @@ class TestSwitchCreatesASessionAsTypedInAFolderEndingInASemicolon:
         self, placed: Placed
     ) -> None:
         assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
+
+
+@dataclass(frozen=True)
+class FoundByName:
+    existing: str
+    as_given: str
+    as_listed: str
+
+
+def chosen_as_typed(server: TmuxServer, screen: Screen, name: str, expected: str) -> str:
+    screen.show(SESSION)
+    opened(screen)
+    screen.send(name)
+    screen.wait_for_text(f"{PROMPT} {name}", WAIT_TIMEOUT)
+    screen.send("M-Enter")
+    server.wait_until(lambda: client_format(server, screen, "#{session_id}") == expected, WAIT_TIMEOUT)
+    screen.wait_for_text_gone(PROMPT, WAIT_TIMEOUT)
+    return client_format(server, screen, "#{session_id}")
+
+
+class TestSwitchToASessionWhoseNameHoldsABackslash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def found(cls, server: TmuxServer, screen: Screen) -> FoundByName:
+        existing = server.tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", BACKSLASHED_SESSION)
+        return FoundByName(
+            existing,
+            chosen_as_typed(server, screen, BACKSLASHED_SESSION, existing),
+            chosen_as_typed(server, screen, LISTED_BACKSLASHED_SESSION, existing),
+        )
+
+    def test_should_switch_to_the_session_when_switch_choose_is_given_its_name_with_a_backslash(
+        self, found: FoundByName
+    ) -> None:
+        assert_that(found.as_given).is_equal_to(found.existing)
+
+    def test_should_switch_to_the_session_when_switch_choose_is_given_its_name_as_tmux_lists_it(
+        self, found: FoundByName
+    ) -> None:
+        assert_that(found.as_listed).is_equal_to(found.existing)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_switch_key {CHOSEN_KEY}")

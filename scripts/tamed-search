@@ -80,8 +80,9 @@ choose)
     choice=$(printf '%s\n' "$panes" | while IFS=$tab read -r _ _ pane label; do
         file=$work/${pane#%}
         tmux capture-pane -p -S - -E - -t "$pane" >"$file" 2>/dev/null || continue
-        awk -v pane="$pane" -v label="$label" -v width="$width" '
+        label=$label awk -v pane="$pane" -v width="$width" '
             BEGIN {
+                label = ENVIRON["label"]
                 pad = width - (length(label) - 2 * gsub(/›/, "›", label))
                 while (pad-- > 0)
                     label = label " "
