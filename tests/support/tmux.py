@@ -28,6 +28,7 @@ CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
 VAGRANT_FILE_VARIABLE = "FAKE_VAGRANT_FILE"
+AGENT_FILE_VARIABLE = "FAKE_AGENT_FILE"
 MACOS_FILE_VARIABLE = "FAKE_MACOS_FILE"
 BLOCKED_FILE_VARIABLE = "FAKE_BLOCKED_FILE"
 DEFAULTS_FILE_VARIABLE = "FAKE_DEFAULTS_FILE"
@@ -162,6 +163,7 @@ class TmuxServer:
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
         self.vagrant_file = work / "vagrant"
+        self.agent_file = work / "agent_calls"
         self.macos_file = work / "macos"
         self.blocked_file = work / "blocked"
         self.defaults_file = work / "defaults.plist"
@@ -189,6 +191,7 @@ class TmuxServer:
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
         environment[VAGRANT_FILE_VARIABLE] = str(self.vagrant_file)
+        environment[AGENT_FILE_VARIABLE] = str(self.agent_file)
         environment[MACOS_FILE_VARIABLE] = str(self.macos_file)
         environment[BLOCKED_FILE_VARIABLE] = str(self.blocked_file)
         environment[DEFAULTS_FILE_VARIABLE] = str(self.defaults_file)
@@ -306,6 +309,9 @@ class TmuxServer:
 
     def vagrant_calls(self) -> list[list[str]]:
         return recorded_calls(self.vagrant_file)
+
+    def agent_calls(self) -> list[list[str]]:
+        return recorded_calls(self.agent_file)
 
     def macos_calls(self, command: str) -> list[list[str]]:
         return [call[1:] for call in recorded_calls(self.macos_file) if call[0] == command]

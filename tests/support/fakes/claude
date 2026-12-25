@@ -1,0 +1,8 @@
+#!/bin/sh
+
+[ -n "$FAKE_AGENT_FILE" ] || exit 0
+{
+    printf '%s' "${0##*/}"
+    printf '\037%s' "$@"
+    printf '\n'
+} >>"$FAKE_AGENT_FILE"

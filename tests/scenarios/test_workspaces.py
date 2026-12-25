@@ -231,13 +231,13 @@ class Opened:
     panes: int
     path: str
     bookmark: str
-    host_screen: str
+    agent_calls: list[list[str]]
     unknown_screen: str
     current: str
     orchard: str
 
 
-@pytest.mark.server_settings(LONG_MESSAGES)
+@pytest.mark.server_settings(LONG_MESSAGES, NON_LOGIN_PANES)
 class TestOpenASavedWorkspace:
     @pytest.fixture(scope="class")
     @classmethod
@@ -265,7 +265,7 @@ class TestOpenASavedWorkspace:
         message = screen.wait_for_text("Restored 2 sessions", WAIT_TIMEOUT)
         host = server.tmux("display-message", "-p", "-t", "orchard:1.0", "#{pane_id}")
         unknown = server.tmux("display-message", "-p", "-t", "orchard:1.1", "#{pane_id}")
-        server.wait_until(lambda: resumed_by(HOST_ID) in shown(server, host), WAIT_TIMEOUT)
+        server.wait_until(lambda: len(server.agent_calls()) > 0, WAIT_TIMEOUT)
         return Opened(
             menu,
             message,
@@ -274,7 +274,7 @@ class TestOpenASavedWorkspace:
             len(server.tmux("list-panes", "-t", "orchard:1", "-F", "#{pane_id}").splitlines()),
             server.display("#{pane_current_path}", host),
             server.display("#{@tamed_bookmark}", host),
-            shown(server, host),
+            server.agent_calls(),
             shown(server, unknown),
             global_value(server, "@tamed_workspaces_current"),
             str(orchard),
@@ -300,10 +300,10 @@ class TestOpenASavedWorkspace:
     ) -> None:
         assert_that(opened.bookmark).is_equal_to(BOOKMARKED_AT)
 
-    def test_should_type_the_command_its_adapter_prints_when_workspaces_open_restores_an_agent(
+    def test_should_run_the_command_its_adapter_prints_when_workspaces_open_restores_an_agent(
         self, opened: Opened
     ) -> None:
-        assert_that(opened.host_screen).contains(resumed_by(HOST_ID))
+        assert_that(opened.agent_calls).is_equal_to([resumed_by(HOST_ID).split(" ")])
 
     def test_should_type_nothing_when_workspaces_open_finds_no_adapter_for_the_agent(self, opened: Opened) -> None:
         assert_that(opened.unknown_screen).does_not_contain("quokka")
