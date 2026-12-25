@@ -49,7 +49,7 @@ connect() {
 
 [ "$1" != connect ] || connect "$2" "$3"
 
-exec >/dev/null 2>&1
+[ "$1" = load ] || exec >/dev/null 2>&1
 
 [ -n "$TMUX" ] || exit 0
 
@@ -61,8 +61,6 @@ self=$(shell_quoted "$0")
 command=$(tool_command workspaces)
 saved=${XDG_DATA_HOME:-$HOME/.local/share}/tmux/workspaces
 state=${XDG_STATE_HOME:-$HOME/.local/state}/tmux
-autosaved=$state/workspace.tsv
-before=$state/workspace-before-restart.tsv
 client=$2
 agent='#{?#{||:#{@agent_waiting},#{@agent_working}},#{@agent_resume},}'
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
@@ -72,6 +70,23 @@ valid() {
     '' | .* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' '_.-]*) return 1 ;;
     esac
     return 0
+}
+
+server_workspace() {
+    socket=$(tmux display-message -p '#{socket_path}')
+    socket=${socket##*/}
+    if [ "$socket" = default ]; then
+        printf '%s/workspace\n' "$state"
+    else
+        printf '%s/workspace-%s\n' "$state" "$(printf '%s' "$socket" | LC_ALL=C tr -c 'A-Za-z0-9._-' '[_*]')"
+    fi
+}
+
+selectable() {
+    case $1 in
+    -*) printf '#[default]%s\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+    esac
 }
 
 date_of() {
@@ -180,7 +195,7 @@ restore_from() {
                 ;;
             esac
             read -r sid wid created last <<EOF
-$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' -s "$(format_text "$name")" -n "$(format_text "$wname")" -c "$(format_text "$path")")
+$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' -s "$(format_value "$name")" -n "$(format_value "$wname")" -c "$(format_value "$path")")
 EOF
             [ -n "$sid" ] || continue
             restored=$((restored + 1))
@@ -196,13 +211,13 @@ EOF
             close_window
             window=$index
             read -r wid last <<EOF
-$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_text "$wname")" -c "$(format_text "$path")")
+$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_value "$wname")" -c "$(format_value "$path")")
 EOF
             [ -n "$wid" ] || continue
             open_window
         else
             [ -n "$wid" ] || continue
-            last=$(tmux split-window -d -P -F '#{pane_id}' -t "$last" -c "$(format_text "$path")") || continue
+            last=$(tmux split-window -d -P -F '#{pane_id}' -t "$last" -c "$(format_value "$path")") || continue
             tmux select-layout -t "$wid" tiled
         fi
         [ -z "$bookmark" ] || tmux set-option -p -t "$last" @tamed_bookmark "$(literal "$bookmark")"
@@ -245,9 +260,25 @@ run_action() {
     printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s"\n' "$1" "$2"
 }
 
+unhook_autosave() {
+    hooks=$(tmux show-hooks -g \; show-hooks -gw | awk '/^[a-z-]+\[43\] / && /tamed-workspaces autosave/ { print $1 }')
+    set --
+    while IFS= read -r hook; do
+        [ -n "$hook" ] || continue
+        [ $# -eq 0 ] || set -- "$@" ';'
+        set -- "$@" set-hook -gu "$hook"
+    done <<EOF
+$hooks
+EOF
+    [ $# -eq 0 ] || tmux "$@"
+}
+
 case $1 in
 load)
-    switched_on @tamed_workspaces || exit 0
+    switched_on @tamed_workspaces || {
+        unhook_autosave
+        exit
+    }
     status=0
     bind_tool_key prefix "$(setting @tamed_workspaces_key W)" 'Save, restore or delete workspaces' workspaces tmux-workspace \
         choose-tree -Zs -F '#{E:@agent_session_tree_format}' '\;' run-shell -b "$command menu #{q:client_name} #{pane_id}" || status=1
@@ -260,6 +291,7 @@ load)
     exit "$status"
     ;;
 autosave)
+    switched_on @tamed_workspaces || exit 0
     now=$(date +%s)
     if ! tmux set-option -g -o @tamed_workspaces_saving "$now"; then
         since=$(tmux show-options -gqv @tamed_workspaces_saving)
@@ -268,6 +300,9 @@ autosave)
     fi
     sleep 5
     tmux set-option -gu @tamed_workspaces_saving
+    workspace=$(server_workspace)
+    autosaved=$workspace.tsv
+    before=$workspace-before-restart.tsv
     started=$(tmux display-message -p '#{start_time}')
     if [ -f "$autosaved" ]; then
         read -r _ _ server _ <"$autosaved"
@@ -281,6 +316,7 @@ autosave)
 menu)
     pane=$3
     leave=$(tree_closer "$pane")
+    before=$(server_workspace)-before-restart.tsv
     set --
     if [ -f "$before" ]; then
         set -- "$@" "Restore from before tmux restarted · $(describe "$before")" r "$leave ; $(run_action restore)" ''
@@ -291,7 +327,7 @@ menu)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$name · $(describe "$saved/$name.tsv")" "$key" "$leave ; $(run_action open " '$name'")"
+        set -- "$@" "$(selectable "$name · $(describe "$saved/$name.tsv")")" "$key" "$leave ; $(run_action open " '$name'")"
     done <<EOF
 $names
 EOF
@@ -322,7 +358,7 @@ open)
     restore_from "$saved/$name.tsv" "$name"
     ;;
 restore)
-    restore_from "$before"
+    restore_from "$(server_workspace)-before-restart.tsv"
     ;;
 choose-removal)
     pane=$3
@@ -334,7 +370,7 @@ choose-removal)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$name" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"##{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+        set -- "$@" "$(selectable "$name")" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
     done <<EOF
 $names
 EOF

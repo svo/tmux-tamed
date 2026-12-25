@@ -16,6 +16,10 @@ OTHER_SESSION = "orchard"
 MATCH = "kumquat"
 LINES = f"seq 1 40; echo {MATCH}; seq 41 80; sleep 600"
 IN_COPY_MODE = "1"
+BACKSLASHED_SESSION = "ops\\temp"
+LISTED_BACKSLASHED_SESSION = "ops\\\\temp"
+BACKSLASHED_MATCH = "persimmon"
+BACKSLASHED_LINES = f"echo {BACKSLASHED_MATCH}; sleep 600"
 
 
 @dataclass(frozen=True)
@@ -57,3 +61,23 @@ class TestSearchGoesToTheChosenLine:
 
     def test_should_put_the_cursor_on_the_match_when_search_load_has_bound_the_key(self, jumped: Jumped) -> None:
         assert_that(jumped.cursor_line).is_equal_to(MATCH)
+
+
+class TestSearchListsASessionWhoseNameHoldsABackslash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def listed(cls, server: TmuxServer, screen: Screen) -> str:
+        pane = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", BACKSLASHED_SESSION, BACKSLASHED_LINES)
+        server.wait_until(lambda: BACKSLASHED_MATCH in server.tmux("capture-pane", "-p", "-t", pane), JUMP_TIMEOUT)
+        screen.send(PREFIX, SEARCH_KEY)
+        screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
+        screen.send(BACKSLASHED_MATCH)
+        listed = screen.wait_for_capture(lambda capture: ONE_MATCH in capture, POPUP_TIMEOUT)
+        screen.send("Escape")
+        screen.wait_for_text_gone(PROMPT, POPUP_TIMEOUT)
+        return listed
+
+    def test_should_label_the_line_with_the_session_name_as_tmux_lists_it_when_search_choose_finds_a_backslash(
+        self, listed: str
+    ) -> None:
+        assert_that(listed).contains(f"{LISTED_BACKSLASHED_SESSION} › ")

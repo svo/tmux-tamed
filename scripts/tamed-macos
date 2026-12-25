@@ -72,17 +72,28 @@ restore() {
     done
 }
 
+stop_watcher() {
+    [ -z "$(tmux show-options -gq "$1")" ] || tmux set-option -gu "$1"
+}
+
 case $1 in
 load)
-    switched_on @tamed_macos || exit 0
+    if ! switched_on @tamed_macos; then
+        stop_watcher @tamed_macos_watch
+        exit 0
+    fi
+    stop_watcher @documents_access_watch
     command -v tccutil >/dev/null || exit 0
     tmux run-shell -b "$command watch"
     ;;
 watch)
     tmux set-option -g @tamed_macos_watch "$$" || exit 0
     reset=0
+    looked=
     while sleep "${2:-30}"; do
         [ "$(tmux show-options -gqv @tamed_macos_watch)" = "$$" ] || exit 0
+        [ -n "$looked" ] || stop_watcher @documents_access_watch
+        looked=1
         working_in_documents || continue
         if ! blocked; then
             reset=0

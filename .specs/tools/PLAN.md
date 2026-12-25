@@ -52,7 +52,7 @@ Support:
 - `tests/conftest.py`: a marker `server_stubs(folder)` that puts one more folder of stubs first on the server's `PATH`, for the stubs no other class should meet, such as an `ls` that reports a blocked Documents folder
 - Stubs: `xdg-open` and `open` append their arguments to the file `FAKE_OPENED_FILE` names, which every `TmuxServer` points into its work folder; `tccutil` records its arguments the same way; `defaults` keeps Terminal's preferences in a plist in the work folder, through the real `plutil` on macOS
 - A fake editor that records its arguments, for notes and follow
-- fzf runs for real inside the popups the screen shows; the scenarios wait for its prompt and for its `load` event's mark before they type
+- fzf runs for real inside the popups the screen shows; the scenarios wait for its prompt before they type. The notes finder takes keys while its list loads: an Enter that matches nothing yet sets its border label to `pending`, and its `load` event then accepts the match or prints the query, so a scenario need not wait for the list
 
 Boundaries (`tests/test_boundaries.py`):
 
@@ -109,6 +109,7 @@ The contract only grows: new commands, new options and the adapters' optional `r
 - Keys bound to the helpers' commands are taken over by the tools, and the workspace hooks replace the helper's at index 43
 - `load` of bookmarks copies every pane's `@bookmark` to `@tamed_bookmark` and unsets `@bookmark`, once, in one `tmux` call per pane that has one; a saved workspace's bookmark column restores as `@tamed_bookmark`
 - notes commit to a repository marked by `tamed-notes.commit` or by the helper's `tmux-notes.commit`
+- `tamed-macos load`, with the tool on, and its watcher's first look unset the helper's `@documents_access_watch` when it is set, so that the helper's watcher ends at its next look and tamed's replaces it
 - workspaces read the files the helper wrote, with or without #10's column for a remote conversation, under the same header, and keep writing that header
 - A `CHANGELOG.md` entry names each migration, and each has a scenario for the helper's form beside the tool's
 
@@ -173,7 +174,7 @@ Pull request 7, the release, asked for first:
 - Risk: a bashism works on macOS and fails under dash → Mitigation: `./test.sh` runs the suite in the builder image
 - Risk: a scenario depends on timing, above all fzf in a popup → Mitigation: `wait_until` on the screen's text and fzf's `load` event, never a sleep that stands for loading
 - Risk: a function exceeds xenon grade A → Mitigation: extract well-named helpers
-- Risk: eight `load`s slow every server start, the user's and every scenario's → Mitigation: each `load` asks tmux once for the bindings it checks and binds in one call; the time of a load is measured before and after in task 7
+- Risk: eight `load`s slow every server start, the user's and every scenario's → Mitigation: none yet. Each `load` asks tmux about each of its keys with its own `list-keys -T <table> <key>` and binds each key in a call of its own, and `setting` reads each option with one or two `show-options` calls. Measured on a Mac, a fresh server's load takes about 0.3 to 0.4 s with every tool `off` and 0.6 to 0.7 s with all of them on, so the tools add about 250 to 300 ms to each load. Reading each key table and the options once and binding each tool's keys in one call would cut that; it waits until the cost matters
 - Risk: on by default, a tool takes a key the user bound → Mitigation: `bind_tool_key` leaves any key bound to something else, with its scenario
 - Risk: `shellcheck` stops following a module that a variable names → Mitigation: the literal source line and `source-path=SCRIPTDIR`, checked by `bin/test`'s `shellcheck -x`
 - Risk: fzf's actions differ between the pinned release and Homebrew's newer one → Mitigation: the tools use only actions the pinned release has, and the macOS job runs the same scenarios on Homebrew's

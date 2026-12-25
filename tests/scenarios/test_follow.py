@@ -25,7 +25,14 @@ LINK = "https://example.org/linked"
 STOPPED_CLOCK = 1_000_000_000
 FILE_LINE = "3"
 WIKILINK_NOTE = "Plans"
+QUESTION_NOTE = "What next?"
+QUESTION_DECOY = "What nextX"
 NOTHING = "Nothing to follow under the cursor"
+NO_NOTE = "No note to open"
+OUTSIDE = "../outside"
+NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
+NO_OPENER = "xdg-open is not installed"
+STYLED_FOLDER = "#[x]src"
 GIT = shutil.which("git") or "git"
 
 
@@ -65,6 +72,21 @@ def git_subjects(folder: Path) -> list[str]:
 def window_paths(server: TmuxServer) -> list[str]:
     listed = server.tmux("list-windows", "-F", "#{pane_current_path}")
     return [resolved(path) for path in listed.splitlines()]
+
+
+def follow_selection(server: TmuxServer, screen: Screen, text: str) -> int:
+    selection = shlex.join(
+        [str(plugin.tool_path("follow")), "selection", screen.client, screen.shown_pane, str(server.work)]
+    )
+    command = f"{shlex.join(['printf', '%s', text])} | {selection}"
+    return server.run("run-shell", command, check=False).returncode
+
+
+def follow_the_link_under_the_cursor(server: TmuxServer, screen: Screen) -> None:
+    pane = screen.shown_pane
+    show_line(server, pane, server.work, f"visit {URL} then")
+    put_cursor_on(server, pane, URL)
+    screen.send(FOLLOW_KEY)
 
 
 @dataclass(frozen=True)
@@ -121,6 +143,32 @@ class TestFollowASelectedLink:
         assert_that(opened).is_equal_to(URL)
 
 
+@pytest.mark.server_without("xdg-open")
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowALinkWithOpen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> str:
+        follow_the_link_under_the_cursor(server, screen)
+        return first_opened(server)
+
+    def test_should_open_the_link_with_open_when_follow_cursor_finds_no_xdg_open(self, opened: str) -> None:
+        assert_that(opened).is_equal_to(URL)
+
+
+@pytest.mark.server_without("xdg-open", "open")
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowALinkWithoutAnOpener:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        follow_the_link_under_the_cursor(server, screen)
+        return screen.wait_for_text(NO_OPENER, WAIT_TIMEOUT)
+
+    def test_should_say_that_xdg_open_is_missing_when_follow_cursor_finds_no_opener(self, shown: str) -> None:
+        assert_that(shown).contains(NO_OPENER)
+
+
 @dataclass(frozen=True)
 class Wikilink:
     edit: list[str]
@@ -150,6 +198,95 @@ class TestFollowAWikilink:
         assert_that(wikilink.commits).is_equal_to([f"Add {WIKILINK_NOTE}.md"])
 
 
+@dataclass(frozen=True)
+class Unchanged:
+    messages: str
+    status: int
+    edits: list[list[str]]
+    note: str
+
+
+class TestFollowANoteLeftUnchanged:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def unchanged(cls, server: TmuxServer, screen: Screen) -> Unchanged:
+        notes = server.work / "notes"
+        note = str(notes / f"{WIKILINK_NOTE}.md")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] again")
+        status = follow_selection(server, screen, note)
+        return Unchanged(server.tmux("show-messages"), status, [edit[1:] for edit in server.edited()], note)
+
+    def test_should_say_nothing_when_follow_selection_opens_the_note_of_a_wikilink_again(
+        self, unchanged: Unchanged
+    ) -> None:
+        assert_that(unchanged.messages).does_not_contain(NO_NOTE)
+
+    def test_should_succeed_when_follow_selection_opens_a_note_left_unchanged(self, unchanged: Unchanged) -> None:
+        assert_that(unchanged.status).is_equal_to(0)
+
+    def test_should_open_the_note_each_time_when_follow_selection_follows_it_three_times(
+        self, unchanged: Unchanged
+    ) -> None:
+        assert_that(unchanged.edits).is_equal_to([[unchanged.note]] * 3)
+
+
+@dataclass(frozen=True)
+class Existing:
+    edit: list[str]
+    note: str
+
+
+class TestFollowAWikilinkToANoteNamedWithAWildcard:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def existing(cls, server: TmuxServer, screen: Screen) -> Existing:
+        notes = server.work / "notes"
+        note = notes / "Later" / f"{QUESTION_NOTE}.md"
+        note.parent.mkdir(parents=True)
+        note.write_text(f"# {QUESTION_NOTE}\n", encoding="utf-8")
+        (notes / f"{QUESTION_DECOY}.md").write_text(f"# {QUESTION_DECOY}\n", encoding="utf-8")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{QUESTION_NOTE}]] soon")
+        return Existing(first_edit(server)[1:], str(note))
+
+    def test_should_open_the_note_of_exactly_that_name_when_follow_selection_is_on_a_wikilink_holding_a_question_mark(
+        self, existing: Existing
+    ) -> None:
+        assert_that(existing.edit).is_equal_to([existing.note])
+
+
+@dataclass(frozen=True)
+class Escaping:
+    message: str
+    outside: bool
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAWikilinkOutOfTheNotes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def escaping(cls, server: TmuxServer, screen: Screen) -> Escaping:
+        server.tmux("set-option", "-g", NOTES_DIR, str(server.work / "notes"))
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, f"see [[{OUTSIDE}]] today")
+        put_cursor_on(server, pane, "outside")
+        screen.send(FOLLOW_KEY)
+        message = screen.wait_for_text(NOT_A_NOTE, WAIT_TIMEOUT)
+        return Escaping(message, (server.work / "outside.md").exists())
+
+    def test_should_create_nothing_outside_the_notes_when_follow_cursor_is_on_a_wikilink_that_leaves_them(
+        self, escaping: Escaping
+    ) -> None:
+        assert_that(escaping.outside).is_false()
+
+    def test_should_say_it_is_no_note_name_when_follow_cursor_is_on_a_wikilink_that_leaves_the_notes(
+        self, escaping: Escaping
+    ) -> None:
+        assert_that(escaping.message).contains(NOT_A_NOTE)
+
+
 @pytest.mark.server_settings(VI_KEYS)
 class TestFollowAFolder:
     @pytest.fixture(scope="class")
@@ -165,6 +302,22 @@ class TestFollowAFolder:
         return [resolved(str(folder / "src")), *window_paths(server)]
 
     def test_should_open_a_window_in_the_folder_when_follow_cursor_finds_a_folder(self, paths: list[str]) -> None:
+        assert_that(paths[1:]).contains(paths[0])
+
+
+class TestFollowAFolderNamedWithStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def paths(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        folder = server.work / STYLED_FOLDER
+        folder.mkdir()
+        follow_selection(server, screen, str(folder))
+        server.wait_until(lambda: len(window_paths(server)) == 2, WAIT_TIMEOUT)
+        return [resolved(str(folder)), *window_paths(server)]
+
+    def test_should_open_a_window_in_the_folder_when_follow_selection_names_a_folder_holding_style_markup(
+        self, paths: list[str]
+    ) -> None:
         assert_that(paths[1:]).contains(paths[0])
 
 

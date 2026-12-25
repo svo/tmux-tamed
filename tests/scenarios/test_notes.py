@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from assertpy import assert_that
 
+from tests.support import plugin
 from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
@@ -29,6 +31,9 @@ NOTES_PROMPT = "Notes:"
 ALL_PROMPT = "Notes and projects:"
 ONE_MATCH = " 1/"
 NO_MATCH = " 0/"
+NOTHING_LISTED = " 0/0"
+BOTH_LISTED = " 2/2"
+ATTEMPTS = 3
 DAILY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
 OWNER_ONLY = 0o700
 MARKED = "true"
@@ -39,6 +44,11 @@ FIRST_LINE = "# alpha"
 TYPED_OVER_A_MATCH = "alp"
 OLDER_TIME = 1_000_000_000
 NEWER_TIME = 2_000_000_000
+NEWEST_NOTE = "zulu"
+OLDEST_NOTE = "alpha"
+MISSING_EDITOR = "no-such-editor"
+STYLED_NOTES = "#[x]notes"
+SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
 
 
@@ -75,6 +85,11 @@ def first_edit(server: TmuxServer) -> list[str]:
     server.wait_until(lambda: server.edited() != [], WAIT_TIMEOUT)
     edits = server.edited()
     return edits[0] if edits else []
+
+
+def edited_folder(server: TmuxServer) -> str:
+    edit = first_edit(server)
+    return str(Path(edit[0]).resolve()) if edit else ""
 
 
 def wait_for_commit(server: TmuxServer, folder: Path) -> list[str]:
@@ -141,18 +156,87 @@ class TestDailyNoteInANewFolder:
         assert_that(daily.commits).is_equal_to([f"Add Daily/{daily.name}"])
 
 
+@dataclass(frozen=True)
+class Unrecorded:
+    history: bool
+    edit: list[str]
+    created: list[str]
+
+
+@dataclass(frozen=True)
+class StyledFolder:
+    notes: str
+    edited_in: str
+
+
+class TestDailyNoteInAFolderNamedWithStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def styled(cls, server: TmuxServer, screen: Screen) -> StyledFolder:
+        notes = use_notes(server, server.work / STYLED_NOTES)
+        press(screen, DAILY_KEY)
+        edited_in = edited_folder(server)
+        return StyledFolder(str(notes.resolve()), edited_in)
+
+    def test_should_open_the_editor_in_the_notes_folder_when_tamed_notes_dir_holds_style_markup(
+        self, styled: StyledFolder
+    ) -> None:
+        assert_that(styled.edited_in).is_equal_to(styled.notes)
+
+
 @pytest.mark.server_settings("set -g @tamed_notes_history off")
 class TestDailyNoteWithoutHistory:
     @pytest.fixture(scope="class")
     @classmethod
-    def history(cls, server: TmuxServer, screen: Screen) -> bool:
+    def unrecorded(cls, server: TmuxServer, screen: Screen) -> Unrecorded:
         notes = use_notes(server, server.work / "notes")
         press(screen, DAILY_KEY)
-        first_edit(server)
-        return (notes / ".git").exists()
+        edit = first_edit(server)
+        return Unrecorded((notes / ".git").exists(), edit, [str(note) for note in daily_notes(notes)])
 
-    def test_should_keep_no_history_when_tamed_notes_history_is_off(self, history: bool) -> None:
-        assert_that(history).is_false()
+    def test_should_keep_no_history_when_tamed_notes_history_is_off(self, unrecorded: Unrecorded) -> None:
+        assert_that(unrecorded.history).is_false()
+
+    def test_should_open_the_new_daily_note_when_tamed_notes_history_is_off(self, unrecorded: Unrecorded) -> None:
+        assert_that(unrecorded.edit[1:]).is_equal_to(["+", *unrecorded.created])
+
+
+@dataclass(frozen=True)
+class Reopened:
+    status: int
+    edits: list[list[str]]
+    created: list[str]
+
+
+class TestDailyNoteOpenedAgainUnchanged:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reopened(cls, server: TmuxServer, screen: Screen) -> Reopened:
+        notes = use_notes(server, server.work / "notes")
+        command = shlex.join([str(plugin.tool_path("notes")), "daily", screen.client])
+        server.run("run-shell", command, check=False)
+        status = server.run("run-shell", command, check=False).returncode
+        return Reopened(status, [edit[1:] for edit in server.edited()], [str(note) for note in daily_notes(notes)])
+
+    def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, reopened: Reopened) -> None:
+        assert_that(reopened.status).is_equal_to(0)
+
+    def test_should_open_the_note_each_time_when_notes_daily_runs_twice(self, reopened: Reopened) -> None:
+        assert_that(reopened.edits).is_equal_to([["+", *reopened.created]] * 2)
+
+
+@pytest.mark.server_environment(VISUAL=MISSING_EDITOR)
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestDailyNoteWithoutTheEditor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        use_notes(server, server.work / "notes")
+        press(screen, DAILY_KEY)
+        return screen.wait_for_text(f"{MISSING_EDITOR} is not installed", WAIT_TIMEOUT)
+
+    def test_should_say_that_the_editor_is_missing_when_notes_daily_cannot_find_it(self, shown: str) -> None:
+        assert_that(shown).contains(f"{MISSING_EDITOR} is not installed")
 
 
 @dataclass(frozen=True)
@@ -288,6 +372,71 @@ class TestFindCreatesANote:
         assert_that(created.commits).is_equal_to([f"Add {TYPED_NOTE}.md"])
 
 
+@dataclass(frozen=True)
+class TypedAhead:
+    listed: str
+    edit: list[str]
+    path: str
+
+
+@pytest.mark.server_stubs(SLOW_RIPGREP)
+class TestFindCreatesANoteTypedBeforeTheNotesHaveLoaded:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed_ahead(cls, server: TmuxServer, screen: Screen) -> TypedAhead:
+        notes = use_notes(server, server.work / "notes")
+        notes.mkdir()
+        (notes / "alpha.md").write_text(f"{FIRST_LINE}\n", encoding="utf-8")
+        open_finder(screen)
+        listed = screen.wait_for_text(NOTHING_LISTED, WAIT_TIMEOUT)
+        screen.send(TYPED_NOTE, "Enter")
+        return TypedAhead(listed, first_edit(server)[1:], str(notes / f"{TYPED_NOTE}.md"))
+
+    def test_should_take_keys_before_its_list_has_loaded_when_notes_choose_reads_a_slow_notes_list(
+        self, typed_ahead: TypedAhead
+    ) -> None:
+        assert_that(typed_ahead.listed).contains(NOTHING_LISTED)
+
+    def test_should_create_the_note_as_typed_when_notes_loaded_finds_an_enter_pressed_before_the_list(
+        self, typed_ahead: TypedAhead
+    ) -> None:
+        assert_that(typed_ahead.edit).is_equal_to([typed_ahead.path])
+
+
+def create_typed_with_its_enter(server: TmuxServer, screen: Screen, note: Path) -> list[list[str]]:
+    before = len(server.edited())
+    open_finder(screen)
+    screen.wait_for_text(BOTH_LISTED, WAIT_TIMEOUT)
+    screen.send(TYPED_NOTE, "Enter")
+    server.wait_until(lambda: len(server.edited()) > before, WAIT_TIMEOUT)
+    screen.wait_for_text_gone(NOTES_PROMPT, WAIT_TIMEOUT)
+    note.unlink(missing_ok=True)
+    return [edit[1:] for edit in server.edited()[before:]][:1]
+
+
+@dataclass(frozen=True)
+class Opened:
+    edits: list[list[str]]
+    path: str
+
+
+class TestFindCreatesANoteTypedWithItsEnter:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> Opened:
+        notes = use_notes(server, server.work / "notes")
+        notes.mkdir()
+        (notes / "alpha.md").write_text(f"{FIRST_LINE}\n", encoding="utf-8")
+        note = notes / f"{TYPED_NOTE}.md"
+        edits = [edit for _ in range(ATTEMPTS) for edit in create_typed_with_its_enter(server, screen, note)]
+        return Opened(edits, str(note))
+
+    def test_should_create_the_note_as_typed_when_notes_pick_runs_before_the_typed_name_is_matched(
+        self, opened: Opened
+    ) -> None:
+        assert_that(opened.edits).is_equal_to([[opened.path]] * ATTEMPTS)
+
+
 class TestFindCreatesANoteAsTyped:
     @pytest.fixture(scope="class")
     @classmethod
@@ -311,14 +460,16 @@ class TestFindListsTheNewestNoteFirst:
     def newest_first(cls, server: TmuxServer, screen: Screen) -> bool:
         notes = use_notes(server, server.work / "notes")
         notes.mkdir()
-        for name, seconds in (("older", OLDER_TIME), ("newer", NEWER_TIME)):
+        for name, seconds in ((OLDEST_NOTE, OLDER_TIME), (NEWEST_NOTE, NEWER_TIME)):
             note = notes / f"{name}.md"
             note.write_text(f"# {name}\n", encoding="utf-8")
             os.utime(note, (seconds, seconds))
         open_finder(screen)
-        listed = screen.wait_for_capture(lambda capture: "older" in capture and "newer" in capture, WAIT_TIMEOUT)
+        listed = screen.wait_for_capture(
+            lambda capture: OLDEST_NOTE in capture and NEWEST_NOTE in capture, WAIT_TIMEOUT
+        )
         screen.send("Escape")
-        return listed.find("newer") < listed.find("older")
+        return listed.find(NEWEST_NOTE) < listed.find(OLDEST_NOTE)
 
     def test_should_list_the_newest_note_first_when_notes_list_reads_the_modification_times(
         self, newest_first: bool

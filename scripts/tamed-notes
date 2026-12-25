@@ -27,18 +27,7 @@ today() {
 }
 
 create() {
-    name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|//*|/|g' -e 's|^/||' -e 's|/$||')
-    name=${name%.md}
-    case /$name/ in
-    // | *//* | */.* | */[[:space:]]* | *[[:space:]]/*)
-        say "$client" "Not a note name: $1"
-        return 1
-        ;;
-    *[]\[\\:*?\"\<\>\|#^]*)
-        say "$client" "Note names cannot contain any of [ ] \\ : * ? \" < > | # ^"
-        return 1
-        ;;
-    esac
+    name=$(note_name "$client" "$1") || return 1
     file=$notes/$name.md
     if [ ! -e "$file" ]; then
         prepare_notes "$notes" && mkdir -p "${file%/*}" && printf '# %s\n' "${name##*/}" | (set -C && cat >"$file")
@@ -213,16 +202,21 @@ choose)
         --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
         --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
         --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
-        --bind 'load:change-border-label(loaded)' --bind "ctrl-t:transform:$self toggle" \
+        --bind "load:transform:$self loaded" --bind "ctrl-t:transform:$self toggle" \
         --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
         --preview "$self preview {1} {2}" --preview-window 'down,40%,border-top' >"$2"
     ;;
 pick)
-    if [ "${FZF_MATCH_COUNT:-0}" -gt 0 ]; then
-        printf accept
-    elif [ -n "$FZF_BORDER_LABEL" ]; then
-        printf print-query
-    fi
+    case $FZF_BORDER_LABEL in
+    loaded) printf accept-or-print-query ;;
+    *) printf 'change-border-label(pending)+accept-non-empty' ;;
+    esac
+    ;;
+loaded)
+    case $FZF_BORDER_LABEL in
+    pending) printf 'change-border-label(loaded)+accept-or-print-query' ;;
+    *) printf 'change-border-label(loaded)' ;;
+    esac
     ;;
 toggle)
     case $FZF_PROMPT in

@@ -76,17 +76,17 @@ binary() {
 wikilink() {
     name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 1
-    case $name in
-    *.md) ;;
-    *) name=$name.md ;;
-    esac
-    found=$(find "$notes" -path "$notes/.*" -prune -o -type f -path "*/$name" -print 2>/dev/null | awk '
+    found=$(cd "$notes" 2>/dev/null && find . -name '.?*' -prune -o -type f -name '*.md' -print | ending=/${name%.md}.md LC_ALL=C awk '
+        substr($0, length($0) - length(ENVIRON["ending"]) + 1) != ENVIRON["ending"] { next }
         { depth = gsub(/\//, "/") }
         found == "" || depth < shallowest { found = $0; shallowest = depth }
-        END { print found }
+        END { print substr(found, 3) }
     ')
-    if [ -z "$found" ]; then
-        found=$notes/$name
+    if [ -n "$found" ]; then
+        found=$notes/$found
+    else
+        name=$(note_name "$client" "$name") || return 0
+        found=$notes/$name.md
         prepare_notes "$notes" && mkdir -p "${found%/*}" && : >>"$found" || return 1
     fi
     edit "$found"
@@ -129,11 +129,11 @@ follow() {
 
     case $target in
     http://* | https://* | mailto:*)
-        open_elsewhere "$target"
+        open_elsewhere "$client" "$target"
         return 0
         ;;
     www.*)
-        open_elsewhere "https://$target"
+        open_elsewhere "$client" "https://$target"
         return 0
         ;;
     file://*)
@@ -184,14 +184,14 @@ follow() {
     esac
 
     if [ -d "$path" ]; then
-        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_text "$path")"
+        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_value "$path")"
     elif [ ! -f "$path" ]; then
         say "$client" "Nothing to follow at $target"
     elif binary "$path"; then
         if [ -x "$path" ]; then
             say "$client" "Not opening the executable $(shortened "$path")"
         else
-            open_elsewhere "$path"
+            open_elsewhere "$client" "$path"
         fi
     else
         edit "$path" "$line"

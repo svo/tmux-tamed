@@ -4,6 +4,12 @@ project_roots() {
     setting @tamed_project_roots '' | tr ':' '\n' | while IFS= read -r root; do
         [ -n "$root" ] || continue
         root=$(expanded "$root")
+        while :; do
+            case $root in
+            ?*/) root=${root%/} ;;
+            *) break ;;
+            esac
+        done
         [ -d "$root" ] && printf '%s\n' "$root"
     done
 }

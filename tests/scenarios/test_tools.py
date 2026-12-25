@@ -1,6 +1,7 @@
 import os
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from assertpy import assert_that
@@ -60,6 +61,7 @@ CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
 REJECTED_KEY = "Ctrl-s"
+REJECTED_WORKSPACES_KEY = "Ctrl-q"
 PREFIX = "C-b"
 POPUP_TIMEOUT = 10.0
 OUTSIDE = (0, "", "")
@@ -72,8 +74,15 @@ ONE_MATCH = " 1/"
 ESCAPE = "Escape"
 PALETTE_PROMPT = "Command:"
 SEARCH_PROMPT = "Search:"
+PALETTE_TITLE = " Commands "
+SEARCH_TITLE = " Search panes "
 PALETTE_QUERY = "every pane"
 MISSING_FZF = "fzf is not installed"
+WORKSPACES_MENU = "Save as"
+REMOVAL_MENU = "Delete a workspace"
+SAVED_WORKSPACE = "kept"
+REMOVAL_PROMPT = f"Delete the workspace {SAVED_WORKSPACE}?"
+WORKSPACE_HEADER = "#tmux-workspace\t1\t0\t0\n"
 
 
 def tool_command(tool_key: ToolKey) -> str:
@@ -123,9 +132,29 @@ def press(screen: Screen, key: str) -> None:
     screen.send(PREFIX, key)
 
 
-def close_popup(screen: Screen, prompt: str) -> None:
+def close_popup(screen: Screen, title: str) -> None:
     screen.send(ESCAPE)
-    screen.wait_for_text_gone(prompt, POPUP_TIMEOUT)
+    screen.wait_for_text_gone(title, POPUP_TIMEOUT)
+
+
+def saved_workspace(server: TmuxServer) -> Path:
+    workspace = server.home / ".local" / "share" / "tmux" / "workspaces" / f"{SAVED_WORKSPACE}.tsv"
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    workspace.write_text(WORKSPACE_HEADER, encoding="utf-8")
+    return workspace
+
+
+def delete_through_the_menus(server: TmuxServer, screen: Screen) -> bool:
+    workspace = saved_workspace(server)
+    press(screen, WORKSPACES.key)
+    screen.wait_for_text(WORKSPACES_MENU, POPUP_TIMEOUT)
+    screen.send("d")
+    screen.wait_for_text(REMOVAL_MENU, POPUP_TIMEOUT)
+    screen.send("1")
+    screen.wait_for_text(REMOVAL_PROMPT, POPUP_TIMEOUT)
+    screen.send("y")
+    server.wait_until(lambda: not workspace.exists(), POPUP_TIMEOUT)
+    return workspace.exists()
 
 
 @dataclass(frozen=True)
@@ -267,6 +296,18 @@ class TestToolKeyThatTmuxRejects:
         assert_that(rejected.other_key).contains(tool_command(SEARCH))
 
 
+@pytest.mark.server_settings(f"set -g @tamed_workspaces_key {REJECTED_WORKSPACES_KEY}")
+@pytest.mark.plugin_load_may_fail
+class TestWorkspacesKeyThatTmuxRejects:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def output(cls, server: TmuxServer) -> str:
+        return plugin.try_load(server).stdout
+
+    def test_should_name_the_rejected_key_when_tamed_workspaces_key_is_not_a_key(self, output: str) -> None:
+        assert_that(output).contains(REJECTED_WORKSPACES_KEY)
+
+
 @dataclass(frozen=True)
 class Twice:
     keys: str
@@ -293,6 +334,7 @@ class TestToolsLoadedTwice:
 class Linked:
     palette: str
     search: str
+    workspace_kept: bool
 
 
 @pytest.mark.loaded_through_link
@@ -305,13 +347,13 @@ class TestToolsThroughALinkedFolder:
         screen.wait_for_text(PALETTE_PROMPT, POPUP_TIMEOUT)
         screen.send(PALETTE_QUERY)
         palette = screen.wait_for_text(SEARCH.note, POPUP_TIMEOUT)
-        close_popup(screen, PALETTE_PROMPT)
+        close_popup(screen, PALETTE_TITLE)
         press(screen, SEARCH.key)
         screen.wait_for_text(SEARCH_PROMPT, POPUP_TIMEOUT)
         screen.send(QUERY)
         search = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and NEIGHBOUR in capture, POPUP_TIMEOUT)
-        close_popup(screen, SEARCH_PROMPT)
-        return Linked(palette, search)
+        close_popup(screen, SEARCH_TITLE)
+        return Linked(palette, search, delete_through_the_menus(server, screen))
 
     def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
         assert_that(linked.palette).contains(SEARCH.note)
@@ -320,6 +362,11 @@ class TestToolsThroughALinkedFolder:
         self, linked: Linked
     ) -> None:
         assert_that(linked.search).contains(NEIGHBOUR)
+
+    def test_should_delete_the_workspace_when_workspaces_remove_is_confirmed_through_a_linked_folder(
+        self, linked: Linked
+    ) -> None:
+        assert_that(linked.workspace_kept).is_false()
 
 
 @pytest.mark.server_without("fzf")

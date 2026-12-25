@@ -17,12 +17,18 @@ from tests.support.tmux import MACOS_STUBS, TmuxServer
 WAIT_TIMEOUT = 10.0
 INTERVAL = 1
 LOOKS_WITHOUT_ACTING = 3.5
+WATCHER_START = 3.0
+TURNED_ON = "set -g @tamed_macos on"
+TURNED_OFF = "set -g @tamed_macos off"
+LEFT_UNSET = "set -gu @tamed_macos"
+SETUP_WATCHER = MACOS_STUBS / "tmux-documents-access"
 LONG_MESSAGES = "set -g display-time 10000"
 APPLICATION = "com.apple.Terminal"
 RESET = ["reset", "SystemPolicyDocumentsFolder", APPLICATION]
 RESET_MESSAGE = f"so tmux reset {APPLICATION}'s access to it"
 LOGGED = f"tamed-macos: macOS blocked ~/Documents, so reset SystemPolicyDocumentsFolder for {APPLICATION}"
 CHANGED = "changed: Basic Pro; quit and reopen Terminal.app to use it\n"
+NO_BASIC_PROFILE = "Terminal has no Basic profile yet\n"
 NEEDS_MACOS = "option-as-meta needs macOS's defaults and plutil"
 WINDOW_SETTINGS = "Window Settings"
 OPTION_AS_META = "useOptionAsMetaKey"
@@ -32,6 +38,21 @@ needs_plutil = pytest.mark.skipif(shutil.which("plutil") is None, reason="option
 
 def watcher(server: TmuxServer) -> str:
     return server.tmux("show-options", "-gqv", "@tamed_macos_watch")
+
+
+def watcher_after_start(server: TmuxServer) -> str:
+    server.wait_until(lambda: watcher(server) != "", WATCHER_START)
+    return watcher(server)
+
+
+def setup_watcher(server: TmuxServer) -> str:
+    return server.tmux("show-options", "-gqv", "@documents_access_watch")
+
+
+def start_setup_watcher(server: TmuxServer) -> str:
+    server.tmux("run-shell", "-b", shlex.join([str(SETUP_WATCHER), "watch", str(INTERVAL)]))
+    server.wait_until(lambda: setup_watcher(server) != "", WAIT_TIMEOUT)
+    return setup_watcher(server)
 
 
 def start_quick_watcher(server: TmuxServer) -> str:
@@ -66,7 +87,7 @@ class Blocked:
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
-@pytest.mark.server_settings(LONG_MESSAGES)
+@pytest.mark.server_settings(TURNED_ON, LONG_MESSAGES)
 class TestDocumentsWatcherWhileBlocked:
     @pytest.fixture(scope="class")
     @classmethod
@@ -112,6 +133,7 @@ class Elsewhere:
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
 class TestDocumentsWatcherWithNoPaneInDocuments:
     @pytest.fixture(scope="class")
     @classmethod
@@ -139,6 +161,7 @@ class Replaced:
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
 class TestOneDocumentsWatcherPerServer:
     @pytest.fixture(scope="class")
     @classmethod
@@ -156,38 +179,127 @@ class TestOneDocumentsWatcherPerServer:
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(LEFT_UNSET)
 class TestMacosLoadWithTccutil:
     @pytest.fixture(scope="class")
     @classmethod
-    def started(cls, server: TmuxServer) -> str:
-        server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT)
-        return watcher(server)
+    def started(cls, server: TmuxServer) -> bool:
+        return server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT) and running(watcher(server))
 
-    def test_should_start_a_watcher_when_tamed_macos_load_finds_tccutil(self, started: str) -> None:
-        assert_that(running(started)).is_true()
+    def test_should_start_a_watcher_when_tamed_macos_load_finds_tccutil_and_tamed_macos_is_unset(
+        self, started: bool
+    ) -> None:
+        assert_that(started).is_true()
 
 
 @pytest.mark.server_without("tccutil")
+@pytest.mark.server_settings(TURNED_ON)
 class TestMacosLoadWithoutTccutil:
     @pytest.fixture(scope="class")
     @classmethod
     def started(cls, server: TmuxServer) -> str:
-        return watcher(server)
+        return watcher_after_start(server)
 
     def test_should_start_no_watcher_when_tamed_macos_load_finds_no_tccutil(self, started: str) -> None:
         assert_that(started).is_empty()
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
-@pytest.mark.server_settings("set -g @tamed_macos off")
+@pytest.mark.server_settings(TURNED_OFF)
 class TestMacosTurnedOff:
     @pytest.fixture(scope="class")
     @classmethod
     def started(cls, server: TmuxServer) -> str:
-        return watcher(server)
+        return watcher_after_start(server)
 
     def test_should_start_no_watcher_when_tamed_macos_is_off(self, started: str) -> None:
         assert_that(started).is_empty()
+
+
+class TestMacosWithTheSuitesSettings:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def started(cls, server: TmuxServer) -> str:
+        return watcher_after_start(server)
+
+    def test_should_start_no_watcher_when_a_server_keeps_the_suites_settings(self, started: str) -> None:
+        assert_that(started).is_empty()
+
+
+@dataclass(frozen=True)
+class Stopped:
+    ended: bool
+    option: str
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestMacosTurnedOffWhileItWatches:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer) -> Stopped:
+        earlier = start_quick_watcher(server)
+        server.tmux("set-option", "-g", "@tamed_macos", "off")
+        plugin.load(server)
+        ended = server.wait_until(lambda: not running(earlier), WAIT_TIMEOUT)
+        return Stopped(ended, server.tmux("show-options", "-gq", "@tamed_macos_watch"))
+
+    def test_should_end_the_watcher_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, stopped: Stopped
+    ) -> None:
+        assert_that(stopped.ended).is_true()
+
+    def test_should_unset_tamed_macos_watch_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, stopped: Stopped
+    ) -> None:
+        assert_that(stopped.option).is_empty()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestSetupsDocumentsWatcherWhenTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def stopped(cls, server: TmuxServer) -> Stopped:
+        earlier = start_setup_watcher(server)
+        plugin.load(server)
+        ended = server.wait_until(lambda: not running(earlier), WAIT_TIMEOUT)
+        return Stopped(ended, server.tmux("show-options", "-gq", "@documents_access_watch"))
+
+    def test_should_end_the_setups_watcher_when_tamed_macos_load_finds_it_running(self, stopped: Stopped) -> None:
+        assert_that(stopped.ended).is_true()
+
+    def test_should_unset_documents_access_watch_when_tamed_macos_load_finds_it_set(self, stopped: Stopped) -> None:
+        assert_that(stopped.option).is_empty()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestSetupsDocumentsWatcherStartedAfterTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ended(cls, server: TmuxServer) -> bool:
+        later = start_setup_watcher(server)
+        start_quick_watcher(server)
+        return server.wait_until(lambda: not running(later), WAIT_TIMEOUT)
+
+    def test_should_end_the_setups_watcher_when_tamed_macos_watch_takes_its_first_look(self, ended: bool) -> None:
+        assert_that(ended).is_true()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_OFF)
+class TestSetupsDocumentsWatcherWithTamedMacosOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> bool:
+        earlier = start_setup_watcher(server)
+        plugin.load(server)
+        time.sleep(LOOKS_WITHOUT_ACTING)
+        return running(earlier)
+
+    def test_should_keep_the_setups_watcher_when_tamed_macos_is_off(self, kept: bool) -> None:
+        assert_that(kept).is_true()
 
 
 @dataclass(frozen=True)
@@ -216,7 +328,7 @@ def option_as_meta(server: TmuxServer, preferences: dict[str, Any] | None) -> Me
         capture_output=True,
         encoding="utf-8",
     )
-    written = plistlib.loads(server.defaults_file.read_bytes()) if server.defaults_file.exists() else {}
+    written = plistlib.loads(server.defaults_file.read_bytes()) if server.defaults_file.is_file() else {}
     return Meta(finished.returncode, finished.stdout, finished.stderr, written)
 
 
@@ -287,6 +399,30 @@ class TestOptionAsMetaWithoutPreferences:
     @classmethod
     def meta(cls, server: TmuxServer) -> Meta:
         return option_as_meta(server, None)
+
+    def test_should_say_terminal_has_no_basic_profile_when_tamed_macos_option_as_meta_finds_no_preferences(
+        self, meta: Meta
+    ) -> None:
+        assert_that(meta.output).is_equal_to(NO_BASIC_PROFILE)
+
+    def test_should_write_nothing_when_tamed_macos_option_as_meta_finds_no_preferences(self, meta: Meta) -> None:
+        assert_that(meta.preferences).is_empty()
+
+    def test_should_exit_0_when_tamed_macos_option_as_meta_finds_no_preferences(self, meta: Meta) -> None:
+        assert_that(meta.status).is_equal_to(0)
+
+
+@needs_plutil
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+class TestOptionAsMetaWithUnreadablePreferences:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def meta(cls, server: TmuxServer) -> Meta:
+        server.defaults_file.mkdir()
+        return option_as_meta(server, None)
+
+    def test_should_print_nothing_when_tamed_macos_option_as_meta_cannot_read_the_preferences(self, meta: Meta) -> None:
+        assert_that(meta.output).is_empty()
 
     def test_should_exit_1_when_tamed_macos_option_as_meta_cannot_read_the_preferences(self, meta: Meta) -> None:
         assert_that(meta.status).is_equal_to(1)

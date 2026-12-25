@@ -28,6 +28,7 @@ CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
 VAGRANT_FILE_VARIABLE = "FAKE_VAGRANT_FILE"
+AGENT_FILE_VARIABLE = "FAKE_AGENT_FILE"
 MACOS_FILE_VARIABLE = "FAKE_MACOS_FILE"
 BLOCKED_FILE_VARIABLE = "FAKE_BLOCKED_FILE"
 DEFAULTS_FILE_VARIABLE = "FAKE_DEFAULTS_FILE"
@@ -39,6 +40,7 @@ ATTACHED_VARIABLE = "FAKE_TMUX_ATTACHED"
 REAL_TMUX_VARIABLE = "FAKE_TMUX_REAL"
 MACOS_ONLY_COMMANDS = ("lsappinfo", "sysctl")
 DEFAULT_SHELL = "set -g default-shell /bin/sh"
+NO_DOCUMENTS_WATCHER = "set -g @tamed_macos off"
 SESSION = "main"
 WIDTH = "200"
 HEIGHT = "50"
@@ -145,6 +147,7 @@ class TmuxServer:
         variables: Mapping[str, str] | None = None,
         missing: Collection[str] = (),
         stubs: Collection[Path] = (),
+        name: str | None = None,
     ) -> None:
         self.executable = require_tmux()
         self.work = work
@@ -153,7 +156,7 @@ class TmuxServer:
         self.stubs = tuple(stubs)
         self.sockets = work / "sockets"
         self.sockets.mkdir(parents=True, exist_ok=True)
-        self.name = f"tamed-{secrets.token_hex(4)}"
+        self.name = name or f"tamed-{secrets.token_hex(4)}"
         self.front_pid_file = work / "front_pid"
         self.front_gate_file = work / "front_gate"
         self.wake_file = work / "wake"
@@ -161,6 +164,7 @@ class TmuxServer:
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
         self.vagrant_file = work / "vagrant"
+        self.agent_file = work / "agent_calls"
         self.macos_file = work / "macos"
         self.blocked_file = work / "blocked"
         self.defaults_file = work / "defaults.plist"
@@ -188,6 +192,7 @@ class TmuxServer:
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
         environment[VAGRANT_FILE_VARIABLE] = str(self.vagrant_file)
+        environment[AGENT_FILE_VARIABLE] = str(self.agent_file)
         environment[MACOS_FILE_VARIABLE] = str(self.macos_file)
         environment[BLOCKED_FILE_VARIABLE] = str(self.blocked_file)
         environment[DEFAULTS_FILE_VARIABLE] = str(self.defaults_file)
@@ -196,7 +201,9 @@ class TmuxServer:
 
     def start(self, command: str | None = None, settings: Sequence[str] = ()) -> None:
         conf = self.work / f"{self.name}.conf"
-        conf.write_text("".join(f"{line}\n" for line in (DEFAULT_SHELL, *settings)), encoding="utf-8")
+        conf.write_text(
+            "".join(f"{line}\n" for line in (DEFAULT_SHELL, NO_DOCUMENTS_WATCHER, *settings)), encoding="utf-8"
+        )
         arguments = ["-f", str(conf), "new-session", "-d", "-x", WIDTH, "-y", HEIGHT, "-s", SESSION]
         if command is not None:
             arguments.append(command)
@@ -305,6 +312,9 @@ class TmuxServer:
 
     def vagrant_calls(self) -> list[list[str]]:
         return recorded_calls(self.vagrant_file)
+
+    def agent_calls(self) -> list[list[str]]:
+        return recorded_calls(self.agent_file)
 
     def macos_calls(self, command: str) -> list[list[str]]:
         return [call[1:] for call in recorded_calls(self.macos_file) if call[0] == command]

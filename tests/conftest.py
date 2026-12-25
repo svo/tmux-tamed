@@ -17,6 +17,7 @@ SERVER_STUBS = "server_stubs"
 PLUGIN_LOAD_MAY_FAIL = "plugin_load_may_fail"
 LOADED_AT_START = "loaded_at_start"
 LOADED_THROUGH_LINK = "loaded_through_link"
+SERVER_NAMED = "server_named"
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -48,6 +49,9 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers",
         f"{LOADED_THROUGH_LINK}: the class's tmux server loads the plugin through a link to its folder whose name holds "
         "quotes, a hash, a dollar, a backslash and the characters of a glob pattern",
+    )
+    config.addinivalue_line(
+        "markers", f"{SERVER_NAMED}(name): the socket name of the class's tmux server, in place of a random one"
     )
 
 
@@ -83,6 +87,13 @@ def stubs_of(request: pytest.FixtureRequest) -> tuple[Path, ...]:
     if marker is None:
         return ()
     return tuple(Path(folder) for folder in marker.args)
+
+
+def name_of(request: pytest.FixtureRequest) -> str | None:
+    marker: pytest.Mark | None = request.node.get_closest_marker(SERVER_NAMED)
+    if marker is None:
+        return None
+    return str(marker.args[0])
 
 
 def loaded_already(server: TmuxServer) -> None:
@@ -122,7 +133,7 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def server(request: pytest.FixtureRequest, tmux_executable: str, home: Path) -> TmuxServer:
     work = Path(tempfile.mkdtemp())
     request.addfinalizer(lambda: shutil.rmtree(work, ignore_errors=True))
-    server = TmuxServer(work, home, environment_of(request), missing_of(request), stubs_of(request))
+    server = TmuxServer(work, home, environment_of(request), missing_of(request), stubs_of(request), name_of(request))
     server.start(settings=startup_of(request))
     request.addfinalizer(server.kill)
     loader_of(request)(server)
