@@ -1,6 +1,7 @@
 import os
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from assertpy import assert_that
@@ -75,6 +76,11 @@ PALETTE_PROMPT = "Command:"
 SEARCH_PROMPT = "Search:"
 PALETTE_QUERY = "every pane"
 MISSING_FZF = "fzf is not installed"
+WORKSPACES_MENU = "Save as"
+REMOVAL_MENU = "Delete a workspace"
+SAVED_WORKSPACE = "kept"
+REMOVAL_PROMPT = f"Delete the workspace {SAVED_WORKSPACE}?"
+WORKSPACE_HEADER = "#tmux-workspace\t1\t0\t0\n"
 
 
 def tool_command(tool_key: ToolKey) -> str:
@@ -127,6 +133,26 @@ def press(screen: Screen, key: str) -> None:
 def close_popup(screen: Screen, prompt: str) -> None:
     screen.send(ESCAPE)
     screen.wait_for_text_gone(prompt, POPUP_TIMEOUT)
+
+
+def saved_workspace(server: TmuxServer) -> Path:
+    workspace = server.home / ".local" / "share" / "tmux" / "workspaces" / f"{SAVED_WORKSPACE}.tsv"
+    workspace.parent.mkdir(parents=True, exist_ok=True)
+    workspace.write_text(WORKSPACE_HEADER, encoding="utf-8")
+    return workspace
+
+
+def delete_through_the_menus(server: TmuxServer, screen: Screen) -> bool:
+    workspace = saved_workspace(server)
+    press(screen, WORKSPACES.key)
+    screen.wait_for_text(WORKSPACES_MENU, POPUP_TIMEOUT)
+    screen.send("d")
+    screen.wait_for_text(REMOVAL_MENU, POPUP_TIMEOUT)
+    screen.send("1")
+    screen.wait_for_text(REMOVAL_PROMPT, POPUP_TIMEOUT)
+    screen.send("y")
+    server.wait_until(lambda: not workspace.exists(), POPUP_TIMEOUT)
+    return workspace.exists()
 
 
 @dataclass(frozen=True)
@@ -299,6 +325,7 @@ class TestToolsLoadedTwice:
 class Linked:
     palette: str
     search: str
+    workspace_kept: bool
 
 
 @pytest.mark.loaded_through_link
@@ -317,7 +344,7 @@ class TestToolsThroughALinkedFolder:
         screen.send(QUERY)
         search = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and NEIGHBOUR in capture, POPUP_TIMEOUT)
         close_popup(screen, SEARCH_PROMPT)
-        return Linked(palette, search)
+        return Linked(palette, search, delete_through_the_menus(server, screen))
 
     def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
         assert_that(linked.palette).contains(SEARCH.note)
@@ -326,6 +353,11 @@ class TestToolsThroughALinkedFolder:
         self, linked: Linked
     ) -> None:
         assert_that(linked.search).contains(NEIGHBOUR)
+
+    def test_should_delete_the_workspace_when_workspaces_remove_is_confirmed_through_a_linked_folder(
+        self, linked: Linked
+    ) -> None:
+        assert_that(linked.workspace_kept).is_false()
 
 
 @pytest.mark.server_without("fzf")

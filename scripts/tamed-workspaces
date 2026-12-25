@@ -334,7 +334,7 @@ choose-removal)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$name" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"##{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+        set -- "$@" "$name" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
     done <<EOF
 $names
 EOF
