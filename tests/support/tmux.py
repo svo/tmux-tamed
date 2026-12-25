@@ -145,6 +145,7 @@ class TmuxServer:
         variables: Mapping[str, str] | None = None,
         missing: Collection[str] = (),
         stubs: Collection[Path] = (),
+        name: str | None = None,
     ) -> None:
         self.executable = require_tmux()
         self.work = work
@@ -153,7 +154,7 @@ class TmuxServer:
         self.stubs = tuple(stubs)
         self.sockets = work / "sockets"
         self.sockets.mkdir(parents=True, exist_ok=True)
-        self.name = f"tamed-{secrets.token_hex(4)}"
+        self.name = name or f"tamed-{secrets.token_hex(4)}"
         self.front_pid_file = work / "front_pid"
         self.front_gate_file = work / "front_gate"
         self.wake_file = work / "wake"

@@ -61,8 +61,6 @@ self=$(shell_quoted "$0")
 command=$(tool_command workspaces)
 saved=${XDG_DATA_HOME:-$HOME/.local/share}/tmux/workspaces
 state=${XDG_STATE_HOME:-$HOME/.local/state}/tmux
-autosaved=$state/workspace.tsv
-before=$state/workspace-before-restart.tsv
 client=$2
 agent='#{?#{||:#{@agent_waiting},#{@agent_working}},#{@agent_resume},}'
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
@@ -72,6 +70,16 @@ valid() {
     '' | .* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' '_.-]*) return 1 ;;
     esac
     return 0
+}
+
+server_workspace() {
+    socket=$(tmux display-message -p '#{socket_path}')
+    socket=${socket##*/}
+    if [ "$socket" = default ]; then
+        printf '%s/workspace\n' "$state"
+    else
+        printf '%s/workspace-%s\n' "$state" "$(printf '%s' "$socket" | LC_ALL=C tr -c 'A-Za-z0-9._-' '[_*]')"
+    fi
 }
 
 selectable() {
@@ -292,6 +300,9 @@ autosave)
     fi
     sleep 5
     tmux set-option -gu @tamed_workspaces_saving
+    workspace=$(server_workspace)
+    autosaved=$workspace.tsv
+    before=$workspace-before-restart.tsv
     started=$(tmux display-message -p '#{start_time}')
     if [ -f "$autosaved" ]; then
         read -r _ _ server _ <"$autosaved"
@@ -305,6 +316,7 @@ autosave)
 menu)
     pane=$3
     leave=$(tree_closer "$pane")
+    before=$(server_workspace)-before-restart.tsv
     set --
     if [ -f "$before" ]; then
         set -- "$@" "Restore from before tmux restarted · $(describe "$before")" r "$leave ; $(run_action restore)" ''
@@ -346,7 +358,7 @@ open)
     restore_from "$saved/$name.tsv" "$name"
     ;;
 restore)
-    restore_from "$before"
+    restore_from "$(server_workspace)-before-restart.tsv"
     ;;
 choose-removal)
     pane=$3

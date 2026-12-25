@@ -39,6 +39,9 @@ REMOVAL_MENU = "Delete a workspace"
 USERS_HOOK = "display-message mine"
 USERS_HOOK_PLACE = "client-attached[43]"
 AUTOSAVE = "tamed-workspaces autosave"
+DEFAULT_SOCKET = "default"
+SPACED_SOCKET = "tamed work"
+SPACED_SOCKET_WORKSPACE = "workspace-tamed_work.tsv"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -51,6 +54,14 @@ def saved_folder(server: TmuxServer) -> Path:
 
 def state_folder(server: TmuxServer) -> Path:
     return server.home / ".local" / "state" / "tmux"
+
+
+def autosaved_by(server: TmuxServer) -> Path:
+    return state_folder(server) / f"workspace-{server.name}.tsv"
+
+
+def kept_from_before_restart_by(server: TmuxServer) -> Path:
+    return state_folder(server) / f"workspace-{server.name}-before-restart.tsv"
 
 
 @dataclass(frozen=True)
@@ -121,6 +132,14 @@ def open_menu(screen: Screen) -> str:
 
 def rows_of(path: Path) -> list[list[str]]:
     return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+def text_of(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def saved_with(path: Path, session: str) -> bool:
+    return session in text_of(path)
 
 
 def every_hook(server: TmuxServer) -> str:
@@ -426,23 +445,41 @@ class Autosaved:
     sessions: set[str]
     saving: str
     started: str
+    others_kept: bool
+    others_moved: bool
 
 
+def header_of(path: Path) -> str:
+    return next(iter(text_of(path).splitlines()), "")
+
+
+def sessions_in(path: Path) -> set[str]:
+    return {line.split("\t")[0] for line in text_of(path).splitlines()[1:]}
+
+
+def vineyard(server: TmuxServer) -> list[Row]:
+    return [Row("vineyard", 0, "rows", folder(server, "vineyard")), Row("vineyard", 1, "press", server.work)]
+
+
+@pytest.mark.server_named(SPACED_SOCKET)
 class TestAutosave:
     @pytest.fixture(scope="class")
     @classmethod
     def autosaved(cls, server: TmuxServer) -> Autosaved:
-        autosave = state_folder(server) / "workspace.tsv"
+        autosave = state_folder(server) / SPACED_SOCKET_WORKSPACE
+        others = state_folder(server) / "workspace.tsv"
+        write_workspace(others, vineyard(server), started="1")
+        written = text_of(others)
         server.tmux("new-session", "-d", "-s", "harvest")
-        server.wait_until(
-            lambda: autosave.exists() and "harvest" in autosave.read_text(encoding="utf-8"), AUTOSAVE_TIMEOUT
-        )
+        server.wait_until(lambda: saved_with(autosave, "harvest"), AUTOSAVE_TIMEOUT)
         server.wait_until(lambda: global_value(server, "@tamed_workspaces_saving") == "", WAIT_TIMEOUT)
         return Autosaved(
-            autosave.read_text(encoding="utf-8").splitlines()[0],
-            {row[0] for row in rows_of(autosave)},
+            header_of(autosave),
+            sessions_in(autosave),
             global_value(server, "@tamed_workspaces_saving"),
             server.display("#{start_time}"),
+            text_of(others) == written,
+            (state_folder(server) / "workspace-before-restart.tsv").exists(),
         )
 
     def test_should_save_every_session_when_workspaces_autosave_runs_after_a_session_is_created(
@@ -458,6 +495,46 @@ class TestAutosave:
     def test_should_leave_no_tamed_workspaces_saving_when_the_autosave_has_finished(self, autosaved: Autosaved) -> None:
         assert_that(autosaved.saving).is_empty()
 
+    def test_should_leave_the_default_servers_workspace_when_workspaces_autosave_runs_on_another_socket(
+        self, autosaved: Autosaved
+    ) -> None:
+        assert_that(autosaved.others_kept).is_true()
+
+    def test_should_keep_nothing_from_before_a_restart_when_workspaces_autosave_finds_another_servers_workspace(
+        self, autosaved: Autosaved
+    ) -> None:
+        assert_that(autosaved.others_moved).is_false()
+
+
+@dataclass(frozen=True)
+class Rotated:
+    kept: bool
+    sessions: set[str]
+
+
+@pytest.mark.server_named(DEFAULT_SOCKET)
+class TestAutosaveOfTheDefaultServer:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rotated(cls, server: TmuxServer) -> Rotated:
+        autosave = state_folder(server) / "workspace.tsv"
+        before = state_folder(server) / "workspace-before-restart.tsv"
+        write_workspace(autosave, vineyard(server), started="1")
+        written = text_of(autosave)
+        server.tmux("new-session", "-d", "-s", "harvest")
+        server.wait_until(lambda: before.exists() and saved_with(autosave, "harvest"), AUTOSAVE_TIMEOUT)
+        return Rotated(text_of(before) == written, sessions_in(autosave))
+
+    def test_should_save_to_the_helpers_file_when_workspaces_autosave_runs_on_the_default_socket(
+        self, rotated: Rotated
+    ) -> None:
+        assert_that(rotated.sessions).contains("main", "harvest")
+
+    def test_should_keep_the_last_servers_workspace_where_the_helper_did_when_workspaces_autosave_runs_on_default(
+        self, rotated: Rotated
+    ) -> None:
+        assert_that(rotated.kept).is_true()
+
 
 @dataclass(frozen=True)
 class Restored:
@@ -472,17 +549,16 @@ class TestRestoreFromBeforeTmuxRestarted:
     @pytest.fixture(scope="class")
     @classmethod
     def restored(cls, server: TmuxServer, screen: Screen) -> Restored:
-        autosave = state_folder(server) / "workspace.tsv"
-        before = state_folder(server) / "workspace-before-restart.tsv"
-        rows = [Row("vineyard", 0, "rows", folder(server, "vineyard")), Row("vineyard", 1, "press", server.work)]
-        write_workspace(autosave, rows, started="1")
-        written = autosave.read_text(encoding="utf-8")
+        autosave = autosaved_by(server)
+        before = kept_from_before_restart_by(server)
+        write_workspace(autosave, vineyard(server), started="1")
+        written = text_of(autosave)
         server.tmux("new-session", "-d", "-s", "harvest")
         server.wait_until(lambda: before.exists(), AUTOSAVE_TIMEOUT)
         menu = open_menu(screen)
         screen.send("r")
         message = screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
-        return Restored(before.read_text(encoding="utf-8") == written, menu, message, sessions(server))
+        return Restored(text_of(before) == written, menu, message, sessions(server))
 
     def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_runs_on_a_new_server(
         self, restored: Restored
