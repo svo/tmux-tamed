@@ -16,7 +16,8 @@ OPTION = re.compile(r"@tamed_\w+")
 FORMAT = re.compile(r"^set -g (@agent_\w+) ", re.MULTILINE)
 PANE_OPTION = re.compile(r"set-option -p\b[^@\n]*(@agent_\w+)")
 USAGE = re.compile(r"usage: %s (.*?)\\n")
-OPTION_FILES = (plugin.ENTRY, plugin.CONF, plugin.SCRIPT)
+CORE_OPTION_FILES = (plugin.ENTRY, plugin.CONF, plugin.SCRIPT)
+ACTION_JOINER = "_"
 
 
 def unique(names: Iterable[str]) -> list[str]:
@@ -52,15 +53,31 @@ def is_esac(line: str) -> bool:
     return ESAC_LINE.match(line) is not None
 
 
-def dispatch_lines(script: str) -> Iterator[str]:
-    rest = text_after(script, DISPATCH, plugin.SCRIPT).splitlines()
+def dispatch_lines(path: Path) -> Iterator[str]:
+    rest = text_after(text_of(path), DISPATCH, path).splitlines()
     dispatch = takewhile(lambda entry: entry[0] >= 0, nesting(rest, is_case, is_esac))
     return (line for depth, line in dispatch if depth == 0)
 
 
-def commands() -> list[str]:
-    groups: list[str] = LABEL.findall("\n".join(dispatch_lines(text_of(plugin.SCRIPT))))
+def actions(path: Path) -> list[str]:
+    groups: list[str] = LABEL.findall("\n".join(dispatch_lines(path)))
     return unique(label.strip() for group in groups for label in group.split("|"))
+
+
+def commands() -> list[str]:
+    return actions(plugin.SCRIPT)
+
+
+def tool_action(tool: str, action: str) -> str:
+    return ACTION_JOINER.join((tool, *action.split("-")))
+
+
+def tool_actions(tools: Iterable[str] = plugin.TOOLS) -> list[str]:
+    return unique(tool_action(tool, action) for tool in tools for action in actions(plugin.tool_path(tool)))
+
+
+def option_files() -> list[Path]:
+    return [*CORE_OPTION_FILES, *(plugin.tool_path(tool) for tool in plugin.TOOLS), *plugin.lib_paths()]
 
 
 def observe_values() -> list[str]:
@@ -71,7 +88,7 @@ def observe_values() -> list[str]:
 
 
 def options() -> list[str]:
-    return unique(name for path in OPTION_FILES for name in OPTION.findall(text_of(path)))
+    return unique(name for path in option_files() for name in OPTION.findall(text_of(path)))
 
 
 def formats() -> list[str]:

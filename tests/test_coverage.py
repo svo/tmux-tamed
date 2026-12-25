@@ -18,6 +18,7 @@ COMMAND = "command"
 OBSERVE_VALUE = "observe-value"
 HOOK_EVENT = "hook-event"
 OPTION = "option"
+TOOL_ACTION = "tool-action"
 MADE_UP_EVENT = "Mused"
 
 
@@ -33,6 +34,7 @@ def coverage_items(listed: Sequence[plugin.Adapter]) -> list[tuple[str, str]]:
         *items_of(OBSERVE_VALUE, source.observe_values()),
         *items_of(HOOK_EVENT, adapters.hook_events(listed)),
         *items_of(OPTION, source.options()),
+        *items_of(TOOL_ACTION, source.tool_actions()),
     ]
 
 

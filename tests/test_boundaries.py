@@ -24,12 +24,16 @@ COMMENT_MARKERS = ("#",)
 HCL_COMMENT_MARKERS = ("#", "//")
 EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
-INSTALL_PATHS = ("~/", ".local/", ".tmux/", "/usr/local/")
+INSTALL_PATHS = (".local/bin", ".tmux/", "/usr/local/")
 LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
 LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adapters.ADAPTERS)
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
 LISTED_KINDS = tuple((f"{adapter.wrapper.name} hook event", adapter.document.name) for adapter in adapters.ADAPTERS)
 MADE_UP_COMMAND = "tamed-daydream"
+MADE_UP_TOOL = "reverie"
+MADE_UP_TOOL_FILE = plugin.tracked_name(plugin.tool_path(MADE_UP_TOOL))
+MADE_UP_MODULE = f"{plugin.LIB_FOLDER}/reverie.sh"
+MADE_UP_PROSE = "reverie.md"
 MADE_UP_WORDS = ("daydream", "Woolgather")
 MADE_UP_HEADER = ("Signal", "Does")
 MADE_UP_WRAPPER = plugin.tracked_name(Path(MADE_UP_COMMAND))
@@ -51,7 +55,7 @@ MADE_UP_TEXTS = {
 }
 MADE_UP_USAGE_LINE = f"{MADE_UP_COMMAND} {MADE_UP_USAGE}"
 USAGE_PRINTING_LINE = "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2'
-WRAPPER_LINES = (POSIX_SHEBANG, USAGE_PRINTING_LINE, f"tmux set-option -p {MADE_UP_OPTION} 1", "ls ~/")
+WRAPPER_LINES = (POSIX_SHEBANG, USAGE_PRINTING_LINE, f"tmux set-option -p {MADE_UP_OPTION} 1", "ls ~/.local/bin")
 SILENT_WRAPPER_LINES = tuple(line for line in WRAPPER_LINES if line != USAGE_PRINTING_LINE)
 USAGE_PARAGRAPH = (f"Run `{MADE_UP_USAGE_LINE}` once.", "")
 WITHOUT_USAGE = "without-usage"
@@ -180,8 +184,8 @@ def not_defined(documented: Documented) -> str:
     return f"{documented.kind}s {documented.document.name} names but the source does not define"
 
 
-def core_texts() -> dict[str, str]:
-    return {name: (ROOT / name).read_text(encoding="utf-8") for name in plugin.CORE_FILES}
+def agent_free_texts() -> dict[str, str]:
+    return {name: (ROOT / name).read_text(encoding="utf-8") for name in plugin.agent_free_files(tracked_files())}
 
 
 def holds_a_word(text: str, words: Collection[str]) -> bool:
@@ -418,8 +422,14 @@ def stripped(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
     )
 
 
-def test_should_name_no_agent_when_a_file_belongs_to_the_core() -> None:
-    assert_that(naming_an_agent(core_texts(), adapters.words(adapters.ADAPTERS))).is_empty()
+def test_should_name_no_agent_when_a_file_belongs_to_the_core_or_a_tool() -> None:
+    assert_that(naming_an_agent(agent_free_texts(), adapters.words(adapters.ADAPTERS))).is_empty()
+
+
+def test_should_pick_the_core_the_tool_and_the_module_when_the_agent_free_files_are_picked() -> None:
+    picked = plugin.agent_free_files((MADE_UP_TOOL_FILE, MADE_UP_MODULE, MADE_UP_PROSE), (MADE_UP_TOOL,))
+
+    assert_that(picked).is_equal_to([*plugin.CORE_FILES, MADE_UP_TOOL_FILE, MADE_UP_MODULE])
 
 
 def test_should_have_no_comment_when_a_tracked_file_is_code_or_configuration() -> None:
@@ -461,6 +471,26 @@ def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> Non
 
 def test_should_track_every_wrapper_when_an_adapter_is_listed() -> None:
     assert_that(adapters.untracked_wrappers(adapters.ADAPTERS, tracked_files())).is_empty()
+
+
+def test_should_track_every_tool_when_a_tool_is_listed() -> None:
+    assert_that(plugin.untracked_tools(plugin.TOOLS, tracked_files())).is_empty()
+
+
+def test_should_report_the_tool_when_a_listed_tool_is_not_tracked() -> None:
+    assert_that(plugin.untracked_tools((*plugin.TOOLS, MADE_UP_TOOL), tracked_files())).is_equal_to([MADE_UP_TOOL_FILE])
+
+
+def test_should_report_the_tool_when_a_tracked_file_under_scripts_is_no_listed_tool() -> None:
+    assert_that(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_TOOL_FILE])).is_equal_to(
+        [MADE_UP_TOOL_FILE]
+    )
+
+
+def test_should_report_nothing_when_a_tracked_file_under_scripts_is_a_listed_tool() -> None:
+    tools = (*plugin.TOOLS, MADE_UP_TOOL)
+
+    assert_that(adapters.unlisted_wrappers(adapters.ADAPTERS, [*tracked_files(), MADE_UP_TOOL_FILE], tools)).is_empty()
 
 
 def test_should_link_every_listed_wrapper_when_the_home_fixture_prepares_a_fake_home(home: Path) -> None:

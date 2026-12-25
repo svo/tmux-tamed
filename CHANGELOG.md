@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- tamed loads tools, each a command of its own under `scripts/` that binds its own key, on unless its option is `off`. The first two come from a setup that installed them as separate scripts: a command palette on `prefix P` (`tamed-palette`, `@tamed_palette`, `@tamed_palette_key`), which lists the key bindings by their notes and runs the chosen one, and a pane search on `prefix F` (`tamed-search`, `@tamed_search`, `@tamed_search_key`), which searches the text of every pane with a preview and goes to the chosen line in copy mode. Both need `fzf` 0.60 or later and say so when it is missing. A tool never takes a key that something else holds, except a key bound to the script it replaces, so a setup that bound `tmux-palette` or `tmux-search` hands its key over when tamed loads. The tools share their tmux helpers through `share/lib/tmux.sh`
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
