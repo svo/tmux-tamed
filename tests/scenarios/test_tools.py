@@ -74,6 +74,8 @@ ONE_MATCH = " 1/"
 ESCAPE = "Escape"
 PALETTE_PROMPT = "Command:"
 SEARCH_PROMPT = "Search:"
+PALETTE_TITLE = " Commands "
+SEARCH_TITLE = " Search panes "
 PALETTE_QUERY = "every pane"
 MISSING_FZF = "fzf is not installed"
 WORKSPACES_MENU = "Save as"
@@ -130,9 +132,9 @@ def press(screen: Screen, key: str) -> None:
     screen.send(PREFIX, key)
 
 
-def close_popup(screen: Screen, prompt: str) -> None:
+def close_popup(screen: Screen, title: str) -> None:
     screen.send(ESCAPE)
-    screen.wait_for_text_gone(prompt, POPUP_TIMEOUT)
+    screen.wait_for_text_gone(title, POPUP_TIMEOUT)
 
 
 def saved_workspace(server: TmuxServer) -> Path:
@@ -345,12 +347,12 @@ class TestToolsThroughALinkedFolder:
         screen.wait_for_text(PALETTE_PROMPT, POPUP_TIMEOUT)
         screen.send(PALETTE_QUERY)
         palette = screen.wait_for_text(SEARCH.note, POPUP_TIMEOUT)
-        close_popup(screen, PALETTE_PROMPT)
+        close_popup(screen, PALETTE_TITLE)
         press(screen, SEARCH.key)
         screen.wait_for_text(SEARCH_PROMPT, POPUP_TIMEOUT)
         screen.send(QUERY)
         search = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and NEIGHBOUR in capture, POPUP_TIMEOUT)
-        close_popup(screen, SEARCH_PROMPT)
+        close_popup(screen, SEARCH_TITLE)
         return Linked(palette, search, delete_through_the_menus(server, screen))
 
     def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
