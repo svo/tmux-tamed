@@ -1,5 +1,6 @@
 import shlex
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,7 +106,7 @@ def sessions(server: TmuxServer) -> list[str]:
 
 
 def shown(server: TmuxServer, pane: str) -> str:
-    return server.tmux("capture-pane", "-p", "-t", pane)
+    return server.tmux("capture-pane", "-p", "-J", "-t", pane)
 
 
 def open_menu(screen: Screen) -> str:
@@ -345,10 +346,18 @@ class Recorded:
     elsewhere: list[str]
 
 
-def titled_program(server: TmuxServer, name: str, remote_id: str) -> str:
+def renamed_sleep(server: TmuxServer, name: str) -> Path:
     program = server.work / "programs" / name
     program.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(shutil.which("sleep") or "/bin/sleep", program)
+    codesign = shutil.which("codesign")
+    if codesign is not None:
+        subprocess.run([codesign, "--force", "--sign", "-", str(program)], check=True, capture_output=True)
+    return program
+
+
+def titled_program(server: TmuxServer, name: str, remote_id: str) -> str:
+    program = renamed_sleep(server, name)
     titles = "".join(
         f"printf '\\033]2;%s\\033\\\\' {shlex.quote(title)}; sleep 1; "
         for title in (f"tamed resume claude {remote_id}", "tamed waiting Remote")
