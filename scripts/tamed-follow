@@ -76,10 +76,7 @@ binary() {
 wikilink() {
     name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 1
-    case $name in
-    *.md) ;;
-    *) name=$name.md ;;
-    esac
+    name=$(note_name "$client" "$name").md || return 0
     found=$(find "$notes" -path "$notes/.*" -prune -o -type f -path "*/$name" -print 2>/dev/null | awk '
         { depth = gsub(/\//, "/") }
         found == "" || depth < shallowest { found = $0; shallowest = depth }

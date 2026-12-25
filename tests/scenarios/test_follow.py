@@ -27,6 +27,8 @@ FILE_LINE = "3"
 WIKILINK_NOTE = "Plans"
 NOTHING = "Nothing to follow under the cursor"
 NO_NOTE = "No note to open"
+OUTSIDE = "../outside"
+NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
 GIT = shutil.which("git") or "git"
 
 
@@ -183,6 +185,36 @@ class TestFollowANoteLeftUnchanged:
 
     def test_should_succeed_when_follow_selection_opens_a_note_left_unchanged(self, unchanged: Unchanged) -> None:
         assert_that(unchanged.status).is_equal_to(0)
+
+
+@dataclass(frozen=True)
+class Escaping:
+    message: str
+    outside: bool
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAWikilinkOutOfTheNotes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def escaping(cls, server: TmuxServer, screen: Screen) -> Escaping:
+        server.tmux("set-option", "-g", NOTES_DIR, str(server.work / "notes"))
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, f"see [[{OUTSIDE}]] today")
+        put_cursor_on(server, pane, "outside")
+        screen.send(FOLLOW_KEY)
+        message = screen.wait_for_text(NOT_A_NOTE, WAIT_TIMEOUT)
+        return Escaping(message, (server.work / "outside.md").exists())
+
+    def test_should_create_nothing_outside_the_notes_when_follow_cursor_is_on_a_wikilink_that_leaves_them(
+        self, escaping: Escaping
+    ) -> None:
+        assert_that(escaping.outside).is_false()
+
+    def test_should_say_it_is_no_note_name_when_follow_cursor_is_on_a_wikilink_that_leaves_the_notes(
+        self, escaping: Escaping
+    ) -> None:
+        assert_that(escaping.message).contains(NOT_A_NOTE)
 
 
 @pytest.mark.server_settings(VI_KEYS)

@@ -27,18 +27,7 @@ today() {
 }
 
 create() {
-    name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|//*|/|g' -e 's|^/||' -e 's|/$||')
-    name=${name%.md}
-    case /$name/ in
-    // | *//* | */.* | */[[:space:]]* | *[[:space:]]/*)
-        say "$client" "Not a note name: $1"
-        return 1
-        ;;
-    *[]\[\\:*?\"\<\>\|#^]*)
-        say "$client" "Note names cannot contain any of [ ] \\ : * ? \" < > | # ^"
-        return 1
-        ;;
-    esac
+    name=$(note_name "$client" "$1") || return 1
     file=$notes/$name.md
     if [ ! -e "$file" ]; then
         prepare_notes "$notes" && mkdir -p "${file%/*}" && printf '# %s\n' "${name##*/}" | (set -C && cat >"$file")

@@ -8,6 +8,22 @@ notes_folder() {
     printf '%s\n' "$folder"
 }
 
+note_name() {
+    name=$(printf '%s\n' "$2" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|//*|/|g' -e 's|^/||' -e 's|/$||')
+    name=${name%.md}
+    case /$name/ in
+    // | *//* | */.* | */[[:space:]]* | *[[:space:]]/*)
+        say "$1" "Not a note name: $2"
+        return 1
+        ;;
+    *[]\[\\:*?\"\<\>\|#^]*)
+        say "$1" "Note names cannot contain any of [ ] \\ : * ? \" < > | # ^"
+        return 1
+        ;;
+    esac
+    printf '%s\n' "$name"
+}
+
 keeps_history() {
     switched_on @tamed_notes_history
 }
