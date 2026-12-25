@@ -13,12 +13,18 @@ TMUX = shutil.which("tmux")
 MINIMUM_VERSION = (3, 8)
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 STUBS = Path(__file__).resolve().parent / "stubs"
+FAKES = Path(__file__).resolve().parent / "fakes"
 RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
+EDITOR_VARIABLES = ("VISUAL", "EDITOR")
+STUB_EDITOR = "vi"
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
+OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
+EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
+UNIT = "\x1f"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
 FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
 CALLS_VARIABLE = "FAKE_TMUX_CALLS"
@@ -133,19 +139,25 @@ class TmuxServer:
         self.front_gate_file = work / "front_gate"
         self.wake_file = work / "wake"
         self.clock_file = work / "clock"
+        self.opened_file = work / "opened"
+        self.edited_file = work / "edited"
         self.environment = self.build_environment(dict(variables or {}))
 
     def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
-        environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
+        hidden = (*PRIVATE_VARIABLES, *EDITOR_VARIABLES)
+        environment = {name: value for name, value in os.environ.items() if name not in hidden}
         environment["HOME"] = str(self.home)
+        environment["VISUAL"] = STUB_EDITOR
         environment["TMUX_TMPDIR"] = str(self.sockets)
-        directories = [str(STUBS), str(self.home / ".local" / "bin"), *os.environ["PATH"].split(os.pathsep)]
+        directories = [str(STUBS), str(FAKES), str(self.home / ".local" / "bin"), *os.environ["PATH"].split(os.pathsep)]
         environment["PATH"] = os.pathsep.join(path_without(directories, self.missing, self.work / "path"))
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
         environment[FRONT_GATE_FILE_VARIABLE] = str(self.front_gate_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
+        environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
+        environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
         environment.update(variables)
         return environment
 
@@ -249,6 +261,16 @@ class TmuxServer:
 
     def set_clock(self, seconds: int | None) -> None:
         self.clock_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
+
+    def opened(self) -> list[str]:
+        if not self.opened_file.exists():
+            return []
+        return self.opened_file.read_text(encoding="utf-8").splitlines()
+
+    def edited(self) -> list[list[str]]:
+        if not self.edited_file.exists():
+            return []
+        return [line.split(UNIT) for line in self.edited_file.read_text(encoding="utf-8").splitlines()]
 
     def kill(self) -> None:
         subprocess.run(

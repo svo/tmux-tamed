@@ -16,6 +16,7 @@ class ToolKey:
     key: str
     note: str
     action: str = "open"
+    table: str = "prefix"
 
 
 PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list")
@@ -23,7 +24,12 @@ SEARCH = ToolKey("search", "F", "Search the text of every pane")
 SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder")
 BOOKMARK = ToolKey("bookmarks", "B", "Bookmark or unbookmark the active pane", "toggle")
 BOOKMARKS_MENU = ToolKey("bookmarks", "b", "Choose a bookmarked pane from a menu", "menu")
-TOOL_KEYS = (PALETTE, SEARCH, SWITCH, BOOKMARK, BOOKMARKS_MENU)
+DAILY_NOTE = ToolKey("notes", "N", "Open today's daily note", "daily")
+FIND_NOTE = ToolKey("notes", "J", "Find a note by name or text, or create one", "find")
+CLIP = ToolKey("notes", "C", "Clip the selection or line to today's daily note", "clip", "copy-mode-vi")
+FOLLOW = ToolKey("follow", "O", "Follow the link, path or selection under the cursor", "selection", "copy-mode-vi")
+FOLLOW_CLICK = ToolKey("follow", "MouseUp1Pane", "Follow the terminal hyperlink under the mouse", "link", "root")
+TOOL_KEYS = (PALETTE, SEARCH, SWITCH, BOOKMARK, BOOKMARKS_MENU, DAILY_NOTE, FIND_NOTE, CLIP, FOLLOW, FOLLOW_CLICK)
 CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
@@ -52,16 +58,24 @@ def key_name(tool_key: ToolKey) -> str:
     return f"{tool_key.tool}-{tool_key.action}"
 
 
-def note_of(server: TmuxServer, key: str) -> str:
-    return server.run("list-keys", "-N", "-T", "prefix", key, check=False).stdout
+def place(tool_key: ToolKey) -> str:
+    return f"{tool_key.table} {tool_key.key}"
+
+
+def binding_of(server: TmuxServer, tool_key: ToolKey) -> str:
+    return server.run("list-keys", "-T", tool_key.table, tool_key.key, check=False).stdout
+
+
+def note_of(server: TmuxServer, tool_key: ToolKey) -> str:
+    return server.run("list-keys", "-N", "-T", tool_key.table, tool_key.key, check=False).stdout
 
 
 def bindings(server: TmuxServer) -> dict[str, str]:
-    return {tool_key.key: server.binding(tool_key.key) for tool_key in TOOL_KEYS}
+    return {place(tool_key): binding_of(server, tool_key) for tool_key in TOOL_KEYS}
 
 
 def notes(server: TmuxServer) -> dict[str, str]:
-    return {tool_key.key: note_of(server, tool_key.key) for tool_key in TOOL_KEYS}
+    return {place(tool_key): note_of(server, tool_key) for tool_key in TOOL_KEYS}
 
 
 def run_tool(tool: str, environment: dict[str, str], *arguments: str) -> tuple[int, str, str]:
@@ -102,15 +116,20 @@ class TestToolsLoaded:
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_bind_the_tool_to_its_key_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
-        assert_that(loaded.bindings[tool_key.key]).contains(tool_command(tool_key))
+        assert_that(loaded.bindings[place(tool_key)]).contains(tool_command(tool_key))
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_note_what_the_key_does_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
-        assert_that(loaded.notes[tool_key.key]).contains(tool_key.note)
+        assert_that(loaded.notes[place(tool_key)]).contains(tool_key.note)
 
 
 @pytest.mark.server_settings(
-    "set -g @tamed_palette off", "set -g @tamed_search off", "set -g @tamed_switch off", "set -g @tamed_bookmarks off"
+    "set -g @tamed_palette off",
+    "set -g @tamed_search off",
+    "set -g @tamed_switch off",
+    "set -g @tamed_bookmarks off",
+    "set -g @tamed_notes off",
+    "set -g @tamed_follow off",
 )
 class TestToolsTurnedOff:
     @pytest.fixture(scope="class")
@@ -129,6 +148,12 @@ class TestToolsTurnedOff:
 
     def test_should_bind_no_bookmarks_key_when_tamed_bookmarks_is_off(self, every_key: str) -> None:
         assert_that(every_key).does_not_contain(f"tamed-{BOOKMARK.tool}")
+
+    def test_should_bind_no_notes_key_when_tamed_notes_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{DAILY_NOTE.tool}")
+
+    def test_should_bind_no_follow_key_when_tamed_follow_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{FOLLOW.tool}")
 
 
 @dataclass(frozen=True)
@@ -163,10 +188,10 @@ class TestKeysBoundBeforeTamedLoads:
         return bindings(server)
 
     def test_should_keep_the_users_binding_when_the_users_key_is_the_palette_key(self, kept: dict[str, str]) -> None:
-        assert_that(kept[PALETTE.key]).contains(USER_BINDING)
+        assert_that(kept[place(PALETTE)]).contains(USER_BINDING)
 
     def test_should_take_over_the_key_when_the_helper_the_search_replaces_holds_it(self, kept: dict[str, str]) -> None:
-        assert_that(kept[SEARCH.key]).contains(tool_command(SEARCH))
+        assert_that(kept[place(SEARCH)]).contains(tool_command(SEARCH))
 
 
 @dataclass(frozen=True)

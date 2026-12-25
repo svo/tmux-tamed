@@ -1,0 +1,233 @@
+import shlex
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import plugin
+from tests.support.screen import Screen
+from tests.support.tmux import TmuxServer
+
+FOLLOW_KEY = "O"
+CHOSEN_FOLLOW_KEY = "Z"
+CLICK_KEY = "MouseUp1Pane"
+WAIT_TIMEOUT = 10.0
+VI_KEYS = "set -g mode-keys vi"
+LONG_MESSAGES = "set -g display-time 10000"
+NOTES_DIR = "@tamed_notes_dir"
+LINE_OPTION = "#{@tamed_follow_line}"
+LINK_OPTION = "#{@tamed_follow_link}"
+URL = "https://example.com/page"
+LINK = "https://example.org/linked"
+STOPPED_CLOCK = 1_000_000_000
+FILE_LINE = "3"
+WIKILINK_NOTE = "Plans"
+NOTHING = "Nothing to follow under the cursor"
+GIT = shutil.which("git") or "git"
+
+
+def show_line(server: TmuxServer, pane: str, folder: Path, line: str) -> None:
+    server.tmux("respawn-pane", "-k", "-t", pane, "-c", str(folder), f"printf '%s\\n' '{line}'; sleep 600")
+    server.wait_until(lambda: line in server.tmux("capture-pane", "-p", "-t", pane), WAIT_TIMEOUT)
+    server.tmux("copy-mode", "-t", pane)
+
+
+def put_cursor_on(server: TmuxServer, pane: str, text: str) -> None:
+    server.tmux("send-keys", "-t", pane, "-X", "search-backward-text", text)
+
+
+def first_edit(server: TmuxServer) -> list[str]:
+    server.wait_until(lambda: server.edited() != [], WAIT_TIMEOUT)
+    edits = server.edited()
+    return edits[0] if edits else []
+
+
+def first_opened(server: TmuxServer) -> str:
+    server.wait_until(lambda: server.opened() != [], WAIT_TIMEOUT)
+    opened = server.opened()
+    return opened[0] if opened else ""
+
+
+def resolved(path: str) -> str:
+    return str(Path(path).resolve())
+
+
+def git_subjects(folder: Path) -> list[str]:
+    finished = subprocess.run(
+        [GIT, "-C", str(folder), "log", "--format=%s"], check=False, capture_output=True, encoding="utf-8"
+    )
+    return finished.stdout.splitlines()
+
+
+def window_paths(server: TmuxServer) -> list[str]:
+    listed = server.tmux("list-windows", "-F", "#{pane_current_path}")
+    return [resolved(path) for path in listed.splitlines()]
+
+
+@dataclass(frozen=True)
+class FollowedPath:
+    edit: list[str]
+    file: str
+    line_option: str
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAPathUnderTheCursor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def followed(cls, server: TmuxServer, screen: Screen) -> FollowedPath:
+        folder = server.work / "project"
+        target = folder / "docs" / "todo.md"
+        target.parent.mkdir(parents=True)
+        target.write_text("one\ntwo\nthree\n", encoding="utf-8")
+        pane = screen.shown_pane
+        show_line(server, pane, folder, f"open (docs/todo.md:{FILE_LINE}), then")
+        put_cursor_on(server, pane, "todo.md")
+        screen.send(FOLLOW_KEY)
+        edit = first_edit(server)
+        return FollowedPath(edit, str(target), server.display(LINE_OPTION, pane))
+
+    def test_should_open_the_file_at_its_line_when_follow_cursor_finds_a_path(self, followed: FollowedPath) -> None:
+        assert_that([followed.edit[1], resolved(followed.edit[2])]).is_equal_to(
+            [f"+{FILE_LINE}", resolved(followed.file)]
+        )
+
+    def test_should_start_the_editor_beside_the_file_when_follow_cursor_opens_it(self, followed: FollowedPath) -> None:
+        assert_that(resolved(followed.edit[0])).is_equal_to(resolved(str(Path(followed.file).parent)))
+
+    def test_should_leave_no_tamed_follow_line_when_follow_cursor_has_read_the_line(
+        self, followed: FollowedPath
+    ) -> None:
+        assert_that(followed.line_option).is_empty()
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowASelectedLink:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> str:
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, f"visit {URL}, then")
+        put_cursor_on(server, pane, URL)
+        server.tmux("send-keys", "-t", pane, "-X", "begin-selection")
+        server.tmux("send-keys", "-t", pane, "-X", "-N", str(len(URL)), "cursor-right")
+        screen.send(FOLLOW_KEY)
+        return first_opened(server)
+
+    def test_should_open_the_link_without_its_punctuation_when_follow_selection_reads_it(self, opened: str) -> None:
+        assert_that(opened).is_equal_to(URL)
+
+
+@dataclass(frozen=True)
+class Wikilink:
+    edit: list[str]
+    note: str
+    commits: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAWikilink:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def wikilink(cls, server: TmuxServer, screen: Screen) -> Wikilink:
+        notes = server.work / "notes"
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, f"see [[{WIKILINK_NOTE}|the plans]] today")
+        put_cursor_on(server, pane, WIKILINK_NOTE)
+        screen.send(FOLLOW_KEY)
+        edit = first_edit(server)
+        server.wait_until(lambda: (notes / ".git").exists() and git_subjects(notes) != [], WAIT_TIMEOUT)
+        return Wikilink(edit, str(notes / f"{WIKILINK_NOTE}.md"), git_subjects(notes))
+
+    def test_should_open_the_note_it_names_when_follow_cursor_is_on_a_wikilink(self, wikilink: Wikilink) -> None:
+        assert_that(wikilink.edit[1:]).is_equal_to([wikilink.note])
+
+    def test_should_commit_the_new_note_when_follow_cursor_has_opened_a_wikilink(self, wikilink: Wikilink) -> None:
+        assert_that(wikilink.commits).is_equal_to([f"Add {WIKILINK_NOTE}.md"])
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def paths(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        folder = server.work / "project"
+        (folder / "src").mkdir(parents=True)
+        pane = screen.shown_pane
+        show_line(server, pane, folder, "cd src")
+        put_cursor_on(server, pane, "src")
+        screen.send(FOLLOW_KEY)
+        server.wait_until(lambda: len(window_paths(server)) == 2, WAIT_TIMEOUT)
+        return [resolved(str(folder / "src")), *window_paths(server)]
+
+    def test_should_open_a_window_in_the_folder_when_follow_cursor_finds_a_folder(self, paths: list[str]) -> None:
+        assert_that(paths[1:]).contains(paths[0])
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowNothing:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        show_line(server, screen.shown_pane, server.work, "a line above the cursor")
+        screen.send(FOLLOW_KEY)
+        return screen.wait_for_text(NOTHING, WAIT_TIMEOUT)
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_cursor_is_on_a_blank(self, shown: str) -> None:
+        assert_that(shown).contains(NOTHING)
+
+
+@dataclass(frozen=True)
+class Clicked:
+    opened: list[str]
+    remembered: str
+
+
+class TestFollowAClickedLink:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clicked(cls, server: TmuxServer, screen: Screen) -> Clicked:
+        server.set_clock(STOPPED_CLOCK)
+        pane = screen.shown_pane
+        command = shlex.join([str(plugin.tool_path("follow")), "link", "", pane, str(server.work), LINK])
+        server.tmux("run-shell", command)
+        server.tmux("run-shell", command)
+        return Clicked(server.opened(), server.display(LINK_OPTION, pane))
+
+    def test_should_open_the_link_once_when_tamed_follow_link_holds_it_from_the_same_second(
+        self, clicked: Clicked
+    ) -> None:
+        assert_that(clicked.opened).is_equal_to([LINK])
+
+    def test_should_remember_the_link_and_its_second_when_follow_link_opens_it(self, clicked: Clicked) -> None:
+        assert_that(clicked.remembered).is_equal_to(f"{STOPPED_CLOCK} {LINK}")
+
+
+@dataclass(frozen=True)
+class FollowKeys:
+    chosen: str
+    click: str
+
+
+@pytest.mark.server_settings(
+    f"set -g @tamed_follow_key {CHOSEN_FOLLOW_KEY}",
+    "set -g @tamed_follow_click_key ''",
+)
+class TestFollowKeysChosen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def keys(cls, server: TmuxServer) -> FollowKeys:
+        return FollowKeys(
+            server.run("list-keys", "-T", "copy-mode-vi", CHOSEN_FOLLOW_KEY, check=False).stdout,
+            server.run("list-keys", "-T", "root", CLICK_KEY, check=False).stdout,
+        )
+
+    def test_should_bind_the_chosen_key_when_follow_load_reads_tamed_follow_key(self, keys: FollowKeys) -> None:
+        assert_that(keys.chosen).contains("tamed-follow cursor ")
+
+    def test_should_bind_no_click_when_tamed_follow_click_key_is_empty(self, keys: FollowKeys) -> None:
+        assert_that(keys.click).is_empty()

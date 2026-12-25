@@ -24,7 +24,10 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - `tmux`: 3.8 or later
 - macOS or Linux, with `/bin/sh`, `ps`, `sed`, `awk` and `date` as the system provides them
 - `jq`: 1.6 or later, for the Claude Code hooks
-- `fzf`: 0.60 or later, for the palette, the pane search and the switcher; without it their keys say `fzf is not installed`
+- `fzf`: 0.60 or later, for the palette, the pane search, the switcher and the notes finder; without it their keys say `fzf is not installed`
+- `ripgrep` (`rg`), for the notes finder; without it its key says `rg is not installed`
+- `git`, for the notes' history; without it the notes keep none
+- `xdg-open` on Linux, or `open` on macOS, for the links and files that following a link opens outside tmux
 
 ## Installation
 
@@ -139,6 +142,18 @@ set -g @tamed_trees off
 | `@tamed_tree_pane_prefix` | `#{E:@tamed_bookmark_pane_flag}` | A format shown in front of every pane in the trees; empty when the bookmarks are `off` |
 | `@tamed_tree_window_prefix` | `#{E:@tamed_bookmark_window_flag}` | A format shown in front of every window in the trees; empty when the bookmarks are `off` |
 | `@tamed_tree_session_prefix` | `#{E:@tamed_bookmark_session_flag}` | A format shown in front of every session in the trees; empty when the bookmarks are `off` |
+| `@tamed_notes` | `on` | `off` loads no notes |
+| `@tamed_notes_daily_key` | `N` | Prefix key for today's note; empty binds no key |
+| `@tamed_notes_find_key` | `J` | Prefix key for the notes finder; empty binds no key |
+| `@tamed_notes_clip_key` | `C` | Key in copy mode with vi keys that clips the selection, or the cursor's line, to today's note; empty binds no key |
+| `@tamed_notes_dir` | `~/Notes` | The folder of the notes; it may start with `~/` |
+| `@tamed_notes_history` | `on` | `on` gives a notes folder that tamed creates a git repository and commits every note written through tamed to a repository marked for it; `off` creates no repository and commits nothing |
+| `@tamed_project_skip` | empty | Folders, separated by `:`, that the notes finder leaves out of the projects wherever they are, such as `vendor:third_party` |
+| `@tamed_follow` | `on` | `off` loads no link following |
+| `@tamed_follow_key` | `O` | Key in copy mode with vi keys that follows the selection, or what is under the cursor; empty binds no key |
+| `@tamed_follow_click_key` | `MouseUp1Pane` | Key in the root table that follows the terminal hyperlink under the mouse; empty binds no key |
+| `@tamed_follow_line` | unset | Not meant to be set: a pane option that following sets and unsets in the same tmux call, to read the text in front of the cursor by its width on screen |
+| `@tamed_follow_link` | unset | Not meant to be set: a pane option holding the second and the link of the last click on a hyperlink, so that one click opens it once |
 | `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
 | `@tamed_redraw` | set by tamed | Not meant to be set: tamed's hooks write it, always `1`, because writing an option redraws every client. They do so when a session is killed or renamed, a pane is killed with `kill-pane`, a window is killed, a pane's program exits, a pane or window is moved or swapped into another session, or a window is linked into another session, so that the status line and any open tree of every client show the change at once instead of at their next `status-interval`. Known Limitations lists the changes tmux fires no hook for |
 
@@ -157,19 +172,26 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `prefix O` | The switcher | `@tamed_switch_key` |
 | `prefix B` | Bookmarks the active pane, or removes its bookmark | `@tamed_bookmarks_toggle_key` |
 | `prefix b` | The window tree with the bookmarks menu over it | `@tamed_bookmarks_menu_key` |
+| `prefix N` | Today's note | `@tamed_notes_daily_key` |
+| `prefix J` | The notes finder | `@tamed_notes_find_key` |
+| `C` in copy mode with vi keys | Clips the selection, or the cursor's line, to today's note | `@tamed_notes_clip_key` |
+| `O` in copy mode with vi keys | Follows the selection, or the link, path or word under the cursor | `@tamed_follow_key` |
+| A click on a terminal hyperlink | Follows the link | `@tamed_follow_click_key` |
 
 `prefix ?` lists them with a note each.
 
-A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch` or `tmux-bookmark`, counts as the tool's own.
+A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes` or `tmux-follow`, counts as the tool's own.
 
 ### Tools
 
-Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`, and all but the bookmarks need `fzf`.
+Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed.tmux` loads after the rest of tamed. Each is on unless its option is `off`. The palette, the pane search, the switcher and the notes finder need `fzf`, and the finder `ripgrep` too. The notes and following open files in `$VISUAL`, or `$EDITOR`, or `vi`, in a popup, at the line they name when the editor is `vi`, `vim`, `nvim` or `view`.
 
 - **Command palette** (`prefix P`, `tamed-palette`): a searchable list of the key bindings in the prefix and root tables, each by its note, or its command when it has none, with its key beside it. Enter runs the chosen binding as if its key had been pressed, so a prefix key works from the palette whatever the prefix is. Copy-mode keys and mouse keys are left out, since they cannot run from the palette
 - **Pane search** (`prefix F`, `tamed-search`): searches the text of every pane, its scrollback included, and previews the lines around each match. Enter goes to the match's pane, in copy mode with the cursor on the matched line
 - **Switcher** (`prefix O`, `tamed-switch`): lists the other sessions, the most recently used first, with their agents' states, then the projects under `@tamed_project_roots` that have no session yet, each named after its folders below the root, with a preview of the session's pane or the project's last commit and files. Enter switches to the session, or creates one for the project, in its folder; Enter on a name that matches nothing, or Alt-Enter on any name, creates a session with the name as typed, in the current pane's folder
 - **Bookmarks** (`prefix B`, `prefix b`, `tamed-bookmarks`): `prefix B` bookmarks the active pane, or removes its bookmark, in the pane option `@tamed_bookmark`, and says which. `prefix b` opens the window tree with a menu of the bookmarked panes over it, oldest first, the first nine numbered; picking one closes the tree and goes there. The trees show `★ ` in front of a bookmarked pane and of its window and session, through the tree prefixes. A bookmark that the setup script `tmux-bookmark` made, in `@bookmark`, moves to `@tamed_bookmark` when tamed loads, and a tree prefix set to exactly the script's flag, such as `#{E:@bookmark_pane_flag}`, is replaced by tamed's; any other prefix you set stays
+- **Notes** (`prefix N`, `prefix J`, `C` in copy mode, `tamed-notes`): Markdown files under `@tamed_notes_dir`. `prefix N` opens today's note, `Daily/<date>.md`, made from `Templates/Daily.md` when the folder has one, with `{{date}}`, `{{title}}` and `{{time}}` filled in, and otherwise headed with the date. `C` in copy mode adds the selection, or the cursor's line, to the end of today's note, in a fenced block under the time, the pane and its folder. `prefix J` opens the finder over every note, the most recently changed first, and every line in them, with a preview of the lines around the match. Enter opens the chosen note at the chosen line, or creates a note named as typed when nothing matches; Alt-Enter creates one as typed in any case; Ctrl-T adds the Markdown files of the projects under `@tamed_project_roots`, less the folders `@tamed_project_skip` names. With `@tamed_notes_history` on, a notes folder that tamed creates gets mode 0700 and a git repository marked for commits, `tamed-notes.commit` set to `true`, and every note written through tamed is committed as `Add`, `Edit` or `Clip` with its name. A folder that exists keeps what it has: tamed commits to its repository only when it is marked, by `tamed-notes.commit` or by the setup script's `tmux-notes.commit`, and not during a merge, rebase, cherry-pick or revert, nor on a detached head
+- **Following** (`O` in copy mode, a click, `tamed-follow`): follows the selection, or what is under the cursor. A wikilink, `[[name]]`, opens the note of that name under `@tamed_notes_dir` nearest its top, and creates it when there is none, recorded as the notes are; a Markdown link follows its target; an `http`, `https` or `mailto` link, or a name that starts with `www.`, opens with `xdg-open` where it is installed and `open` otherwise; a path, relative to the pane's folder or to its repository's top, from `~/` or absolute, or a `file://` link, opens in the editor, at the line that a `:<line>` or `#L<line>` after it names; a folder opens in a new window; a file that is not text opens with `xdg-open` or `open`, unless it is executable. Punctuation and brackets around a word are left out. A click on a terminal hyperlink, as `ls --hyperlink` prints, follows its link as it is, outside copy mode, with `mouse` on
 
 On the sessions menu, `q` or `Close` closes the menu and the tree under it, and so does a pick. Escape, `C-c` and `C-g` close only the menu and leave the tree, which a second Escape or `q` closes. While the menu is open it takes every key, so `prefix a` does nothing until it closes.
 
@@ -310,10 +332,12 @@ Global options to expand with `#{E:...}`, as in `#{E:@agent_window_suffix}`.
 
 ## Linux
 
-tamed behaves the same on Linux, apart from two checks that ask macOS and the `awk` that reads `asking`'s pattern. For the checks, tamed looks for the commands rather than at the system, so the same holds wherever they are missing:
+tamed behaves the same on Linux, apart from two checks that ask macOS, the `awk` that reads `asking`'s pattern and the program that opens links. For the checks, tamed looks for the commands rather than at the system, so the same holds wherever they are missing:
 
 - Without `lsappinfo`, a client that shows the pane's window counts as looking at the pane, so it gets no bell even when its terminal is in the background
 - Without `sysctl -n kern.waketime`, there is no wake to account for: a working agent that printed nothing across a sleep counts as waiting soon after the wake, instead of getting the full quiet period
+
+Following a link, or a file that is not text, opens it with `xdg-open` where it is installed and `open` otherwise, since on Linux `open` can be another program, such as `openvt`.
 
 The approval watcher matches `asking`'s pattern with the system's `awk`. On Debian 12 that is mawk 1.3.4 20200120, which reads no interval expressions such as `{3}`, so a pattern without them is the one that works the same everywhere (see [Depth and Pattern](#depth-and-pattern)).
 
@@ -340,6 +364,7 @@ The approval watcher matches `asking`'s pattern with the system's `awk`. On Debi
 - A menu or a tree belongs to the window it opens in, not to the client: it shows on every client that shows that window and any of them can use it, so when one client closes it, it closes for all, and the keys the others type next reach the pane
 - The sessions menu shows the sessions as they were when it opened, since tmux cannot change a menu while it is open. An agent that starts waiting meanwhile still shows its message and rings the bell beneath the menu, and the menu lists it the next time it opens
 - tmux fires no hook when `x` in a tree kills a pane that shares its window with other panes, when `respawn-window -k` kills a window's other panes, or for anything a command run inside another hook does, such as a `kill-session` in a `client-detached` hook. A client attached to another session keeps showing the agent or session that went until its next `status-interval` tick, or with `status-interval` at `0` until something redraws every client, such as an agent changing state
+- A click on a terminal hyperlink follows the link's target, which the text on screen need not show, as in any terminal that opens hyperlinks; with `@tamed_follow_click_key` empty, links are followed only from copy mode, where `O` on a hyperlink follows its target too
 
 ## Upgrading from tmux-agent-status
 
