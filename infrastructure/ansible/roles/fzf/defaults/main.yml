@@ -1,0 +1,9 @@
+---
+fzf_version: "0.76.0"
+fzf_architecture: "{{ ansible_facts['architecture'] | regex_replace('^x86_64$', 'amd64') | regex_replace('^aarch64$', 'arm64') }}"
+fzf_checksums:
+  amd64: sha256:7eb7b8db41cd3d996979cc816e79221613aa841ab895943b4156fca44177d4a5
+  arm64: sha256:1c392676742a34bbadbfd8d8b5223836016a6da9afdc35e6785e32d57d5e85b4
+fzf_url: "https://github.com/junegunn/fzf/releases/download/v{{ fzf_version }}/fzf-{{ fzf_version }}-linux_{{ fzf_architecture }}.tar.gz"
+fzf_archive: "/tmp/fzf-{{ fzf_version }}-linux_{{ fzf_architecture }}.tar.gz"
+fzf_folder: /usr/local/bin
