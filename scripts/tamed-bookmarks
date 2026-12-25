@@ -34,6 +34,12 @@ show_flags() {
     tmux "$@"
 }
 
+hide_flags() {
+    tmux if -F '#{==:#{@tamed_tree_pane_prefix},#{l:#{E:@tamed_bookmark_pane_flag}}}' 'set-option -gu @tamed_tree_pane_prefix' \; \
+        if -F '#{==:#{@tamed_tree_window_prefix},#{l:#{E:@tamed_bookmark_window_flag}}}' 'set-option -gu @tamed_tree_window_prefix' \; \
+        if -F '#{==:#{@tamed_tree_session_prefix},#{l:#{E:@tamed_bookmark_session_flag}}}' 'set-option -gu @tamed_tree_session_prefix'
+}
+
 bookmarked() {
     height=$(tmux display-message -p -c "$client" '#{client_height}')
     tmux list-panes -a -f '#{@tamed_bookmark}' \
@@ -70,7 +76,10 @@ bookmarked() {
 
 case $1 in
 load)
-    switched_on @tamed_bookmarks || exit 0
+    if ! switched_on @tamed_bookmarks; then
+        hide_flags
+        exit 0
+    fi
     migrate
     show_flags
     command=$(tool_command bookmarks)

@@ -199,7 +199,7 @@ Read when `tamed.tmux` runs, with the earlier behaviour as the defaults. `@tamed
 | `@tamed_project_roots` | empty | Folders, separated by `:`, whose projects the switcher lists; `~/` is expanded by `expanded` in `share/lib/paths.sh` |
 | `@tamed_bookmark` | unset | A pane option, the bookmark's time; the options check finds it in the tool's source, so the README's option table lists it |
 | `@tamed_bookmark_pane_flag`, `@tamed_bookmark_window_flag`, `@tamed_bookmark_session_flag` | written by `tamed-bookmarks load` | Formats that show `★ ` for a bookmarked pane, and for its window and session |
-| `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix`, `@tamed_tree_session_prefix` | the bookmark flags, or empty with the bookmarks `off` | Formats in front of each pane, window and session in the trees. `tamed-bookmarks load` sets each that is unset or names exactly the helper's old flag, such as `#{E:@bookmark_pane_flag}`, and leaves any other |
+| `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix`, `@tamed_tree_session_prefix` | the bookmark flags, or empty with the bookmarks `off` | Formats in front of each pane, window and session in the trees. `tamed-bookmarks load` sets each that is unset or names exactly the helper's old flag, such as `#{E:@bookmark_pane_flag}`, and leaves any other; with the bookmarks `off` it unsets, in one `tmux` call, each that names exactly its own flag, such as `#{E:@tamed_bookmark_pane_flag}`, so a reload takes the stars away |
 | `@tamed_command` | written by `tamed.tmux` | Read-only: the absolute path of `scripts/tamed` |
 | `@tamed_redraw` | written by tamed's hooks | Not meant to be set: always `1`, written to redraw every client (hard-won fact 22) |
 
