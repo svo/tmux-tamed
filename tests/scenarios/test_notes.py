@@ -42,6 +42,7 @@ TYPED_OVER_A_MATCH = "alp"
 OLDER_TIME = 1_000_000_000
 NEWER_TIME = 2_000_000_000
 MISSING_EDITOR = "no-such-editor"
+SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
 
 
@@ -316,6 +317,25 @@ class TestFindCreatesANote:
 
     def test_should_commit_the_note_when_notes_find_has_created_it(self, created: Created) -> None:
         assert_that(created.commits).is_equal_to([f"Add {TYPED_NOTE}.md"])
+
+
+@pytest.mark.server_stubs(SLOW_RIPGREP)
+class TestFindCreatesANoteOnceTheNotesHaveLoaded:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def made(cls, server: TmuxServer, screen: Screen) -> bool:
+        notes = use_notes(server, server.work / "notes")
+        notes.mkdir()
+        (notes / "alpha.md").write_text(f"{FIRST_LINE}\n", encoding="utf-8")
+        open_finder(screen)
+        screen.send(TYPED_NOTE)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("Enter")
+        first_edit(server)
+        return (notes / f"{TYPED_NOTE}.md").exists()
+
+    def test_should_create_the_note_when_enter_follows_the_prompt_of_a_slow_notes_list(self, made: bool) -> None:
+        assert_that(made).is_true()
 
 
 class TestFindCreatesANoteAsTyped:

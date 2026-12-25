@@ -200,7 +200,7 @@ find)
 choose)
     "$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
         --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
-        --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
+        --sync --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
         --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
         --bind 'load:change-border-label(loaded)' --bind "ctrl-t:transform:$self toggle" \
         --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
