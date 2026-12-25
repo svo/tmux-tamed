@@ -47,6 +47,7 @@ NEWER_TIME = 2_000_000_000
 NEWEST_NOTE = "zulu"
 OLDEST_NOTE = "alpha"
 MISSING_EDITOR = "no-such-editor"
+STYLED_NOTES = "#[x]notes"
 SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
 
@@ -84,6 +85,11 @@ def first_edit(server: TmuxServer) -> list[str]:
     server.wait_until(lambda: server.edited() != [], WAIT_TIMEOUT)
     edits = server.edited()
     return edits[0] if edits else []
+
+
+def edited_folder(server: TmuxServer) -> str:
+    edit = first_edit(server)
+    return str(Path(edit[0]).resolve()) if edit else ""
 
 
 def wait_for_commit(server: TmuxServer, folder: Path) -> list[str]:
@@ -155,6 +161,27 @@ class Unrecorded:
     history: bool
     edit: list[str]
     created: list[str]
+
+
+@dataclass(frozen=True)
+class StyledFolder:
+    notes: str
+    edited_in: str
+
+
+class TestDailyNoteInAFolderNamedWithStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def styled(cls, server: TmuxServer, screen: Screen) -> StyledFolder:
+        notes = use_notes(server, server.work / STYLED_NOTES)
+        press(screen, DAILY_KEY)
+        edited_in = edited_folder(server)
+        return StyledFolder(str(notes.resolve()), edited_in)
+
+    def test_should_open_the_editor_in_the_notes_folder_when_tamed_notes_dir_holds_style_markup(
+        self, styled: StyledFolder
+    ) -> None:
+        assert_that(styled.edited_in).is_equal_to(styled.notes)
 
 
 @pytest.mark.server_settings("set -g @tamed_notes_history off")

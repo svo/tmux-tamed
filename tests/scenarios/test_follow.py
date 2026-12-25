@@ -32,6 +32,7 @@ NO_NOTE = "No note to open"
 OUTSIDE = "../outside"
 NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
 NO_OPENER = "xdg-open is not installed"
+STYLED_FOLDER = "#[x]src"
 GIT = shutil.which("git") or "git"
 
 
@@ -301,6 +302,22 @@ class TestFollowAFolder:
         return [resolved(str(folder / "src")), *window_paths(server)]
 
     def test_should_open_a_window_in_the_folder_when_follow_cursor_finds_a_folder(self, paths: list[str]) -> None:
+        assert_that(paths[1:]).contains(paths[0])
+
+
+class TestFollowAFolderNamedWithStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def paths(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        folder = server.work / STYLED_FOLDER
+        folder.mkdir()
+        follow_selection(server, screen, str(folder))
+        server.wait_until(lambda: len(window_paths(server)) == 2, WAIT_TIMEOUT)
+        return [resolved(str(folder)), *window_paths(server)]
+
+    def test_should_open_a_window_in_the_folder_when_follow_selection_names_a_folder_holding_style_markup(
+        self, paths: list[str]
+    ) -> None:
         assert_that(paths[1:]).contains(paths[0])
 
 
