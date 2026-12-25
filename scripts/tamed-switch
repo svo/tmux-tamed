@@ -64,7 +64,7 @@ load)
 open)
     exec >/dev/null 2>&1
     needs "$2" fzf || exit 0
-    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_value "$3")" -T ' Switch session ' -- "$0" choose "$2" "$3"
+    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_value "$3")" -T ' Switch session ' -- "$0" choose "$2" "$(literal "$3")"
     ;;
 choose)
     client=$2

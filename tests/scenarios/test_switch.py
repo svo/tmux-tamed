@@ -5,7 +5,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import TmuxServer, argument
 
 PREFIX = "C-b"
 SWITCH_KEY = "O"
@@ -24,6 +24,8 @@ OLD_DEFAULT_PROJECT = "delta"
 STYLED_PROJECT = "tag#[x]"
 STYLED_SESSION = "tag_[x]"
 STYLED_QUERY = "tag"
+SEMICOLON_FOLDER = "semi;"
+TYPED_IN_SEMICOLON_FOLDER = "colon-idea"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -174,6 +176,29 @@ class TestSwitchCreatesASessionInAFolderHoldingStyleMarkup:
         return Placed(client_format(server, screen, "#{session_path}"), resolved(str(styled)))
 
     def test_should_start_the_session_in_a_project_folder_holding_style_markup_when_switch_choose_creates_it(
+        self, placed: Placed
+    ) -> None:
+        assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
+
+
+class TestSwitchCreatesASessionAsTypedInAFolderEndingInASemicolon:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def placed(cls, server: TmuxServer, screen: Screen) -> Placed:
+        here = server.work / SEMICOLON_FOLDER
+        here.mkdir()
+        server.tmux("new-window", "-c", argument(str(here)))
+        server.wait_until(
+            lambda: resolved(client_format(server, screen, "#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
+        )
+        opened(screen)
+        screen.send(TYPED_IN_SEMICOLON_FOLDER)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("M-Enter")
+        switched_to(server, screen, TYPED_IN_SEMICOLON_FOLDER)
+        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(here)))
+
+    def test_should_start_the_session_in_the_panes_folder_when_switch_open_runs_in_a_folder_ending_in_a_semicolon(
         self, placed: Placed
     ) -> None:
         assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
