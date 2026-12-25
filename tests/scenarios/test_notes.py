@@ -174,17 +174,28 @@ class TestDailyNoteWithoutHistory:
         assert_that(unrecorded.edit[1:]).is_equal_to(["+", *unrecorded.created])
 
 
+@dataclass(frozen=True)
+class Reopened:
+    status: int
+    edits: list[list[str]]
+    created: list[str]
+
+
 class TestDailyNoteOpenedAgainUnchanged:
     @pytest.fixture(scope="class")
     @classmethod
-    def status(cls, server: TmuxServer, screen: Screen) -> int:
-        use_notes(server, server.work / "notes")
+    def reopened(cls, server: TmuxServer, screen: Screen) -> Reopened:
+        notes = use_notes(server, server.work / "notes")
         command = shlex.join([str(plugin.tool_path("notes")), "daily", screen.client])
         server.run("run-shell", command, check=False)
-        return server.run("run-shell", command, check=False).returncode
+        status = server.run("run-shell", command, check=False).returncode
+        return Reopened(status, [edit[1:] for edit in server.edited()], [str(note) for note in daily_notes(notes)])
 
-    def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, status: int) -> None:
-        assert_that(status).is_equal_to(0)
+    def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, reopened: Reopened) -> None:
+        assert_that(reopened.status).is_equal_to(0)
+
+    def test_should_open_the_note_each_time_when_notes_daily_runs_twice(self, reopened: Reopened) -> None:
+        assert_that(reopened.edits).is_equal_to([["+", *reopened.created]] * 2)
 
 
 @pytest.mark.server_environment(VISUAL=MISSING_EDITOR)

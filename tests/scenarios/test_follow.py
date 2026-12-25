@@ -201,6 +201,8 @@ class TestFollowAWikilink:
 class Unchanged:
     messages: str
     status: int
+    edits: list[list[str]]
+    note: str
 
 
 class TestFollowANoteLeftUnchanged:
@@ -208,11 +210,12 @@ class TestFollowANoteLeftUnchanged:
     @classmethod
     def unchanged(cls, server: TmuxServer, screen: Screen) -> Unchanged:
         notes = server.work / "notes"
+        note = str(notes / f"{WIKILINK_NOTE}.md")
         server.tmux("set-option", "-g", NOTES_DIR, str(notes))
         follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
         follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] again")
-        status = follow_selection(server, screen, str(notes / f"{WIKILINK_NOTE}.md"))
-        return Unchanged(server.tmux("show-messages"), status)
+        status = follow_selection(server, screen, note)
+        return Unchanged(server.tmux("show-messages"), status, [edit[1:] for edit in server.edited()], note)
 
     def test_should_say_nothing_when_follow_selection_opens_the_note_of_a_wikilink_again(
         self, unchanged: Unchanged
@@ -221,6 +224,11 @@ class TestFollowANoteLeftUnchanged:
 
     def test_should_succeed_when_follow_selection_opens_a_note_left_unchanged(self, unchanged: Unchanged) -> None:
         assert_that(unchanged.status).is_equal_to(0)
+
+    def test_should_open_the_note_each_time_when_follow_selection_follows_it_three_times(
+        self, unchanged: Unchanged
+    ) -> None:
+        assert_that(unchanged.edits).is_equal_to([[unchanged.note]] * 3)
 
 
 @dataclass(frozen=True)
