@@ -42,6 +42,9 @@ AUTOSAVE = "tamed-workspaces autosave"
 DEFAULT_SOCKET = "default"
 SPACED_SOCKET = "tamed work"
 SPACED_SOCKET_WORKSPACE = "workspace-tamed_work.tsv"
+STYLED_SESSION = "s#[x]"
+STYLED_WINDOWS = ["#[fg=red]prod", "#[bold]logs"]
+STYLED_FOLDER = "#[reverse]evil"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -315,6 +318,64 @@ class TestOpenASavedWorkspace:
         self, opened: Opened
     ) -> None:
         assert_that(opened.current).is_equal_to("orchard")
+
+
+@dataclass(frozen=True)
+class Reopened:
+    sessions: list[str]
+    windows: list[str]
+    paths: set[str]
+    folder: str
+
+
+def styled_window(index: int, place: Path) -> list[str]:
+    return ["-n", STYLED_WINDOWS[index], "-c", str(place)]
+
+
+def outside_main(server: TmuxServer, command: str, fmt: str) -> list[str]:
+    return server.tmux(command, "-a", "-f", "#{!=:#{session_name},main}", "-F", fmt).splitlines()
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestReopenAWorkspaceWhoseNamesHoldStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reopened(cls, server: TmuxServer, screen: Screen) -> Reopened:
+        styled = folder(server, STYLED_FOLDER)
+        session = server.tmux(
+            "new-session", "-d", "-P", "-F", "#{session_id}", "-s", STYLED_SESSION, *styled_window(0, styled)
+        )
+        window = server.tmux(
+            "new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"{session}:", *styled_window(1, styled)
+        )
+        server.tmux("split-window", "-d", "-t", window, "-c", str(styled))
+        server.tmux("set-option", "-g", "@tamed_workspaces_name", "styled")
+        server.tmux("run-shell", shlex.join([str(plugin.tool_path("workspaces")), "save", ""]))
+        server.tmux("kill-session", "-t", session)
+        open_menu(screen)
+        screen.send("1")
+        screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
+        return Reopened(
+            sessions(server),
+            outside_main(server, "list-windows", "#{window_name}"),
+            {str(Path(path).resolve()) for path in outside_main(server, "list-panes", "#{pane_current_path}")},
+            str(styled.resolve()),
+        )
+
+    def test_should_keep_style_markup_in_a_session_name_when_workspaces_open_restores_it(
+        self, reopened: Reopened
+    ) -> None:
+        assert_that(reopened.sessions).contains(STYLED_SESSION)
+
+    def test_should_keep_style_markup_in_window_names_when_workspaces_open_restores_them(
+        self, reopened: Reopened
+    ) -> None:
+        assert_that(reopened.windows).is_equal_to(STYLED_WINDOWS)
+
+    def test_should_start_every_pane_in_a_folder_holding_style_markup_when_workspaces_open_restores_it(
+        self, reopened: Reopened
+    ) -> None:
+        assert_that(reopened.paths).is_equal_to({reopened.folder})
 
 
 @dataclass(frozen=True)

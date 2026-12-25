@@ -51,7 +51,7 @@ create() {
     name=$(printf '%s\n' "$1" | sed -e 's/[.:#]/_/g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 0
     target=$(tmux list-sessions -F "#{session_id}$tab#{session_name}" | awk -F "$tab" -v name="$name" '$2 == name { print $1; exit }')
-    [ -n "$target" ] || target=$(tmux new-session -d -P -F '#{session_id}' -s "$(literal "$name")" -c "$(format_text "$2")") || return 0
+    [ -n "$target" ] || target=$(tmux new-session -d -P -F '#{session_id}' -s "$(format_value "$name")" -c "$(format_value "$2")") || return 0
     tmux switch-client -c "$client" -t "$target"
 }
 
@@ -64,7 +64,7 @@ load)
 open)
     exec >/dev/null 2>&1
     needs "$2" fzf || exit 0
-    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_text "$3")" -T ' Switch session ' -- "$0" choose "$2" "$3"
+    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_value "$3")" -T ' Switch session ' -- "$0" choose "$2" "$3"
     ;;
 choose)
     client=$2

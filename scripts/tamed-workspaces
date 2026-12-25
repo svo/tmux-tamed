@@ -195,7 +195,7 @@ restore_from() {
                 ;;
             esac
             read -r sid wid created last <<EOF
-$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' -s "$(format_text "$name")" -n "$(format_text "$wname")" -c "$(format_text "$path")")
+$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' -s "$(format_value "$name")" -n "$(format_value "$wname")" -c "$(format_value "$path")")
 EOF
             [ -n "$sid" ] || continue
             restored=$((restored + 1))
@@ -211,13 +211,13 @@ EOF
             close_window
             window=$index
             read -r wid last <<EOF
-$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_text "$wname")" -c "$(format_text "$path")")
+$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_value "$wname")" -c "$(format_value "$path")")
 EOF
             [ -n "$wid" ] || continue
             open_window
         else
             [ -n "$wid" ] || continue
-            last=$(tmux split-window -d -P -F '#{pane_id}' -t "$last" -c "$(format_text "$path")") || continue
+            last=$(tmux split-window -d -P -F '#{pane_id}' -t "$last" -c "$(format_value "$path")") || continue
             tmux select-layout -t "$wid" tiled
         fi
         [ -z "$bookmark" ] || tmux set-option -p -t "$last" @tamed_bookmark "$(literal "$bookmark")"

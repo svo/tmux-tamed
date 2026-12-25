@@ -11,6 +11,21 @@ format_text() {
     literal "$(printf '%s\n' "$1" | sed 's/#/##/g')"
 }
 
+format_value() {
+    literal "$(printf '%s\n' "$1" | awk '{
+        text = $0
+        out = ""
+        while (match(text, /#+/)) {
+            run = substr(text, RSTART, RLENGTH)
+            if (substr(text, RSTART + RLENGTH, 1) != "[")
+                gsub(/#/, "##", run)
+            out = out substr(text, 1, RSTART - 1) run
+            text = substr(text, RSTART + RLENGTH)
+        }
+        print out text
+    }')"
+}
+
 shell_quoted() {
     printf "'%s'\n" "$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")"
 }

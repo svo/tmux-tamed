@@ -21,6 +21,9 @@ NESTED_PROJECT = "nested-beta"
 HOME_PROJECT = "gamma"
 TYPED_NAME = "fresh-idea"
 OLD_DEFAULT_PROJECT = "delta"
+STYLED_PROJECT = "tag#[x]"
+STYLED_SESSION = "tag_[x]"
+STYLED_QUERY = "tag"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -144,6 +147,36 @@ class TestSwitchCreatesASessionAsTyped:
 
     def test_should_create_a_session_with_the_typed_name_when_alt_enter_is_pressed(self, session: str) -> None:
         assert_that(session).is_equal_to(TYPED_NAME)
+
+
+@dataclass(frozen=True)
+class Placed:
+    path: str
+    expected_path: str
+
+
+def resolved(path: str) -> str:
+    return str(Path(path).resolve())
+
+
+class TestSwitchCreatesASessionInAFolderHoldingStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def placed(cls, server: TmuxServer, screen: Screen) -> Placed:
+        projects = server.work / PROJECTS
+        styled = make_project(projects / STYLED_PROJECT)
+        server.tmux("set-option", "-g", "@tamed_project_roots", str(projects))
+        opened(screen)
+        screen.send(STYLED_QUERY)
+        screen.wait_for_capture(lambda capture: ONE_MATCH in capture and STYLED_PROJECT in capture, WAIT_TIMEOUT)
+        screen.send("Enter")
+        switched_to(server, screen, STYLED_SESSION)
+        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(styled)))
+
+    def test_should_start_the_session_in_a_project_folder_holding_style_markup_when_switch_choose_creates_it(
+        self, placed: Placed
+    ) -> None:
+        assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_switch_key {CHOSEN_KEY}")

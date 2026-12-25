@@ -184,7 +184,7 @@ follow() {
     esac
 
     if [ -d "$path" ]; then
-        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_text "$path")"
+        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_value "$path")"
     elif [ ! -f "$path" ]; then
         say "$client" "Nothing to follow at $target"
     elif binary "$path"; then
