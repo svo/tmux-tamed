@@ -78,6 +78,13 @@ def follow_selection(server: TmuxServer, screen: Screen, text: str) -> int:
     return server.run("run-shell", command, check=False).returncode
 
 
+def follow_the_link_under_the_cursor(server: TmuxServer, screen: Screen) -> None:
+    pane = screen.shown_pane
+    show_line(server, pane, server.work, f"visit {URL} then")
+    put_cursor_on(server, pane, URL)
+    screen.send(FOLLOW_KEY)
+
+
 @dataclass(frozen=True)
 class FollowedPath:
     edit: list[str]
@@ -129,6 +136,19 @@ class TestFollowASelectedLink:
         return first_opened(server)
 
     def test_should_open_the_link_without_its_punctuation_when_follow_selection_reads_it(self, opened: str) -> None:
+        assert_that(opened).is_equal_to(URL)
+
+
+@pytest.mark.server_without("xdg-open")
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowALinkWithOpen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> str:
+        follow_the_link_under_the_cursor(server, screen)
+        return first_opened(server)
+
+    def test_should_open_the_link_with_open_when_follow_cursor_finds_no_xdg_open(self, opened: str) -> None:
         assert_that(opened).is_equal_to(URL)
 
 

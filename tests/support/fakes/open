@@ -1,0 +1,3 @@
+#!/bin/sh
+
+[ -z "$FAKE_OPENED_FILE" ] || printf '%s\n' "$1" >>"$FAKE_OPENED_FILE"
