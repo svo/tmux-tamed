@@ -54,7 +54,7 @@ handle_options() {
 
 handle_options "$@"
 
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE XDG_DATA_HOME XDG_STATE_HOME
 
 ensure_state
 mkdir -p "$sockets" "$home/.local/bin"

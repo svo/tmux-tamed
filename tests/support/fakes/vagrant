@@ -1,0 +1,8 @@
+#!/bin/sh
+
+[ -n "$FAKE_VAGRANT_FILE" ] || exit 0
+{
+    printf '%s' "$PWD"
+    printf '\037%s' "$@"
+    printf '\n'
+} >>"$FAKE_VAGRANT_FILE"

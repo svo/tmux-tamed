@@ -120,10 +120,21 @@ remember_askers() {
     fi
 }
 
+resume() {
+    case $1 in
+    '' | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*) exit 1 ;;
+    esac
+    [ "${#1}" -le 128 ] || exit 1
+    printf 'claude --resume %s\n' "$1"
+    exit 0
+}
+
 [ "$1" != install ] || {
     shift
     install_hooks "$@"
 }
+
+[ "$1" != resume ] || resume "$2"
 
 exec >/dev/null 2>&1
 
