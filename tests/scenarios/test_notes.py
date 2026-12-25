@@ -41,6 +41,8 @@ FIRST_LINE = "# alpha"
 TYPED_OVER_A_MATCH = "alp"
 OLDER_TIME = 1_000_000_000
 NEWER_TIME = 2_000_000_000
+NEWEST_NOTE = "zulu"
+OLDEST_NOTE = "alpha"
 MISSING_EDITOR = "no-such-editor"
 SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
@@ -145,18 +147,28 @@ class TestDailyNoteInANewFolder:
         assert_that(daily.commits).is_equal_to([f"Add Daily/{daily.name}"])
 
 
+@dataclass(frozen=True)
+class Unrecorded:
+    history: bool
+    edit: list[str]
+    created: list[str]
+
+
 @pytest.mark.server_settings("set -g @tamed_notes_history off")
 class TestDailyNoteWithoutHistory:
     @pytest.fixture(scope="class")
     @classmethod
-    def history(cls, server: TmuxServer, screen: Screen) -> bool:
+    def unrecorded(cls, server: TmuxServer, screen: Screen) -> Unrecorded:
         notes = use_notes(server, server.work / "notes")
         press(screen, DAILY_KEY)
-        first_edit(server)
-        return (notes / ".git").exists()
+        edit = first_edit(server)
+        return Unrecorded((notes / ".git").exists(), edit, [str(note) for note in daily_notes(notes)])
 
-    def test_should_keep_no_history_when_tamed_notes_history_is_off(self, history: bool) -> None:
-        assert_that(history).is_false()
+    def test_should_keep_no_history_when_tamed_notes_history_is_off(self, unrecorded: Unrecorded) -> None:
+        assert_that(unrecorded.history).is_false()
+
+    def test_should_open_the_new_daily_note_when_tamed_notes_history_is_off(self, unrecorded: Unrecorded) -> None:
+        assert_that(unrecorded.edit[1:]).is_equal_to(["+", *unrecorded.created])
 
 
 class TestDailyNoteOpenedAgainUnchanged:
@@ -361,14 +373,16 @@ class TestFindListsTheNewestNoteFirst:
     def newest_first(cls, server: TmuxServer, screen: Screen) -> bool:
         notes = use_notes(server, server.work / "notes")
         notes.mkdir()
-        for name, seconds in (("older", OLDER_TIME), ("newer", NEWER_TIME)):
+        for name, seconds in ((OLDEST_NOTE, OLDER_TIME), (NEWEST_NOTE, NEWER_TIME)):
             note = notes / f"{name}.md"
             note.write_text(f"# {name}\n", encoding="utf-8")
             os.utime(note, (seconds, seconds))
         open_finder(screen)
-        listed = screen.wait_for_capture(lambda capture: "older" in capture and "newer" in capture, WAIT_TIMEOUT)
+        listed = screen.wait_for_capture(
+            lambda capture: OLDEST_NOTE in capture and NEWEST_NOTE in capture, WAIT_TIMEOUT
+        )
         screen.send("Escape")
-        return listed.find("newer") < listed.find("older")
+        return listed.find(NEWEST_NOTE) < listed.find(OLDEST_NOTE)
 
     def test_should_list_the_newest_note_first_when_notes_list_reads_the_modification_times(
         self, newest_first: bool
