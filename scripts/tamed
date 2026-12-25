@@ -438,7 +438,6 @@ EOF
     set --
     lines=0
     listed=0
-    waiting=0
     previous=
     choice=0
     while IFS=$tab read -r group _ _ _ session target name; do
@@ -450,11 +449,7 @@ EOF
             lines=$((lines + 1))
         fi
         previous=$group
-        if [ "$group" = 0 ]; then
-            waiting=1
-        elif [ "$waiting" = 0 ] && [ "$session" = "$current" ]; then
-            choice=$lines
-        fi
+        [ "$session" != "$current" ] || choice=$lines
         set -- "$@" "$(literal "$name")" '' "$leave ; switch-client -Z -t '$target'"
         lines=$((lines + 1))
         listed=$((listed + 1))
