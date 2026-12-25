@@ -27,6 +27,7 @@ RESET = ["reset", "SystemPolicyDocumentsFolder", APPLICATION]
 RESET_MESSAGE = f"so tmux reset {APPLICATION}'s access to it"
 LOGGED = f"tamed-macos: macOS blocked ~/Documents, so reset SystemPolicyDocumentsFolder for {APPLICATION}"
 CHANGED = "changed: Basic Pro; quit and reopen Terminal.app to use it\n"
+NO_BASIC_PROFILE = "Terminal has no Basic profile yet\n"
 NEEDS_MACOS = "option-as-meta needs macOS's defaults and plutil"
 WINDOW_SETTINGS = "Window Settings"
 OPTION_AS_META = "useOptionAsMetaKey"
@@ -325,7 +326,7 @@ def option_as_meta(server: TmuxServer, preferences: dict[str, Any] | None) -> Me
         capture_output=True,
         encoding="utf-8",
     )
-    written = plistlib.loads(server.defaults_file.read_bytes()) if server.defaults_file.exists() else {}
+    written = plistlib.loads(server.defaults_file.read_bytes()) if server.defaults_file.is_file() else {}
     return Meta(finished.returncode, finished.stdout, finished.stderr, written)
 
 
@@ -396,6 +397,30 @@ class TestOptionAsMetaWithoutPreferences:
     @classmethod
     def meta(cls, server: TmuxServer) -> Meta:
         return option_as_meta(server, None)
+
+    def test_should_say_terminal_has_no_basic_profile_when_tamed_macos_option_as_meta_finds_no_preferences(
+        self, meta: Meta
+    ) -> None:
+        assert_that(meta.output).is_equal_to(NO_BASIC_PROFILE)
+
+    def test_should_write_nothing_when_tamed_macos_option_as_meta_finds_no_preferences(self, meta: Meta) -> None:
+        assert_that(meta.preferences).is_empty()
+
+    def test_should_exit_0_when_tamed_macos_option_as_meta_finds_no_preferences(self, meta: Meta) -> None:
+        assert_that(meta.status).is_equal_to(0)
+
+
+@needs_plutil
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+class TestOptionAsMetaWithUnreadablePreferences:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def meta(cls, server: TmuxServer) -> Meta:
+        server.defaults_file.mkdir()
+        return option_as_meta(server, None)
+
+    def test_should_print_nothing_when_tamed_macos_option_as_meta_cannot_read_the_preferences(self, meta: Meta) -> None:
+        assert_that(meta.output).is_empty()
 
     def test_should_exit_1_when_tamed_macos_option_as_meta_cannot_read_the_preferences(self, meta: Meta) -> None:
         assert_that(meta.status).is_equal_to(1)
