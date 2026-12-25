@@ -252,9 +252,25 @@ run_action() {
     printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s"\n' "$1" "$2"
 }
 
+unhook_autosave() {
+    hooks=$(tmux show-hooks -g \; show-hooks -gw | awk '/^[a-z-]+\[43\] / && /tamed-workspaces autosave/ { print $1 }')
+    set --
+    while IFS= read -r hook; do
+        [ -n "$hook" ] || continue
+        [ $# -eq 0 ] || set -- "$@" ';'
+        set -- "$@" set-hook -gu "$hook"
+    done <<EOF
+$hooks
+EOF
+    [ $# -eq 0 ] || tmux "$@"
+}
+
 case $1 in
 load)
-    switched_on @tamed_workspaces || exit 0
+    switched_on @tamed_workspaces || {
+        unhook_autosave
+        exit
+    }
     status=0
     bind_tool_key prefix "$(setting @tamed_workspaces_key W)" 'Save, restore or delete workspaces' workspaces tmux-workspace \
         choose-tree -Zs -F '#{E:@agent_session_tree_format}' '\;' run-shell -b "$command menu #{q:client_name} #{pane_id}" || status=1
@@ -267,6 +283,7 @@ load)
     exit "$status"
     ;;
 autosave)
+    switched_on @tamed_workspaces || exit 0
     now=$(date +%s)
     if ! tmux set-option -g -o @tamed_workspaces_saving "$now"; then
         since=$(tmux show-options -gqv @tamed_workspaces_saving)

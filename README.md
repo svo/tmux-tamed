@@ -155,7 +155,7 @@ set -g @tamed_trees off
 | `@tamed_follow_click_key` | `MouseUp1Pane` | Key in the root table that follows the terminal hyperlink under the mouse; empty binds no key |
 | `@tamed_follow_line` | unset | Not meant to be set: a pane option that following sets and unsets in the same tmux call, to read the text in front of the cursor by its width on screen |
 | `@tamed_follow_link` | unset | Not meant to be set: a pane option holding the second and the link of the last click on a hyperlink, so that one click opens it once |
-| `@tamed_workspaces` | `on` | `off` loads no workspaces: no key and no autosave |
+| `@tamed_workspaces` | `on` | `off` loads no workspaces: no key and no autosave. Set on a running server, it stops the autosave at once, and the next load removes the autosave's hooks |
 | `@tamed_workspaces_key` | `W` | Prefix key for the workspaces menu; empty binds no key |
 | `@tamed_workspaces_current` | unset | The name of the workspace last saved or opened, which the save prompt starts with |
 | `@tamed_workspaces_name` | unset | Not meant to be set: the name typed at the save prompt, which the save reads and unsets |

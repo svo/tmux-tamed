@@ -36,6 +36,9 @@ REMOTE_COLUMN = 13
 BOOKMARK_COLUMN = 11
 DASHED = "-dashed"
 REMOVAL_MENU = "Delete a workspace"
+USERS_HOOK = "display-message mine"
+USERS_HOOK_PLACE = "client-attached[43]"
+AUTOSAVE = "tamed-workspaces autosave"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -118,6 +121,14 @@ def open_menu(screen: Screen) -> str:
 
 def rows_of(path: Path) -> list[list[str]]:
     return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+def every_hook(server: TmuxServer) -> str:
+    return "\n".join((server.tmux("show-hooks", "-g"), server.tmux("show-hooks", "-g", "-w")))
+
+
+def run_tool(server: TmuxServer, *arguments: str) -> None:
+    server.tmux("run-shell", shlex.join([str(plugin.tool_path("workspaces")), *arguments]))
 
 
 @dataclass(frozen=True)
@@ -485,6 +496,38 @@ class TestRestoreFromBeforeTmuxRestarted:
 
     def test_should_create_its_sessions_when_workspaces_restore_runs(self, restored: Restored) -> None:
         assert_that(restored.sessions).contains("vineyard")
+
+
+@pytest.mark.server_settings("set -g @tamed_workspaces off")
+class TestAutosaveTurnedOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def written(cls, server: TmuxServer) -> list[str]:
+        run_tool(server, "autosave")
+        return sorted(path.name for path in state_folder(server).glob("*"))
+
+    def test_should_save_nothing_when_workspaces_autosave_runs_while_tamed_workspaces_is_off(
+        self, written: list[str]
+    ) -> None:
+        assert_that(written).is_empty()
+
+
+class TestWorkspacesTurnedOffAgain:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def hooks(cls, server: TmuxServer) -> str:
+        server.tmux("set-hook", "-g", USERS_HOOK_PLACE, USERS_HOOK)
+        server.tmux("set-option", "-g", "@tamed_workspaces", "off")
+        plugin.load(server)
+        return every_hook(server)
+
+    def test_should_unhook_the_autosave_when_workspaces_load_runs_after_tamed_workspaces_is_turned_off(
+        self, hooks: str
+    ) -> None:
+        assert_that(hooks).does_not_contain(AUTOSAVE)
+
+    def test_should_keep_another_hook_at_index_43_when_workspaces_load_unhooks_the_autosave(self, hooks: str) -> None:
+        assert_that(hooks).contains(f"{USERS_HOOK_PLACE} {USERS_HOOK}")
 
 
 @dataclass(frozen=True)
