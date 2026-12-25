@@ -1,0 +1,7 @@
+#!/bin/sh
+
+{
+    printf tccutil
+    printf '\037%s' "$@"
+    printf '\n'
+} >>"${FAKE_MACOS_FILE:?}"

@@ -1,0 +1,98 @@
+#!/bin/sh
+
+. "${0%/*}/../share/lib/tmux.sh"
+
+domain=com.apple.Terminal
+
+option_as_meta() {
+    command -v defaults >/dev/null && command -v plutil >/dev/null || {
+        printf "%s: option-as-meta needs macOS's defaults and plutil\n" "${0##*/}" >&2
+        exit 1
+    }
+    preferences=$(defaults export "$domain" -) || exit 1
+    profiles=$({
+        read_key 'Default Window Settings' || printf 'Basic'
+        printf '\n'
+        read_key 'Startup Window Settings'
+        printf '\n'
+    } | awk 'NF && !seen[$0]++')
+    updated=$preferences
+    changed=
+    while IFS= read -r profile; do
+        [ "$(read_key "Window Settings.$profile.useOptionAsMetaKey")" != true ] || continue
+        if [ "$(printf '%s\n' "$preferences" | plutil -type "Window Settings.$profile" - 2>/dev/null)" != dictionary ]; then
+            printf 'Terminal has no %s profile yet\n' "$profile"
+            continue
+        fi
+        updated=$(printf '%s\n' "$updated" | plutil -replace "Window Settings.$profile.useOptionAsMetaKey" -bool YES -o - -) || exit 1
+        changed="$changed $profile"
+    done <<EOF
+$profiles
+EOF
+    [ -n "$changed" ] || exit 0
+    defaults write "$domain" 'Window Settings' "$(printf '%s\n' "$updated" | plutil -extract 'Window Settings' xml1 -o - -)" || exit 1
+    printf 'changed:%s; quit and reopen Terminal.app to use it\n' "$changed"
+    exit 0
+}
+
+read_key() {
+    printf '%s\n' "$preferences" | plutil -extract "$1" raw -o - - 2>/dev/null
+}
+
+[ "$1" != option-as-meta ] || option_as_meta
+
+exec >/dev/null 2>&1
+
+[ -n "$TMUX" ] || exit 0
+
+app=${__CFBundleIdentifier:-$domain}
+command=$(tool_command macos)
+
+working_in_documents() {
+    resolved=$(cd -P "$HOME" && pwd -P)
+    tmux list-panes -a -F '#{pane_current_path}/' |
+        documents="$HOME/Documents/" resolved="$resolved/Documents/" awk '
+            index($0, ENVIRON["documents"]) == 1 || index($0, ENVIRON["resolved"]) == 1 { found = 1 }
+            END { exit !found }
+        '
+}
+
+blocked() {
+    case $(LC_ALL=C ls "$HOME/Documents" 2>&1 >/dev/null) in
+    *'Operation not permitted'*) return 0 ;;
+    esac
+    return 1
+}
+
+restore() {
+    tccutil reset SystemPolicyDocumentsFolder "$app" || return 0
+    logger "tamed-macos: macOS blocked ~/Documents, so reset SystemPolicyDocumentsFolder for $app"
+    tmux list-clients -F '#{client_name}' | while IFS= read -r client; do
+        say "$client" "macOS blocked ~/Documents, so tmux reset $app's access to it"
+    done
+}
+
+case $1 in
+load)
+    switched_on @tamed_macos || exit 0
+    command -v tccutil >/dev/null || exit 0
+    tmux run-shell -b "$command watch"
+    ;;
+watch)
+    tmux set-option -g @tamed_macos_watch "$$" || exit 0
+    reset=0
+    while sleep "${2:-30}"; do
+        [ "$(tmux show-options -gqv @tamed_macos_watch)" = "$$" ] || exit 0
+        working_in_documents || continue
+        if ! blocked; then
+            reset=0
+        elif [ "$reset" = 0 ]; then
+            reset=1
+            restore
+        fi
+    done
+    ;;
+*)
+    exit 1
+    ;;
+esac

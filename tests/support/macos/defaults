@@ -1,0 +1,14 @@
+#!/bin/sh
+
+preferences=${FAKE_DEFAULTS_FILE:?}
+case $1 in
+export)
+    [ -f "$preferences" ] && cat "$preferences"
+    ;;
+write)
+    plutil -replace "$3" -xml "$4" "$preferences"
+    ;;
+*)
+    exit 1
+    ;;
+esac
