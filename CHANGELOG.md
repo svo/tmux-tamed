@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The sessions menu on `prefix S` opens with your own session selected even while agents wait in other sessions; before, it opened on the longest waiting session at the top whenever an agent waited. `g` moves to the top row, and `prefix a` still goes straight to the longest waiting agent.
 - `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix` default to the bookmark flags while the bookmarks are on, so the trees show bookmarks. A prefix you set stays, except one set to exactly the old `#{E:@bookmark_pane_flag}`, `#{E:@bookmark_window_flag}` or `#{E:@bookmark_session_flag}`, as the README advised in 0.2.0, which tamed replaces with its own flag; the bookmarks that the setup script `tmux-bookmark` kept in `@bookmark` move to `@tamed_bookmark` when tamed loads, so they keep their stars. Turning the bookmarks `off` and loading tamed again unsets each of these prefixes that still names tamed's own bookmark flag, so the trees lose their stars; a prefix set to anything else stays
 
 ## [0.3.0] - 2026-12-25
