@@ -1,0 +1,18 @@
+#!/bin/sh
+
+for argument in "$@"; do
+    case $argument in
+    */Documents)
+        {
+            printf ls
+            printf '\037%s' "$@"
+            printf '\n'
+        } >>"${FAKE_MACOS_FILE:?}"
+        if [ -e "${FAKE_BLOCKED_FILE:?}" ]; then
+            printf 'ls: %s: Operation not permitted\n' "$argument" >&2
+            exit 1
+        fi
+        ;;
+    esac
+done
+command -p ls "$@"

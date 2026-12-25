@@ -14,10 +14,12 @@ MINIMUM_VERSION = (3, 8)
 VERSION_PATTERN = re.compile(r"(\d+)\.(\d+)")
 STUBS = Path(__file__).resolve().parent / "stubs"
 FAKES = Path(__file__).resolve().parent / "fakes"
+MACOS_STUBS = Path(__file__).resolve().parent / "macos"
 RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 EDITOR_VARIABLES = ("VISUAL", "EDITOR")
 DATA_VARIABLES = ("XDG_DATA_HOME", "XDG_STATE_HOME")
+APPLICATION_VARIABLES = ("__CFBundleIdentifier",)
 STUB_EDITOR = "vi"
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
@@ -26,6 +28,9 @@ CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
 VAGRANT_FILE_VARIABLE = "FAKE_VAGRANT_FILE"
+MACOS_FILE_VARIABLE = "FAKE_MACOS_FILE"
+BLOCKED_FILE_VARIABLE = "FAKE_BLOCKED_FILE"
+DEFAULTS_FILE_VARIABLE = "FAKE_DEFAULTS_FILE"
 UNIT = "\x1f"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
 FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
@@ -134,12 +139,18 @@ def recorded_calls(record: Path) -> list[list[str]]:
 
 class TmuxServer:
     def __init__(
-        self, work: Path, home: Path, variables: Mapping[str, str] | None = None, missing: Collection[str] = ()
+        self,
+        work: Path,
+        home: Path,
+        variables: Mapping[str, str] | None = None,
+        missing: Collection[str] = (),
+        stubs: Collection[Path] = (),
     ) -> None:
         self.executable = require_tmux()
         self.work = work
         self.home = home
         self.missing = tuple(missing)
+        self.stubs = tuple(stubs)
         self.sockets = work / "sockets"
         self.sockets.mkdir(parents=True, exist_ok=True)
         self.name = f"tamed-{secrets.token_hex(4)}"
@@ -150,15 +161,24 @@ class TmuxServer:
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
         self.vagrant_file = work / "vagrant"
+        self.macos_file = work / "macos"
+        self.blocked_file = work / "blocked"
+        self.defaults_file = work / "defaults.plist"
         self.environment = self.build_environment(dict(variables or {}))
 
     def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
-        hidden = (*PRIVATE_VARIABLES, *EDITOR_VARIABLES, *DATA_VARIABLES)
+        hidden = (*PRIVATE_VARIABLES, *EDITOR_VARIABLES, *DATA_VARIABLES, *APPLICATION_VARIABLES)
         environment = {name: value for name, value in os.environ.items() if name not in hidden}
         environment["HOME"] = str(self.home)
         environment["VISUAL"] = STUB_EDITOR
         environment["TMUX_TMPDIR"] = str(self.sockets)
-        directories = [str(STUBS), str(FAKES), str(self.home / ".local" / "bin"), *os.environ["PATH"].split(os.pathsep)]
+        directories = [
+            *(str(stub) for stub in self.stubs),
+            str(STUBS),
+            str(FAKES),
+            str(self.home / ".local" / "bin"),
+            *os.environ["PATH"].split(os.pathsep),
+        ]
         environment["PATH"] = os.pathsep.join(path_without(directories, self.missing, self.work / "path"))
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
@@ -168,6 +188,9 @@ class TmuxServer:
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
         environment[VAGRANT_FILE_VARIABLE] = str(self.vagrant_file)
+        environment[MACOS_FILE_VARIABLE] = str(self.macos_file)
+        environment[BLOCKED_FILE_VARIABLE] = str(self.blocked_file)
+        environment[DEFAULTS_FILE_VARIABLE] = str(self.defaults_file)
         environment.update(variables)
         return environment
 
@@ -282,6 +305,15 @@ class TmuxServer:
 
     def vagrant_calls(self) -> list[list[str]]:
         return recorded_calls(self.vagrant_file)
+
+    def macos_calls(self, command: str) -> list[list[str]]:
+        return [call[1:] for call in recorded_calls(self.macos_file) if call[0] == command]
+
+    def block_documents(self, blocked: bool = True) -> None:
+        if blocked:
+            self.blocked_file.touch()
+        else:
+            self.blocked_file.unlink(missing_ok=True)
 
     def kill(self) -> None:
         subprocess.run(

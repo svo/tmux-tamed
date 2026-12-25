@@ -13,6 +13,7 @@ SERVER_ENVIRONMENT = "server_environment"
 SERVER_SETTINGS = "server_settings"
 PREVIOUS_SETUP = "previous_setup"
 SERVER_WITHOUT = "server_without"
+SERVER_STUBS = "server_stubs"
 PLUGIN_LOAD_MAY_FAIL = "plugin_load_may_fail"
 LOADED_AT_START = "loaded_at_start"
 LOADED_THROUGH_LINK = "loaded_through_link"
@@ -32,6 +33,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{SERVER_WITHOUT}(*commands): commands the PATH of the class's tmux server leaves out, stubs included",
+    )
+    config.addinivalue_line(
+        "markers", f"{SERVER_STUBS}(*folders): folders of stubs first on the PATH of the class's tmux server"
     )
     config.addinivalue_line(
         "markers", f"{PLUGIN_LOAD_MAY_FAIL}: the class's tmux server keeps running when loading the plugin fails"
@@ -74,6 +78,13 @@ def missing_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
     return tuple(str(command) for command in marker.args)
 
 
+def stubs_of(request: pytest.FixtureRequest) -> tuple[Path, ...]:
+    marker: pytest.Mark | None = request.node.get_closest_marker(SERVER_STUBS)
+    if marker is None:
+        return ()
+    return tuple(Path(folder) for folder in marker.args)
+
+
 def loaded_already(server: TmuxServer) -> None:
     return None
 
@@ -111,7 +122,7 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def server(request: pytest.FixtureRequest, tmux_executable: str, home: Path) -> TmuxServer:
     work = Path(tempfile.mkdtemp())
     request.addfinalizer(lambda: shutil.rmtree(work, ignore_errors=True))
-    server = TmuxServer(work, home, environment_of(request), missing_of(request))
+    server = TmuxServer(work, home, environment_of(request), missing_of(request), stubs_of(request))
     server.start(settings=startup_of(request))
     request.addfinalizer(server.kill)
     loader_of(request)(server)
