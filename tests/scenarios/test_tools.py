@@ -15,11 +15,15 @@ class ToolKey:
     tool: str
     key: str
     note: str
+    action: str = "open"
 
 
 PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list")
 SEARCH = ToolKey("search", "F", "Search the text of every pane")
-TOOL_KEYS = (PALETTE, SEARCH)
+SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder")
+BOOKMARK = ToolKey("bookmarks", "B", "Bookmark or unbookmark the active pane", "toggle")
+BOOKMARKS_MENU = ToolKey("bookmarks", "b", "Choose a bookmarked pane from a menu", "menu")
+TOOL_KEYS = (PALETTE, SEARCH, SWITCH, BOOKMARK, BOOKMARKS_MENU)
 CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
@@ -40,12 +44,12 @@ PALETTE_QUERY = "every pane"
 MISSING_FZF = "fzf is not installed"
 
 
-def tool_command(tool: str) -> str:
-    return f"tamed-{tool} open"
+def tool_command(tool_key: ToolKey) -> str:
+    return f"tamed-{tool_key.tool} {tool_key.action} "
 
 
 def key_name(tool_key: ToolKey) -> str:
-    return tool_key.tool
+    return f"{tool_key.tool}-{tool_key.action}"
 
 
 def note_of(server: TmuxServer, key: str) -> str:
@@ -53,11 +57,11 @@ def note_of(server: TmuxServer, key: str) -> str:
 
 
 def bindings(server: TmuxServer) -> dict[str, str]:
-    return {tool_key.tool: server.binding(tool_key.key) for tool_key in TOOL_KEYS}
+    return {tool_key.key: server.binding(tool_key.key) for tool_key in TOOL_KEYS}
 
 
 def notes(server: TmuxServer) -> dict[str, str]:
-    return {tool_key.tool: note_of(server, tool_key.key) for tool_key in TOOL_KEYS}
+    return {tool_key.key: note_of(server, tool_key.key) for tool_key in TOOL_KEYS}
 
 
 def run_tool(tool: str, environment: dict[str, str], *arguments: str) -> tuple[int, str, str]:
@@ -98,14 +102,16 @@ class TestToolsLoaded:
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_bind_the_tool_to_its_key_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
-        assert_that(loaded.bindings[tool_key.tool]).contains(tool_command(tool_key.tool))
+        assert_that(loaded.bindings[tool_key.key]).contains(tool_command(tool_key))
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_note_what_the_key_does_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
-        assert_that(loaded.notes[tool_key.tool]).contains(tool_key.note)
+        assert_that(loaded.notes[tool_key.key]).contains(tool_key.note)
 
 
-@pytest.mark.server_settings("set -g @tamed_palette off", "set -g @tamed_search off")
+@pytest.mark.server_settings(
+    "set -g @tamed_palette off", "set -g @tamed_search off", "set -g @tamed_switch off", "set -g @tamed_bookmarks off"
+)
 class TestToolsTurnedOff:
     @pytest.fixture(scope="class")
     @classmethod
@@ -117,6 +123,12 @@ class TestToolsTurnedOff:
 
     def test_should_bind_no_search_key_when_tamed_search_is_off(self, every_key: str) -> None:
         assert_that(every_key).does_not_contain(f"tamed-{SEARCH.tool}")
+
+    def test_should_bind_no_switch_key_when_tamed_switch_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{SWITCH.tool}")
+
+    def test_should_bind_no_bookmarks_key_when_tamed_bookmarks_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{BOOKMARK.tool}")
 
 
 @dataclass(frozen=True)
@@ -134,7 +146,7 @@ class TestToolKeysChosen:
         return Chosen(server.binding(CHOSEN_KEY), server.binding(PALETTE.key), server.binding(SEARCH.key))
 
     def test_should_bind_the_chosen_key_when_tamed_palette_key_is_set(self, chosen: Chosen) -> None:
-        assert_that(chosen.chosen_key).contains(tool_command(PALETTE.tool))
+        assert_that(chosen.chosen_key).contains(tool_command(PALETTE))
 
     def test_should_leave_the_default_key_unbound_when_tamed_palette_key_is_set(self, chosen: Chosen) -> None:
         assert_that(chosen.default_key).is_empty()
@@ -151,10 +163,10 @@ class TestKeysBoundBeforeTamedLoads:
         return bindings(server)
 
     def test_should_keep_the_users_binding_when_the_users_key_is_the_palette_key(self, kept: dict[str, str]) -> None:
-        assert_that(kept[PALETTE.tool]).contains(USER_BINDING)
+        assert_that(kept[PALETTE.key]).contains(USER_BINDING)
 
     def test_should_take_over_the_key_when_the_helper_the_search_replaces_holds_it(self, kept: dict[str, str]) -> None:
-        assert_that(kept[SEARCH.tool]).contains(tool_command(SEARCH.tool))
+        assert_that(kept[SEARCH.key]).contains(tool_command(SEARCH))
 
 
 @dataclass(frozen=True)
@@ -180,7 +192,7 @@ class TestToolKeyThatTmuxRejects:
         assert_that(rejected.output).contains(REJECTED_KEY)
 
     def test_should_still_bind_the_other_tools_when_tamed_palette_key_is_not_a_key(self, rejected: Rejected) -> None:
-        assert_that(rejected.other_key).contains(tool_command(SEARCH.tool))
+        assert_that(rejected.other_key).contains(tool_command(SEARCH))
 
 
 class TestToolsLoadedTwice:
@@ -192,7 +204,7 @@ class TestToolsLoadedTwice:
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_bind_the_tool_once_when_tamed_loads_twice(self, every_key: str, tool_key: ToolKey) -> None:
-        assert_that(every_key.count(tool_command(tool_key.tool))).is_equal_to(1)
+        assert_that(every_key.count(tool_command(tool_key))).is_equal_to(1)
 
 
 @dataclass(frozen=True)

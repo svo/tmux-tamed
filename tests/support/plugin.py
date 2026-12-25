@@ -13,7 +13,7 @@ SCRIPTS_FOLDER = "scripts"
 SHARE_FOLDER = "share"
 LIB_FOLDER = f"{SHARE_FOLDER}/lib"
 TOOL_PREFIX = "tamed-"
-TOOLS = ("palette", "search")
+TOOLS = ("palette", "search", "switch", "bookmarks")
 TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
 
 

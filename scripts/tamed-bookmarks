@@ -1,0 +1,121 @@
+#!/bin/sh
+
+[ -n "$TMUX" ] || exit 0
+
+. "${0%/*}/../share/lib/tmux.sh"
+
+tab=$(printf '\t')
+unit=$(printf '\037')
+
+migrate() {
+    tmux list-panes -a -f '#{@bookmark}' -F "#{pane_id}$tab#{@bookmark}" | awk -F "$tab" '!seen[$1]++' |
+        while IFS=$tab read -r pane stamp; do
+            tmux set-option -p -t "$pane" @tamed_bookmark "$stamp" \; set-option -pu -t "$pane" @bookmark
+        done
+}
+
+unclaimed() {
+    [ -z "$(tmux show-options -gq "$1")" ] || [ "$(tmux show-options -gqv "$1")" = "$2" ]
+}
+
+show_flags() {
+    set -- set-option -g @tamed_bookmark_pane_flag '#{?@tamed_bookmark,★ ,}' \; \
+        set-option -g @tamed_bookmark_window_flag '#{?#{P:#{?@tamed_bookmark,1,}},★ ,}' \; \
+        set-option -g @tamed_bookmark_session_flag '#{?#{W:#{P:#{?@tamed_bookmark,1,}}},★ ,}'
+    if unclaimed @tamed_tree_pane_prefix '#{E:@bookmark_pane_flag}'; then
+        set -- "$@" \; set-option -g @tamed_tree_pane_prefix '#{E:@tamed_bookmark_pane_flag}'
+    fi
+    if unclaimed @tamed_tree_window_prefix '#{E:@bookmark_window_flag}'; then
+        set -- "$@" \; set-option -g @tamed_tree_window_prefix '#{E:@tamed_bookmark_window_flag}'
+    fi
+    if unclaimed @tamed_tree_session_prefix '#{E:@bookmark_session_flag}'; then
+        set -- "$@" \; set-option -g @tamed_tree_session_prefix '#{E:@tamed_bookmark_session_flag}'
+    fi
+    tmux "$@"
+}
+
+bookmarked() {
+    height=$(tmux display-message -p -c "$client" '#{client_height}')
+    tmux list-panes -a -f '#{@tamed_bookmark}' \
+        -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},  #{pane_title},}" |
+        LC_ALL=C sort -t "$tab" -k1,1n -k2,2 |
+        awk -F "$tab" -v OFS="$unit" -v room="$((height - 7))" '
+            function esc(text, out, run, size) {
+                out = ""
+                while (match(text, /#+/)) {
+                    size = RLENGTH
+                    run = substr(text, RSTART, size)
+                    out = out substr(text, 1, RSTART - 1)
+                    gsub(/#/, substr(text, RSTART + size, 1) == "[" ? "##" : "####", run)
+                    out = out run
+                    text = substr(text, RSTART + size)
+                }
+                return out text
+            }
+            seen[$2]++ { next }
+            {
+                listed++
+                if (listed > room) {
+                    hidden++
+                    next
+                }
+                print $2, (listed < 10 ? listed : ""), esc($3)
+            }
+            END {
+                if (hidden)
+                    print "", "", "-and " hidden " more"
+            }
+        '
+}
+
+case $1 in
+load)
+    switched_on @tamed_bookmarks || exit 0
+    migrate
+    show_flags
+    command=$(tool_command bookmarks)
+    status=0
+    bind_tool_key prefix "$(setting @tamed_bookmarks_toggle_key B)" 'Bookmark or unbookmark the active pane' bookmarks tmux-bookmark \
+        run-shell -b "$command toggle #{q:client_name} #{pane_id}" || status=1
+    bind_tool_key prefix "$(setting @tamed_bookmarks_menu_key b)" 'Choose a bookmarked pane from a menu' bookmarks tmux-bookmark \
+        choose-tree -Zw -F '#{E:@agent_session_tree_format}' '\;' run-shell -b "$command menu #{q:client_name} #{pane_id}" || status=1
+    exit "$status"
+    ;;
+toggle)
+    exec >/dev/null 2>&1
+    if [ -n "$(tmux show-options -pqv -t "$3" @tamed_bookmark)" ]; then
+        tmux set-option -pu -t "$3" @tamed_bookmark \; \
+            display-message -c "$2" -t "$3" 'Removed the bookmark from #{q/h:session_name} › #{q/h:window_name}'
+    else
+        tmux set-option -p -t "$3" @tamed_bookmark "$(date +%s)" \; \
+            display-message -c "$2" -t "$3" 'Bookmarked #{q/h:session_name} › #{q/h:window_name}'
+    fi
+    ;;
+menu)
+    exec >/dev/null 2>&1
+    client=$2
+    pane=$3
+    leave=$(tree_closer "$pane")
+    rows=$(bookmarked)
+    set --
+    while IFS=$unit read -r target key label; do
+        [ -n "$label" ] || continue
+        if [ -n "$target" ]; then
+            set -- "$@" "$(literal "$label")" "$key" "$leave ; switch-client -t '$target'"
+        else
+            set -- "$@" "$(literal "$label")" '' ''
+        fi
+    done <<EOF
+$rows
+EOF
+    [ $# -gt 0 ] || set -- '-No bookmarked panes' '' ''
+    set -- "$@" '' \
+        '#{?@tamed_bookmark,Remove the bookmark from this pane,Bookmark this pane}' B \
+        "$leave ; run-shell -b \"##{q;d:@tamed_command}/tamed-bookmarks toggle #{q:client_name} #{pane_id}\"" \
+        'Close' q "$leave"
+    tmux display-menu -c "$client" -t "$pane" -T ' Bookmarks ' -x C -y C -- "$@"
+    ;;
+*)
+    exit 1
+    ;;
+esac

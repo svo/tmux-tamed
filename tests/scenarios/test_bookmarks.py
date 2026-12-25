@@ -1,0 +1,280 @@
+from dataclasses import dataclass
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import plugin
+from tests.support.screen import Screen
+from tests.support.tmux import TmuxServer
+
+PREFIX = "C-b"
+TOGGLE_KEY = "B"
+MENU_KEY = "b"
+CHOSEN_TOGGLE_KEY = "Y"
+CHOSEN_MENU_KEY = "U"
+WAIT_TIMEOUT = 10.0
+LONG_MESSAGES = "set -g display-time 10000"
+BOOKMARK = "#{@tamed_bookmark}"
+HELPER_BOOKMARK = "#{@bookmark}"
+BOOKMARKED = "Bookmarked "
+REMOVED = "Removed the bookmark from "
+STAMP = "1700000000"
+OTHER_SESSION = "orchard"
+NO_BOOKMARKS = "No bookmarked panes"
+BOOKMARK_THIS_PANE = "Bookmark this pane"
+STAR = "★ "
+PANE_FLAG = "#{E:@tamed_bookmark_pane_flag}"
+WINDOW_FLAG = "#{E:@tamed_bookmark_window_flag}"
+SESSION_FLAG = "#{E:@tamed_bookmark_session_flag}"
+USER_PREFIX = "<p>"
+IN_NO_MODE = "0"
+
+
+def bookmark_of(server: TmuxServer, pane: str) -> str:
+    return server.display(BOOKMARK, pane)
+
+
+def press(screen: Screen, key: str) -> None:
+    screen.send(PREFIX, key)
+
+
+def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
+    return server.tmux("display-message", "-p", "-c", screen.client, fmt)
+
+
+@dataclass(frozen=True)
+class Toggled:
+    marked: str
+    marked_message: str
+    unmarked: str
+    unmarked_message: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestBookmarkToggledByItsKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def toggled(cls, server: TmuxServer, screen: Screen) -> Toggled:
+        pane = screen.shown_pane
+        press(screen, TOGGLE_KEY)
+        server.wait_until(lambda: bookmark_of(server, pane) != "", WAIT_TIMEOUT)
+        marked = bookmark_of(server, pane)
+        marked_message = screen.wait_for_text(BOOKMARKED, WAIT_TIMEOUT)
+        press(screen, TOGGLE_KEY)
+        server.wait_until(lambda: bookmark_of(server, pane) == "", WAIT_TIMEOUT)
+        unmarked = bookmark_of(server, pane)
+        return Toggled(marked, marked_message, unmarked, screen.wait_for_text(REMOVED, WAIT_TIMEOUT))
+
+    def test_should_bookmark_the_pane_when_bookmarks_toggle_runs_for_a_pane_without_one(self, toggled: Toggled) -> None:
+        assert_that(toggled.marked).matches(r"^\d+$")
+
+    def test_should_say_the_pane_is_bookmarked_when_bookmarks_toggle_has_marked_it(self, toggled: Toggled) -> None:
+        assert_that(toggled.marked_message).contains(BOOKMARKED)
+
+    def test_should_remove_the_bookmark_when_bookmarks_toggle_runs_for_a_bookmarked_pane(
+        self, toggled: Toggled
+    ) -> None:
+        assert_that(toggled.unmarked).is_empty()
+
+    def test_should_say_the_bookmark_is_removed_when_bookmarks_toggle_has_unmarked_it(self, toggled: Toggled) -> None:
+        assert_that(toggled.unmarked_message).contains(REMOVED)
+
+
+@dataclass(frozen=True)
+class Chosen:
+    session: str
+    pane_mode: str
+    menu: str
+
+
+class TestBookmarksMenuGoesToABookmarkedPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> Chosen:
+        start = screen.shown_pane
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        server.tmux("set-option", "-p", "-t", f"{OTHER_SESSION}:", "@tamed_bookmark", STAMP)
+        press(screen, MENU_KEY)
+        menu = screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        screen.send("1")
+        server.wait_until(lambda: client_format(server, screen, "#{session_name}") == OTHER_SESSION, WAIT_TIMEOUT)
+        server.wait_until(lambda: server.display("#{pane_in_mode}", start) == IN_NO_MODE, WAIT_TIMEOUT)
+        return Chosen(client_format(server, screen, "#{session_name}"), server.display("#{pane_in_mode}", start), menu)
+
+    def test_should_list_the_bookmarked_pane_when_bookmarks_menu_opens(self, chosen: Chosen) -> None:
+        assert_that(chosen.menu).contains(OTHER_SESSION)
+
+    def test_should_go_to_the_bookmarked_pane_when_its_number_is_pressed_in_the_bookmarks_menu(
+        self, chosen: Chosen
+    ) -> None:
+        assert_that(chosen.session).is_equal_to(OTHER_SESSION)
+
+    def test_should_close_the_tree_under_the_menu_when_bookmarks_menu_goes_to_a_pane(self, chosen: Chosen) -> None:
+        assert_that(chosen.pane_mode).is_equal_to(IN_NO_MODE)
+
+
+@dataclass(frozen=True)
+class MarkedFromTheMenu:
+    menu: str
+    bookmark: str
+
+
+class TestBookmarkThisPaneFromTheMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def marked(cls, server: TmuxServer, screen: Screen) -> MarkedFromTheMenu:
+        pane = screen.shown_pane
+        press(screen, MENU_KEY)
+        menu = screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        screen.send(TOGGLE_KEY)
+        server.wait_until(lambda: bookmark_of(server, pane) != "", WAIT_TIMEOUT)
+        return MarkedFromTheMenu(menu, bookmark_of(server, pane))
+
+    def test_should_say_there_are_no_bookmarks_when_bookmarks_menu_opens_without_any(
+        self, marked: MarkedFromTheMenu
+    ) -> None:
+        assert_that(marked.menu).contains(NO_BOOKMARKS)
+
+    def test_should_bookmark_the_pane_when_its_row_in_the_bookmarks_menu_is_chosen(
+        self, marked: MarkedFromTheMenu
+    ) -> None:
+        assert_that(marked.bookmark).matches(r"^\d+$")
+
+
+@dataclass(frozen=True)
+class Flags:
+    pane_prefix: str
+    window_prefix: str
+    session_prefix: str
+    tree: str
+
+
+class TestBookmarkFlagsInTheTrees:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def flags(cls, server: TmuxServer, screen: Screen) -> Flags:
+        server.tmux("set-option", "-p", "-t", screen.shown_pane, "@tamed_bookmark", STAMP)
+        press(screen, "s")
+        return Flags(
+            server.global_option("@tamed_tree_pane_prefix"),
+            server.global_option("@tamed_tree_window_prefix"),
+            server.global_option("@tamed_tree_session_prefix"),
+            screen.wait_for_text(STAR, WAIT_TIMEOUT),
+        )
+
+    def test_should_show_the_pane_flag_in_the_trees_when_tamed_tree_pane_prefix_is_unset(self, flags: Flags) -> None:
+        assert_that(flags.pane_prefix).is_equal_to(PANE_FLAG)
+
+    def test_should_show_the_window_flag_in_the_trees_when_tamed_tree_window_prefix_is_unset(
+        self, flags: Flags
+    ) -> None:
+        assert_that(flags.window_prefix).is_equal_to(WINDOW_FLAG)
+
+    def test_should_show_the_session_flag_in_the_trees_when_tamed_tree_session_prefix_is_unset(
+        self, flags: Flags
+    ) -> None:
+        assert_that(flags.session_prefix).is_equal_to(SESSION_FLAG)
+
+    def test_should_star_the_session_of_a_bookmarked_pane_when_the_session_tree_opens(self, flags: Flags) -> None:
+        assert_that(flags.tree).contains(STAR)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_tree_pane_prefix '{USER_PREFIX}'")
+class TestTreePrefixTheUserSet:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def pane_prefix(cls, server: TmuxServer) -> str:
+        return server.global_option("@tamed_tree_pane_prefix")
+
+    def test_should_keep_the_users_pane_prefix_when_bookmarks_load_shows_its_flags(self, pane_prefix: str) -> None:
+        assert_that(pane_prefix).is_equal_to(USER_PREFIX)
+
+
+@dataclass(frozen=True)
+class AdoptedPrefixes:
+    pane: str
+    window: str
+    session: str
+
+
+@pytest.mark.server_settings(
+    "set -g @tamed_tree_pane_prefix '#{E:@bookmark_pane_flag}'",
+    "set -g @tamed_tree_window_prefix '#{E:@bookmark_window_flag}'",
+    "set -g @tamed_tree_session_prefix '#{E:@bookmark_session_flag}'",
+)
+class TestTreePrefixesSetToTheHelpersFlags:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def prefixes(cls, server: TmuxServer) -> AdoptedPrefixes:
+        return AdoptedPrefixes(
+            server.global_option("@tamed_tree_pane_prefix"),
+            server.global_option("@tamed_tree_window_prefix"),
+            server.global_option("@tamed_tree_session_prefix"),
+        )
+
+    def test_should_show_the_pane_flag_when_tamed_tree_pane_prefix_named_the_helpers_flag(
+        self, prefixes: AdoptedPrefixes
+    ) -> None:
+        assert_that(prefixes.pane).is_equal_to(PANE_FLAG)
+
+    def test_should_show_the_window_flag_when_tamed_tree_window_prefix_named_the_helpers_flag(
+        self, prefixes: AdoptedPrefixes
+    ) -> None:
+        assert_that(prefixes.window).is_equal_to(WINDOW_FLAG)
+
+    def test_should_show_the_session_flag_when_tamed_tree_session_prefix_named_the_helpers_flag(
+        self, prefixes: AdoptedPrefixes
+    ) -> None:
+        assert_that(prefixes.session).is_equal_to(SESSION_FLAG)
+
+
+@dataclass(frozen=True)
+class Migrated:
+    bookmark: str
+    helper_bookmark: str
+
+
+@pytest.mark.previous_setup
+class TestBookmarksTheHelperSet:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def migrated(cls, server: TmuxServer) -> Migrated:
+        pane = server.display("#{pane_id}")
+        server.tmux("set-option", "-p", "-t", pane, "@bookmark", STAMP)
+        plugin.load(server)
+        return Migrated(bookmark_of(server, pane), server.display(HELPER_BOOKMARK, pane))
+
+    def test_should_move_the_helpers_bookmark_onto_tamed_bookmark_when_bookmarks_load_runs(
+        self, migrated: Migrated
+    ) -> None:
+        assert_that(migrated.bookmark).is_equal_to(STAMP)
+
+    def test_should_unset_the_helpers_bookmark_when_bookmarks_load_has_moved_it(self, migrated: Migrated) -> None:
+        assert_that(migrated.helper_bookmark).is_empty()
+
+
+@dataclass(frozen=True)
+class Keys:
+    toggle: str
+    menu: str
+    default_toggle: str
+
+
+@pytest.mark.server_settings(
+    f"set -g @tamed_bookmarks_toggle_key {CHOSEN_TOGGLE_KEY}",
+    f"set -g @tamed_bookmarks_menu_key {CHOSEN_MENU_KEY}",
+)
+class TestBookmarkKeysChosen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def keys(cls, server: TmuxServer) -> Keys:
+        return Keys(server.binding(CHOSEN_TOGGLE_KEY), server.binding(CHOSEN_MENU_KEY), server.binding(TOGGLE_KEY))
+
+    def test_should_bind_the_chosen_key_when_tamed_bookmarks_toggle_key_is_set(self, keys: Keys) -> None:
+        assert_that(keys.toggle).contains("tamed-bookmarks toggle ")
+
+    def test_should_bind_the_chosen_key_when_tamed_bookmarks_menu_key_is_set(self, keys: Keys) -> None:
+        assert_that(keys.menu).contains("tamed-bookmarks menu ")
+
+    def test_should_leave_the_default_key_unbound_when_tamed_bookmarks_toggle_key_is_set(self, keys: Keys) -> None:
+        assert_that(keys.default_toggle).is_empty()
