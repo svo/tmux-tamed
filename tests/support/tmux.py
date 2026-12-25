@@ -17,6 +17,7 @@ FAKES = Path(__file__).resolve().parent / "fakes"
 RECORDING = Path(__file__).resolve().parent / "recording"
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 EDITOR_VARIABLES = ("VISUAL", "EDITOR")
+DATA_VARIABLES = ("XDG_DATA_HOME", "XDG_STATE_HOME")
 STUB_EDITOR = "vi"
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
@@ -24,6 +25,7 @@ WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
+VAGRANT_FILE_VARIABLE = "FAKE_VAGRANT_FILE"
 UNIT = "\x1f"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
 FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
@@ -124,6 +126,12 @@ def argument(word: str) -> str:
     return word.removesuffix(";") + "\\;" if word.endswith(";") else word
 
 
+def recorded_calls(record: Path) -> list[list[str]]:
+    if not record.exists():
+        return []
+    return [line.split(UNIT) for line in record.read_text(encoding="utf-8").splitlines()]
+
+
 class TmuxServer:
     def __init__(
         self, work: Path, home: Path, variables: Mapping[str, str] | None = None, missing: Collection[str] = ()
@@ -141,10 +149,11 @@ class TmuxServer:
         self.clock_file = work / "clock"
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
+        self.vagrant_file = work / "vagrant"
         self.environment = self.build_environment(dict(variables or {}))
 
     def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
-        hidden = (*PRIVATE_VARIABLES, *EDITOR_VARIABLES)
+        hidden = (*PRIVATE_VARIABLES, *EDITOR_VARIABLES, *DATA_VARIABLES)
         environment = {name: value for name, value in os.environ.items() if name not in hidden}
         environment["HOME"] = str(self.home)
         environment["VISUAL"] = STUB_EDITOR
@@ -158,6 +167,7 @@ class TmuxServer:
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
+        environment[VAGRANT_FILE_VARIABLE] = str(self.vagrant_file)
         environment.update(variables)
         return environment
 
@@ -268,9 +278,10 @@ class TmuxServer:
         return self.opened_file.read_text(encoding="utf-8").splitlines()
 
     def edited(self) -> list[list[str]]:
-        if not self.edited_file.exists():
-            return []
-        return [line.split(UNIT) for line in self.edited_file.read_text(encoding="utf-8").splitlines()]
+        return recorded_calls(self.edited_file)
+
+    def vagrant_calls(self) -> list[list[str]]:
+        return recorded_calls(self.vagrant_file)
 
     def kill(self) -> None:
         subprocess.run(

@@ -1,0 +1,527 @@
+import shlex
+import shutil
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+from assertpy import assert_that
+
+from tests.support import plugin
+from tests.support.agent import start_in_window
+from tests.support.claude_code import resume_command, resumed_by, start_session
+from tests.support.screen import Screen
+from tests.support.tmux import TmuxServer
+
+PREFIX = "C-b"
+WORKSPACES_KEY = "W"
+CHOSEN_KEY = "V"
+WAIT_TIMEOUT = 10.0
+AUTOSAVE_TIMEOUT = 20.0
+LONG_MESSAGES = "set -g display-time 10000"
+NON_LOGIN_PANES = "set -g default-command /bin/sh"
+HEADER = "#tmux-workspace\t1"
+SAVED_AT = 1_700_000_000
+BOOKMARKED_AT = "1700000123"
+HOST_ID = "4f8a2c1e-9b7d-4e3a-8c6f-2d1b0a9e8f7c"
+REMOTE_ID = "remote-7c2d"
+OTHER_REMOTE_ID = "other-5e1a"
+UNKNOWN_AGENT = "quokka unread-42"
+MENU_MARK = "Save as"
+SAVE_PROMPT = "Save workspace as:"
+SAVE_COLUMNS = 14
+RESUME_COLUMN = 12
+REMOTE_COLUMN = 13
+BOOKMARK_COLUMN = 11
+
+
+def press(screen: Screen, key: str) -> None:
+    screen.send(PREFIX, key)
+
+
+def saved_folder(server: TmuxServer) -> Path:
+    return server.home / ".local" / "share" / "tmux" / "workspaces"
+
+
+def state_folder(server: TmuxServer) -> Path:
+    return server.home / ".local" / "state" / "tmux"
+
+
+@dataclass(frozen=True)
+class Row:
+    session: str
+    window: int
+    name: str
+    path: Path
+    pane: int = 0
+    attached: int = 1
+    bookmark: str = ""
+    resume: str = ""
+    remote: str | None = None
+
+    def line(self) -> str:
+        fields = [
+            self.session,
+            str(self.attached),
+            str(self.window),
+            self.name,
+            "0",
+            "1",
+            "0",
+            "tiled",
+            str(self.pane),
+            "1" if self.pane == 0 else "0",
+            str(self.path),
+            self.bookmark,
+            self.resume,
+        ]
+        if self.remote is not None:
+            fields.append(self.remote)
+        return "\t".join(fields)
+
+
+def write_workspace(path: Path, rows: list[Row], started: str = "0") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"{HEADER}\t{started}\t{SAVED_AT}", *(row.line() for row in rows)]
+    path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+
+def folder(server: TmuxServer, name: str) -> Path:
+    made = server.work / name
+    made.mkdir(parents=True, exist_ok=True)
+    return made
+
+
+def saved_when(seconds: int) -> str:
+    return time.strftime("%d %b %H:%M", time.localtime(seconds)).removeprefix("0")
+
+
+def global_value(server: TmuxServer, name: str) -> str:
+    return server.tmux("show-options", "-gqv", name)
+
+
+def sessions(server: TmuxServer) -> list[str]:
+    return server.tmux("list-sessions", "-F", "#{session_name}").splitlines()
+
+
+def shown(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-J", "-t", pane)
+
+
+def open_menu(screen: Screen) -> str:
+    press(screen, WORKSPACES_KEY)
+    return screen.wait_for_text(MENU_MARK, WAIT_TIMEOUT)
+
+
+def rows_of(path: Path) -> list[list[str]]:
+    return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+@dataclass(frozen=True)
+class Saved:
+    header: str
+    rows: list[list[str]]
+    message: str
+    current: str
+    name: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestSaveAWorkspaceFromTheMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def saved(cls, server: TmuxServer, screen: Screen) -> Saved:
+        garden = folder(server, "garden")
+        server.tmux("new-session", "-d", "-s", "garden", "-n", "beds", "-c", str(garden))
+        server.tmux("new-window", "-d", "-t", "garden:", "-n", "paths", "-c", str(garden))
+        pane = server.tmux("display-message", "-p", "-t", "garden:beds", "#{pane_id}")
+        server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", BOOKMARKED_AT)
+        open_menu(screen)
+        screen.send("s")
+        screen.wait_for_text(SAVE_PROMPT, WAIT_TIMEOUT)
+        screen.send("plans", "Enter")
+        message = screen.wait_for_text("Saved the workspace plans", WAIT_TIMEOUT)
+        saved = saved_folder(server) / "plans.tsv"
+        return Saved(
+            saved.read_text(encoding="utf-8").splitlines()[0],
+            rows_of(saved),
+            message,
+            global_value(server, "@tamed_workspaces_current"),
+            global_value(server, "@tamed_workspaces_name"),
+        )
+
+    def test_should_write_the_helpers_header_when_workspaces_save_writes_a_workspace(self, saved: Saved) -> None:
+        assert_that(saved.header).starts_with(f"{HEADER}\t")
+
+    def test_should_list_every_window_of_a_session_when_workspaces_save_writes_a_workspace(self, saved: Saved) -> None:
+        assert_that([row[3] for row in saved.rows if row[0] == "garden"]).is_equal_to(["beds", "paths"])
+
+    def test_should_write_every_column_when_workspaces_save_writes_a_row(self, saved: Saved) -> None:
+        assert_that({len(row) for row in saved.rows}).is_equal_to({SAVE_COLUMNS})
+
+    def test_should_keep_the_bookmark_when_workspaces_save_finds_a_bookmarked_pane(self, saved: Saved) -> None:
+        assert_that([row[BOOKMARK_COLUMN] for row in saved.rows if row[3] == "beds"]).is_equal_to([BOOKMARKED_AT])
+
+    def test_should_say_the_workspace_was_saved_when_workspaces_prompt_takes_a_name(self, saved: Saved) -> None:
+        assert_that(saved.message).contains("Saved the workspace plans")
+
+    def test_should_remember_the_name_in_tamed_workspaces_current_when_workspaces_save_succeeds(
+        self, saved: Saved
+    ) -> None:
+        assert_that(saved.current).is_equal_to("plans")
+
+    def test_should_leave_no_tamed_workspaces_name_when_workspaces_save_has_read_it(self, saved: Saved) -> None:
+        assert_that(saved.name).is_empty()
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestSaveRefusesAName:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def refused(cls, server: TmuxServer, screen: Screen) -> str:
+        open_menu(screen)
+        screen.send("s")
+        screen.wait_for_text(SAVE_PROMPT, WAIT_TIMEOUT)
+        screen.send(".hidden", "Enter")
+        return screen.wait_for_text("Workspace names can use", WAIT_TIMEOUT)
+
+    def test_should_say_which_names_it_takes_when_workspaces_save_is_given_a_dotted_name(self, refused: str) -> None:
+        assert_that(refused).contains("cannot start with a dot")
+
+
+@dataclass(frozen=True)
+class Opened:
+    menu: str
+    message: str
+    sessions: list[str]
+    windows: list[str]
+    panes: int
+    path: str
+    bookmark: str
+    host_screen: str
+    unknown_screen: str
+    current: str
+    orchard: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestOpenASavedWorkspace:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> Opened:
+        orchard = folder(server, "orchard")
+        write_workspace(
+            saved_folder(server) / "orchard.tsv",
+            [
+                Row(
+                    "orchard",
+                    1,
+                    "editor",
+                    orchard,
+                    attached=100,
+                    bookmark=BOOKMARKED_AT,
+                    resume=resume_command(HOST_ID),
+                ),
+                Row("orchard", 1, "editor", orchard, pane=1, resume=UNKNOWN_AGENT),
+                Row("orchard", 2, "logs", orchard),
+                Row("meadow", 0, "shell", folder(server, "meadow"), attached=50),
+            ],
+        )
+        menu = open_menu(screen)
+        screen.send("1")
+        message = screen.wait_for_text("Restored 2 sessions", WAIT_TIMEOUT)
+        host = server.tmux("display-message", "-p", "-t", "orchard:1.0", "#{pane_id}")
+        unknown = server.tmux("display-message", "-p", "-t", "orchard:1.1", "#{pane_id}")
+        server.wait_until(lambda: resumed_by(HOST_ID) in shown(server, host), WAIT_TIMEOUT)
+        return Opened(
+            menu,
+            message,
+            sessions(server),
+            server.tmux("list-windows", "-t", "orchard", "-F", "#{window_index} #{window_name}").splitlines(),
+            len(server.tmux("list-panes", "-t", "orchard:1", "-F", "#{pane_id}").splitlines()),
+            server.display("#{pane_current_path}", host),
+            server.display("#{@tamed_bookmark}", host),
+            shown(server, host),
+            shown(server, unknown),
+            global_value(server, "@tamed_workspaces_current"),
+            str(orchard),
+        )
+
+    def test_should_describe_the_workspace_with_its_time_when_workspaces_menu_lists_it(self, opened: Opened) -> None:
+        assert_that(opened.menu).contains(f"orchard · 2 sessions, saved {saved_when(SAVED_AT)}")
+
+    def test_should_create_every_session_when_workspaces_open_restores_a_workspace(self, opened: Opened) -> None:
+        assert_that(opened.sessions).contains("orchard", "meadow")
+
+    def test_should_name_the_windows_at_their_indexes_when_workspaces_open_restores_them(self, opened: Opened) -> None:
+        assert_that(opened.windows).is_equal_to(["1 editor", "2 logs"])
+
+    def test_should_split_the_window_when_workspaces_open_restores_two_panes(self, opened: Opened) -> None:
+        assert_that(opened.panes).is_equal_to(2)
+
+    def test_should_start_the_pane_in_its_folder_when_workspaces_open_restores_it(self, opened: Opened) -> None:
+        assert_that(str(Path(opened.path).resolve())).is_equal_to(str(Path(opened.orchard).resolve()))
+
+    def test_should_bookmark_the_pane_with_tamed_bookmark_when_the_helpers_file_holds_a_bookmark(
+        self, opened: Opened
+    ) -> None:
+        assert_that(opened.bookmark).is_equal_to(BOOKMARKED_AT)
+
+    def test_should_type_the_command_its_adapter_prints_when_workspaces_open_restores_an_agent(
+        self, opened: Opened
+    ) -> None:
+        assert_that(opened.host_screen).contains(resumed_by(HOST_ID))
+
+    def test_should_type_nothing_when_workspaces_open_finds_no_adapter_for_the_agent(self, opened: Opened) -> None:
+        assert_that(opened.unknown_screen).does_not_contain("quokka")
+
+    def test_should_count_the_restarted_agent_when_workspaces_open_says_what_it_restored(self, opened: Opened) -> None:
+        assert_that(opened.message).contains("Restored 2 sessions and restarted 1 agent")
+
+    def test_should_remember_the_workspace_in_tamed_workspaces_current_when_workspaces_open_restores_it(
+        self, opened: Opened
+    ) -> None:
+        assert_that(opened.current).is_equal_to("orchard")
+
+
+@dataclass(frozen=True)
+class Connected:
+    calls: list[list[str]]
+    box: str
+    screen: str
+    message: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES, NON_LOGIN_PANES)
+class TestConnectToAVagrantMachine:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def connected(cls, server: TmuxServer, screen: Screen) -> Connected:
+        box = folder(server, "box")
+        (box / "Vagrantfile").write_text("", encoding="utf-8")
+        machine = box / ".vagrant" / "machines" / "default" / "docker" / "id"
+        machine.parent.mkdir(parents=True)
+        machine.write_text("0123abcd\n", encoding="utf-8")
+        write_workspace(
+            saved_folder(server) / "boxed.tsv", [Row("boxed", 0, "agent", box, remote=resume_command(REMOTE_ID))]
+        )
+        open_menu(screen)
+        screen.send("1")
+        message = screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
+        server.wait_until(lambda: len(server.vagrant_calls()) == 2, WAIT_TIMEOUT)
+        pane = server.tmux("display-message", "-p", "-t", "boxed:0.0", "#{pane_id}")
+        return Connected(server.vagrant_calls(), str(box), shown(server, pane), message)
+
+    def test_should_start_the_machine_when_workspaces_connect_resumes_a_remote_conversation(
+        self, connected: Connected
+    ) -> None:
+        assert_that(connected.calls[0][1:]).is_equal_to(["up"])
+
+    def test_should_resume_the_conversation_inside_the_machine_when_workspaces_connect_runs(
+        self, connected: Connected
+    ) -> None:
+        assert_that(connected.calls[1][1:]).is_equal_to(
+            ["ssh", "--", "-c", f"\"PROMPT_COMMAND='unset PROMPT_COMMAND; {resumed_by(REMOTE_ID)}' exec bash --login\""]
+        )
+
+    def test_should_run_vagrant_in_the_project_when_workspaces_connect_finds_its_machine(
+        self, connected: Connected
+    ) -> None:
+        assert_that(str(Path(connected.calls[0][0]).resolve())).is_equal_to(str(Path(connected.box).resolve()))
+
+    def test_should_never_resume_on_the_host_when_workspaces_open_restores_a_remote_conversation(
+        self, connected: Connected
+    ) -> None:
+        assert_that(connected.screen).does_not_contain(resumed_by(REMOTE_ID))
+
+    def test_should_count_the_remote_agent_when_workspaces_open_connects_it(self, connected: Connected) -> None:
+        assert_that(connected.message).contains("Restored 1 session and restarted 1 agent")
+
+
+@dataclass(frozen=True)
+class Recorded:
+    host: list[str]
+    remote: list[str]
+    elsewhere: list[str]
+
+
+def renamed_sleep(server: TmuxServer, name: str) -> Path:
+    program = server.work / "programs" / name
+    program.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(shutil.which("sleep") or "/bin/sleep", program)
+    codesign = shutil.which("codesign")
+    if codesign is not None:
+        subprocess.run([codesign, "--force", "--sign", "-", str(program)], check=True, capture_output=True)
+    return program
+
+
+def titled_program(server: TmuxServer, name: str, remote_id: str) -> str:
+    program = renamed_sleep(server, name)
+    titles = "".join(
+        f"printf '\\033]2;%s\\033\\\\' {shlex.quote(title)}; sleep 1; "
+        for title in (f"tamed resume claude {remote_id}", "tamed waiting Remote")
+    )
+    return f"{titles}exec {shlex.quote(str(program))} 600"
+
+
+def marked_behind(server: TmuxServer, pane: str, name: str) -> bool:
+    return server.display("#{pane_current_command}", pane) == name and server.display("#{@agent_waiting}", pane) != ""
+
+
+def start_remote_program(server: TmuxServer, name: str, remote_id: str) -> None:
+    command = titled_program(server, name, remote_id)
+    pane = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, command)
+    server.wait_until(lambda: marked_behind(server, pane, name), WAIT_TIMEOUT)
+
+
+def row_named(rows: list[list[str]], name: str) -> list[str]:
+    return next((row for row in rows if row[3] == name), [])
+
+
+class TestSaveRecordsTheAgents:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def recorded(cls, server: TmuxServer) -> Recorded:
+        fake = start_in_window(server, "host")
+        fake.session(HOST_ID)
+        start_session(fake)
+        start_remote_program(server, "vagrant", REMOTE_ID)
+        start_remote_program(server, "container", OTHER_REMOTE_ID)
+        server.tmux("set-option", "-g", "@tamed_workspaces_name", "agents")
+        server.tmux("run-shell", shlex.join([str(plugin.tool_path("workspaces")), "save", ""]))
+        rows = rows_of(saved_folder(server) / "agents.tsv")
+        return Recorded(row_named(rows, "host"), row_named(rows, "vagrant"), row_named(rows, "container"))
+
+    def test_should_record_the_conversation_when_workspaces_save_finds_a_marked_agent(self, recorded: Recorded) -> None:
+        assert_that(recorded.host[RESUME_COLUMN]).is_equal_to(resume_command(HOST_ID))
+
+    def test_should_record_the_remote_conversation_when_workspaces_save_finds_it_behind_vagrant(
+        self, recorded: Recorded
+    ) -> None:
+        assert_that(recorded.remote[REMOTE_COLUMN]).is_equal_to(resume_command(REMOTE_ID))
+
+    def test_should_leave_out_a_remote_conversation_when_workspaces_save_finds_it_behind_another_program(
+        self, recorded: Recorded
+    ) -> None:
+        assert_that(recorded.elsewhere[REMOTE_COLUMN]).is_empty()
+
+
+@dataclass(frozen=True)
+class Autosaved:
+    header: str
+    sessions: set[str]
+    saving: str
+    started: str
+
+
+class TestAutosave:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def autosaved(cls, server: TmuxServer) -> Autosaved:
+        autosave = state_folder(server) / "workspace.tsv"
+        server.tmux("new-session", "-d", "-s", "harvest")
+        server.wait_until(
+            lambda: autosave.exists() and "harvest" in autosave.read_text(encoding="utf-8"), AUTOSAVE_TIMEOUT
+        )
+        server.wait_until(lambda: global_value(server, "@tamed_workspaces_saving") == "", WAIT_TIMEOUT)
+        return Autosaved(
+            autosave.read_text(encoding="utf-8").splitlines()[0],
+            {row[0] for row in rows_of(autosave)},
+            global_value(server, "@tamed_workspaces_saving"),
+            server.display("#{start_time}"),
+        )
+
+    def test_should_save_every_session_when_workspaces_autosave_runs_after_a_session_is_created(
+        self, autosaved: Autosaved
+    ) -> None:
+        assert_that(autosaved.sessions).contains("main", "harvest")
+
+    def test_should_name_the_servers_start_when_workspaces_autosave_writes_its_header(
+        self, autosaved: Autosaved
+    ) -> None:
+        assert_that(autosaved.header).starts_with(f"{HEADER}\t{autosaved.started}\t")
+
+    def test_should_leave_no_tamed_workspaces_saving_when_the_autosave_has_finished(self, autosaved: Autosaved) -> None:
+        assert_that(autosaved.saving).is_empty()
+
+
+@dataclass(frozen=True)
+class Restored:
+    kept: bool
+    menu: str
+    message: str
+    sessions: list[str]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreFromBeforeTmuxRestarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def restored(cls, server: TmuxServer, screen: Screen) -> Restored:
+        autosave = state_folder(server) / "workspace.tsv"
+        before = state_folder(server) / "workspace-before-restart.tsv"
+        rows = [Row("vineyard", 0, "rows", folder(server, "vineyard")), Row("vineyard", 1, "press", server.work)]
+        write_workspace(autosave, rows, started="1")
+        written = autosave.read_text(encoding="utf-8")
+        server.tmux("new-session", "-d", "-s", "harvest")
+        server.wait_until(lambda: before.exists(), AUTOSAVE_TIMEOUT)
+        menu = open_menu(screen)
+        screen.send("r")
+        message = screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
+        return Restored(before.read_text(encoding="utf-8") == written, menu, message, sessions(server))
+
+    def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_runs_on_a_new_server(
+        self, restored: Restored
+    ) -> None:
+        assert_that(restored.kept).is_true()
+
+    def test_should_offer_to_restore_it_when_workspaces_menu_finds_the_last_servers_workspace(
+        self, restored: Restored
+    ) -> None:
+        assert_that(restored.menu).contains("Restore from before tmux restarted · 1 session")
+
+    def test_should_create_its_sessions_when_workspaces_restore_runs(self, restored: Restored) -> None:
+        assert_that(restored.sessions).contains("vineyard")
+
+
+@dataclass(frozen=True)
+class Removed:
+    exists: bool
+    message: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestDeleteAWorkspace:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def removed(cls, server: TmuxServer, screen: Screen) -> Removed:
+        old = saved_folder(server) / "old.tsv"
+        write_workspace(old, [Row("old", 0, "shell", server.work)])
+        open_menu(screen)
+        screen.send("d")
+        screen.wait_for_text("Delete a workspace", WAIT_TIMEOUT)
+        screen.send("1")
+        screen.wait_for_text("Delete the workspace old?", WAIT_TIMEOUT)
+        screen.send("y")
+        message = screen.wait_for_text("Deleted the workspace old", WAIT_TIMEOUT)
+        return Removed(old.exists(), message)
+
+    def test_should_delete_the_file_when_workspaces_remove_is_confirmed(self, removed: Removed) -> None:
+        assert_that(removed.exists).is_false()
+
+    def test_should_say_it_was_deleted_when_workspaces_choose_removal_leads_to_a_removal(
+        self, removed: Removed
+    ) -> None:
+        assert_that(removed.message).contains("Deleted the workspace old")
+
+
+@pytest.mark.server_settings(f"set -g @tamed_workspaces_key {CHOSEN_KEY}")
+class TestWorkspacesKeyChosen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer) -> str:
+        return server.binding(CHOSEN_KEY)
+
+    def test_should_bind_the_chosen_key_when_workspaces_load_reads_tamed_workspaces_key(self, chosen: str) -> None:
+        assert_that(chosen).contains("tamed-workspaces menu ")

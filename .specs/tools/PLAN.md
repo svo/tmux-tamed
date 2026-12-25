@@ -75,7 +75,7 @@ No change.
 
 ### Adapters (`scripts/tamed-claude`, `share/claude-code-hooks.jq`)
 
-- `resume <id>`, handled before the wrapper reads its standard input: prints `claude --resume <id>` for an id of letters, digits, `-` and `_`, at most 128 characters, and exits 1, printing nothing, for any other
+- `resume <id>`, handled before the wrapper reads its standard input: prints `claude --resume <id>` for an id of letters, digits, `-` and `_` that starts with a letter or a digit, at most 128 characters, and exits 1, printing nothing, for any other
 - A contract test in `tests/contracts/test_claude_code.py` for both outcomes, and one that the printed command is the one `tests/support/claude_code.py` names
 - The hook filter does not change
 

@@ -28,6 +28,7 @@ An agent's pane is either working or waiting for you. The agent's hooks tell tam
 - `ripgrep` (`rg`), for the notes finder; without it its key says `rg is not installed`
 - `git`, for the notes' history; without it the notes keep none
 - `xdg-open` on Linux, or `open` on macOS, for the links and files that following a link opens outside tmux
+- `vagrant`, only to resume a conversation that an agent held inside a project's Vagrant machine
 
 ## Installation
 
@@ -154,6 +155,11 @@ set -g @tamed_trees off
 | `@tamed_follow_click_key` | `MouseUp1Pane` | Key in the root table that follows the terminal hyperlink under the mouse; empty binds no key |
 | `@tamed_follow_line` | unset | Not meant to be set: a pane option that following sets and unsets in the same tmux call, to read the text in front of the cursor by its width on screen |
 | `@tamed_follow_link` | unset | Not meant to be set: a pane option holding the second and the link of the last click on a hyperlink, so that one click opens it once |
+| `@tamed_workspaces` | `on` | `off` loads no workspaces: no key and no autosave |
+| `@tamed_workspaces_key` | `W` | Prefix key for the workspaces menu; empty binds no key |
+| `@tamed_workspaces_current` | unset | The name of the workspace last saved or opened, which the save prompt starts with |
+| `@tamed_workspaces_name` | unset | Not meant to be set: the name typed at the save prompt, which the save reads and unsets |
+| `@tamed_workspaces_saving` | unset | Not meant to be set: the time an autosave started, so that the events of the next five seconds share one save |
 | `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
 | `@tamed_redraw` | set by tamed | Not meant to be set: tamed's hooks write it, always `1`, because writing an option redraws every client. They do so when a session is killed or renamed, a pane is killed with `kill-pane`, a window is killed, a pane's program exits, a pane or window is moved or swapped into another session, or a window is linked into another session, so that the status line and any open tree of every client show the change at once instead of at their next `status-interval`. Known Limitations lists the changes tmux fires no hook for |
 
@@ -174,13 +180,14 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `prefix b` | The window tree with the bookmarks menu over it | `@tamed_bookmarks_menu_key` |
 | `prefix N` | Today's note | `@tamed_notes_daily_key` |
 | `prefix J` | The notes finder | `@tamed_notes_find_key` |
+| `prefix W` | The session tree with the workspaces menu over it | `@tamed_workspaces_key` |
 | `C` in copy mode with vi keys | Clips the selection, or the cursor's line, to today's note | `@tamed_notes_clip_key` |
 | `O` in copy mode with vi keys | Follows the selection, or the link, path or word under the cursor | `@tamed_follow_key` |
 | A click on a terminal hyperlink | Follows the link | `@tamed_follow_click_key` |
 
 `prefix ?` lists them with a note each.
 
-A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes` or `tmux-follow`, counts as the tool's own.
+A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes`, `tmux-follow` or `tmux-workspace`, counts as the tool's own.
 
 ### Tools
 
@@ -192,6 +199,7 @@ Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed
 - **Bookmarks** (`prefix B`, `prefix b`, `tamed-bookmarks`): `prefix B` bookmarks the active pane, or removes its bookmark, in the pane option `@tamed_bookmark`, and says which. `prefix b` opens the window tree with a menu of the bookmarked panes over it, oldest first, the first nine numbered; picking one closes the tree and goes there. The trees show `★ ` in front of a bookmarked pane and of its window and session, through the tree prefixes. A bookmark that the setup script `tmux-bookmark` made, in `@bookmark`, moves to `@tamed_bookmark` when tamed loads, and a tree prefix set to exactly the script's flag, such as `#{E:@bookmark_pane_flag}`, is replaced by tamed's; any other prefix you set stays
 - **Notes** (`prefix N`, `prefix J`, `C` in copy mode, `tamed-notes`): Markdown files under `@tamed_notes_dir`. `prefix N` opens today's note, `Daily/<date>.md`, made from `Templates/Daily.md` when the folder has one, with `{{date}}`, `{{title}}` and `{{time}}` filled in, and otherwise headed with the date. `C` in copy mode adds the selection, or the cursor's line, to the end of today's note, in a fenced block under the time, the pane and its folder. `prefix J` opens the finder over every note, the most recently changed first, and every line in them, with a preview of the lines around the match. Enter opens the chosen note at the chosen line, or creates a note named as typed when nothing matches; Alt-Enter creates one as typed in any case; Ctrl-T adds the Markdown files of the projects under `@tamed_project_roots`, less the folders `@tamed_project_skip` names. With `@tamed_notes_history` on, a notes folder that tamed creates gets mode 0700 and a git repository marked for commits, `tamed-notes.commit` set to `true`, and every note written through tamed is committed as `Add`, `Edit` or `Clip` with its name. A folder that exists keeps what it has: tamed commits to its repository only when it is marked, by `tamed-notes.commit` or by the setup script's `tmux-notes.commit`, and not during a merge, rebase, cherry-pick or revert, nor on a detached head
 - **Following** (`O` in copy mode, a click, `tamed-follow`): follows the selection, or what is under the cursor. A wikilink, `[[name]]`, opens the note of that name under `@tamed_notes_dir` nearest its top, and creates it when there is none, recorded as the notes are; a Markdown link follows its target; an `http`, `https` or `mailto` link, or a name that starts with `www.`, opens with `xdg-open` where it is installed and `open` otherwise; a path, relative to the pane's folder or to its repository's top, from `~/` or absolute, or a `file://` link, opens in the editor, at the line that a `:<line>` or `#L<line>` after it names; a folder opens in a new window; a file that is not text opens with `xdg-open` or `open`, unless it is executable. Punctuation and brackets around a word are left out. A click on a terminal hyperlink, as `ls --hyperlink` prints, follows its link as it is, outside copy mode, with `mouse` on
+- **Workspaces** (`prefix W`, `tamed-workspaces`): `prefix W` opens the session tree with a menu over it. `Save as…` saves every session, window and pane, with its folder, layout, zoom and bookmark, and the conversation of each agent that is waiting or working there, under a name of letters, digits, spaces, dots, dashes and underscores, in `${XDG_DATA_HOME:-~/.local/share}/tmux/workspaces/<name>.tsv`; the first nine saved workspaces are numbered, and picking one restores the sessions it holds that are not open, then goes to the one used last. `Delete…` deletes one after asking. tamed also saves the open sessions, five seconds after a session, window or pane is created, closed or renamed, or a client detaches, in `${XDG_STATE_HOME:-~/.local/state}/tmux/workspace.tsv`; the first save of a new server keeps the last server's file as `workspace-before-restart.tsv`, which the menu offers to restore. An agent comes back with the command its adapter prints for `resume <id>`, typed into its pane, so Claude Code comes back as `claude --resume <id>`; an agent whose adapter cannot resume it comes back as a shell. A conversation that a `tamed resume` title recorded in a pane running `vagrant` comes back inside that project's Vagrant machine, through `tamed-workspaces connect <agent> <id>`, which runs `vagrant up` and `vagrant ssh` and never resumes it on the host. The files of the setup script `tmux-workspace` open as they are, a bookmark in them coming back as `@tamed_bookmark`
 
 On the sessions menu, `q` or `Close` closes the menu and the tree under it, and so does a pick. Escape, `C-c` and `C-g` close only the menu and leave the tree, which a second Escape or `q` closes. While the menu is open it takes every key, so `prefix a` does nothing until it closes.
 
@@ -238,6 +246,16 @@ tmux then cuts `status-right` to 60 cells and keeps its start, so the end of the
 ## For Adapters and Other Tools
 
 tamed's core names no agent. An adapter tells it what an agent is doing by running its commands from the agent's hooks; `scripts/tamed-claude` and `share/claude-code-hooks.jq` are the adapter for Claude Code. The commands, the title protocol, the pane options and the formats below are the contract: they change only with a way for existing users to keep working, noted in [`CHANGELOG.md`](CHANGELOG.md).
+
+### Resuming an Agent
+
+An adapter can also answer `resume <id>` with the command that resumes its agent's conversation, so that workspaces bring the agent back. `tamed-workspaces` runs `tamed-<agent> resume <id>` from the plugin's `scripts/` folder for the `<agent> <id>` that `@agent_resume` holds, or `@agent_remote_resume` behind `vagrant`, when `<agent>` is a lowercase letter followed by lowercase letters, digits and `-`, and types what it prints into the restored pane. An adapter that is missing, fails or prints nothing leaves the pane a shell. A command run inside a Vagrant machine may hold only letters, digits, spaces and `_./:=@%+,-`.
+
+```
+tamed-claude resume <id>
+```
+
+prints `claude --resume <id>` for an id of at most 128 letters, digits, `-` and `_` that starts with a letter or a digit, and prints nothing and exits 1 for any other, so that no id reads as an option or reaches the shell as anything but one word.
 
 ### Commands
 

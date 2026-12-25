@@ -29,7 +29,33 @@ FIND_NOTE = ToolKey("notes", "J", "Find a note by name or text, or create one", 
 CLIP = ToolKey("notes", "C", "Clip the selection or line to today's daily note", "clip", "copy-mode-vi")
 FOLLOW = ToolKey("follow", "O", "Follow the link, path or selection under the cursor", "selection", "copy-mode-vi")
 FOLLOW_CLICK = ToolKey("follow", "MouseUp1Pane", "Follow the terminal hyperlink under the mouse", "link", "root")
-TOOL_KEYS = (PALETTE, SEARCH, SWITCH, BOOKMARK, BOOKMARKS_MENU, DAILY_NOTE, FIND_NOTE, CLIP, FOLLOW, FOLLOW_CLICK)
+WORKSPACES = ToolKey("workspaces", "W", "Save, restore or delete workspaces", "menu")
+TOOL_KEYS = (
+    PALETTE,
+    SEARCH,
+    SWITCH,
+    BOOKMARK,
+    BOOKMARKS_MENU,
+    DAILY_NOTE,
+    FIND_NOTE,
+    CLIP,
+    FOLLOW,
+    FOLLOW_CLICK,
+    WORKSPACES,
+)
+AUTOSAVE_EVENTS = (
+    "session-created",
+    "session-closed",
+    "session-renamed",
+    "window-linked",
+    "window-unlinked",
+    "window-renamed",
+    "after-split-window",
+    "after-kill-pane",
+    "pane-exited",
+    "client-detached",
+)
+AUTOSAVE = "tamed-workspaces autosave"
 CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
@@ -106,13 +132,26 @@ def close_popup(screen: Screen, prompt: str) -> None:
 class Loaded:
     bindings: dict[str, str]
     notes: dict[str, str]
+    hooks: str
+
+
+def every_hook(server: TmuxServer) -> str:
+    return "\n".join((server.tmux("show-hooks", "-g"), server.tmux("show-hooks", "-g", "-w")))
+
+
+def hooks_at(hooks: str, event: str, index: int) -> str:
+    return "\n".join(line for line in hooks.splitlines() if line.startswith(f"{event}[{index}] "))
+
+
+def autosave_hooks(hooks: str, event: str) -> int:
+    return sum(1 for line in hooks.splitlines() if line.startswith(f"{event}[") and AUTOSAVE in line)
 
 
 class TestToolsLoaded:
     @pytest.fixture(scope="class")
     @classmethod
     def loaded(cls, server: TmuxServer) -> Loaded:
-        return Loaded(bindings(server), notes(server))
+        return Loaded(bindings(server), notes(server), every_hook(server))
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_bind_the_tool_to_its_key_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
@@ -122,6 +161,10 @@ class TestToolsLoaded:
     def test_should_note_what_the_key_does_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
         assert_that(loaded.notes[place(tool_key)]).contains(tool_key.note)
 
+    @pytest.mark.parametrize("event", AUTOSAVE_EVENTS)
+    def test_should_hook_the_autosave_at_index_43_when_workspaces_load_runs(self, loaded: Loaded, event: str) -> None:
+        assert_that(hooks_at(loaded.hooks, event, 43)).contains(AUTOSAVE)
+
 
 @pytest.mark.server_settings(
     "set -g @tamed_palette off",
@@ -130,12 +173,13 @@ class TestToolsLoaded:
     "set -g @tamed_bookmarks off",
     "set -g @tamed_notes off",
     "set -g @tamed_follow off",
+    "set -g @tamed_workspaces off",
 )
 class TestToolsTurnedOff:
     @pytest.fixture(scope="class")
     @classmethod
     def every_key(cls, server: TmuxServer) -> str:
-        return server.tmux("list-keys")
+        return server.tmux("list-keys") + every_hook(server)
 
     def test_should_bind_no_palette_key_when_tamed_palette_is_off(self, every_key: str) -> None:
         assert_that(every_key).does_not_contain(f"tamed-{PALETTE.tool}")
@@ -154,6 +198,9 @@ class TestToolsTurnedOff:
 
     def test_should_bind_no_follow_key_when_tamed_follow_is_off(self, every_key: str) -> None:
         assert_that(every_key).does_not_contain(f"tamed-{FOLLOW.tool}")
+
+    def test_should_bind_no_workspaces_key_and_set_no_hook_when_tamed_workspaces_is_off(self, every_key: str) -> None:
+        assert_that(every_key).does_not_contain(f"tamed-{WORKSPACES.tool}")
 
 
 @dataclass(frozen=True)
@@ -220,16 +267,26 @@ class TestToolKeyThatTmuxRejects:
         assert_that(rejected.other_key).contains(tool_command(SEARCH))
 
 
+@dataclass(frozen=True)
+class Twice:
+    keys: str
+    hooks: str
+
+
 class TestToolsLoadedTwice:
     @pytest.fixture(scope="class")
     @classmethod
-    def every_key(cls, server: TmuxServer) -> str:
+    def twice(cls, server: TmuxServer) -> Twice:
         plugin.load(server)
-        return server.tmux("list-keys")
+        return Twice(server.tmux("list-keys"), every_hook(server))
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
-    def test_should_bind_the_tool_once_when_tamed_loads_twice(self, every_key: str, tool_key: ToolKey) -> None:
-        assert_that(every_key.count(tool_command(tool_key))).is_equal_to(1)
+    def test_should_bind_the_tool_once_when_tamed_loads_twice(self, twice: Twice, tool_key: ToolKey) -> None:
+        assert_that(twice.keys.count(tool_command(tool_key))).is_equal_to(1)
+
+    @pytest.mark.parametrize("event", AUTOSAVE_EVENTS)
+    def test_should_hook_the_autosave_once_when_tamed_loads_twice(self, twice: Twice, event: str) -> None:
+        assert_that(autosave_hooks(twice.hooks, event)).is_equal_to(1)
 
 
 @dataclass(frozen=True)

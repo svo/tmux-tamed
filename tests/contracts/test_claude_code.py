@@ -1,6 +1,8 @@
 import json
+import os
 import re
 import shlex
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +12,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support import adapters, plugin
-from tests.support.claude_code import DEPTH, DESCRIPTION, LABEL, PATTERN, REPORTING_TYPES, RUNNING
+from tests.support.claude_code import DEPTH, DESCRIPTION, LABEL, PATTERN, REPORTING_TYPES, RUNNING, resumed_by
 
 SAMPLES = Path(__file__).resolve().parent / "samples" / "claude_code"
 FILTER = plugin.HOOK_FILTER
@@ -31,6 +33,10 @@ OURS_TABLE = re.compile(r"def ours:\s*\{(.*?)\};", re.DOTALL)
 HOOKED_EVENT = re.compile(r"^\s*(\w+):\s*\[", re.MULTILINE)
 EVENT_MATCHER = re.compile(r"(\w+):\s*\[\s*\{matcher:\s*\"([^\"]*)\"\}")
 MATCHER = re.compile(r"matcher:\s*\"([^\"]*)\"")
+RESUMED_ID = "4f8a2c1e-9b7d-4e3a-8c6f-2d1b0a9e8f7c"
+LONGEST_ID = "a" * 128
+REFUSED_IDS = ("", "-option", "_hidden", "has space", "semi;colon", "dollar$sign", "a" * 129)
+PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
 JQ_PROGRAM = re.compile(r"jq -r '([^']*)'")
 JQ_FIELD = re.compile(r"\.(\w+)")
 JQ_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -280,3 +286,33 @@ class TestClaudeCodeDescription:
 
     def test_should_keep_its_usage_and_events_in_the_readme_when_the_adapter_is_listed(self) -> None:
         assert_that(DESCRIPTION.document).is_equal_to(plugin.README)
+
+
+def resume(session_id: str) -> subprocess.CompletedProcess[str]:
+    environment = {name: value for name, value in os.environ.items() if name not in PRIVATE_VARIABLES}
+    return subprocess.run(
+        [str(WRAPPER), "resume", session_id], check=False, capture_output=True, encoding="utf-8", env=environment
+    )
+
+
+class TestClaudeCodeResume:
+    def test_should_print_the_command_that_resumes_the_conversation_when_the_wrapper_is_asked_to_resume_it(
+        self,
+    ) -> None:
+        assert_that(resume(RESUMED_ID).stdout).is_equal_to(f"{resumed_by(RESUMED_ID)}\n")
+
+    def test_should_succeed_when_the_wrapper_is_asked_to_resume_a_plain_id(self) -> None:
+        assert_that(resume(RESUMED_ID).returncode).is_zero()
+
+    def test_should_take_an_id_of_128_characters_when_the_wrapper_is_asked_to_resume_it(self) -> None:
+        assert_that(resume(LONGEST_ID).stdout).is_equal_to(f"{resumed_by(LONGEST_ID)}\n")
+
+    @pytest.mark.parametrize("session_id", REFUSED_IDS)
+    def test_should_fail_when_the_wrapper_is_asked_to_resume_an_id_it_refuses(self, session_id: str) -> None:
+        assert_that(resume(session_id).returncode).is_equal_to(1)
+
+    @pytest.mark.parametrize("session_id", REFUSED_IDS)
+    def test_should_print_nothing_when_the_wrapper_is_asked_to_resume_an_id_it_refuses(self, session_id: str) -> None:
+        refused = resume(session_id)
+
+        assert_that(refused.stdout + refused.stderr).is_empty()

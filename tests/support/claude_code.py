@@ -45,6 +45,10 @@ def resume_command(session_id: str) -> str:
     return f"claude {session_id}"
 
 
+def resumed_by(session_id: str) -> str:
+    return f"claude --resume {session_id}"
+
+
 def start_session(fake: FakeAgent, label: str = LABEL) -> str:
     fake.hook("SessionStart", "ready", label)
     return fake.wait_for_option("@agent_waiting")
