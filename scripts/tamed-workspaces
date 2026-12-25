@@ -74,6 +74,13 @@ valid() {
     return 0
 }
 
+selectable() {
+    case $1 in
+    -*) printf '#[default]%s\n' "$1" ;;
+    *) printf '%s\n' "$1" ;;
+    esac
+}
+
 date_of() {
     if date --version >/dev/null 2>&1; then
         date -d "@$1" "$2"
@@ -291,7 +298,7 @@ menu)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$name · $(describe "$saved/$name.tsv")" "$key" "$leave ; $(run_action open " '$name'")"
+        set -- "$@" "$(selectable "$name · $(describe "$saved/$name.tsv")")" "$key" "$leave ; $(run_action open " '$name'")"
     done <<EOF
 $names
 EOF
@@ -334,7 +341,7 @@ choose-removal)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$name" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+        set -- "$@" "$(selectable "$name")" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
     done <<EOF
 $names
 EOF

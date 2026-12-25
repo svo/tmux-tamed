@@ -34,6 +34,8 @@ SAVE_COLUMNS = 14
 RESUME_COLUMN = 12
 REMOTE_COLUMN = 13
 BOOKMARK_COLUMN = 11
+DASHED = "-dashed"
+REMOVAL_MENU = "Delete a workspace"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -500,7 +502,7 @@ class TestDeleteAWorkspace:
         write_workspace(old, [Row("old", 0, "shell", server.work)])
         open_menu(screen)
         screen.send("d")
-        screen.wait_for_text("Delete a workspace", WAIT_TIMEOUT)
+        screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT)
         screen.send("1")
         screen.wait_for_text("Delete the workspace old?", WAIT_TIMEOUT)
         screen.send("y")
@@ -525,3 +527,51 @@ class TestWorkspacesKeyChosen:
 
     def test_should_bind_the_chosen_key_when_workspaces_load_reads_tamed_workspaces_key(self, chosen: str) -> None:
         assert_that(chosen).contains("tamed-workspaces menu ")
+
+
+@dataclass(frozen=True)
+class Dashed:
+    menu: str
+    sessions: list[str]
+    removal_menu: str
+    exists: bool
+
+
+class TestAWorkspaceWhoseNameStartsWithADash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dashed(cls, server: TmuxServer, screen: Screen) -> Dashed:
+        saved = saved_folder(server) / f"{DASHED}.tsv"
+        write_workspace(saved, [Row("furrow", 0, "shell", server.work)])
+        menu = open_menu(screen)
+        screen.send("1")
+        server.wait_until(lambda: "furrow" in sessions(server), WAIT_TIMEOUT)
+        restored = sessions(server)
+        open_menu(screen)
+        screen.send("d")
+        removal_menu = screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT)
+        screen.send("1")
+        screen.wait_for_text(f"Delete the workspace {DASHED}?", WAIT_TIMEOUT)
+        screen.send("y")
+        server.wait_until(lambda: not saved.exists(), WAIT_TIMEOUT)
+        return Dashed(menu, restored, removal_menu, saved.exists())
+
+    def test_should_offer_the_workspace_when_workspaces_menu_lists_a_name_that_starts_with_a_dash(
+        self, dashed: Dashed
+    ) -> None:
+        assert_that(dashed.menu).contains(f"{DASHED} · 1 session")
+
+    def test_should_restore_it_when_workspaces_open_is_chosen_for_a_name_that_starts_with_a_dash(
+        self, dashed: Dashed
+    ) -> None:
+        assert_that(dashed.sessions).contains("furrow")
+
+    def test_should_offer_the_workspace_when_workspaces_choose_removal_lists_a_name_that_starts_with_a_dash(
+        self, dashed: Dashed
+    ) -> None:
+        assert_that(dashed.removal_menu).contains(f" {DASHED} ")
+
+    def test_should_delete_it_when_workspaces_remove_is_confirmed_for_a_name_that_starts_with_a_dash(
+        self, dashed: Dashed
+    ) -> None:
+        assert_that(dashed.exists).is_false()
