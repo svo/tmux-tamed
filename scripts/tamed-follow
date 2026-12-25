@@ -76,14 +76,17 @@ binary() {
 wikilink() {
     name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 1
-    name=$(note_name "$client" "$name").md || return 0
-    found=$(find "$notes" -path "$notes/.*" -prune -o -type f -path "*/$name" -print 2>/dev/null | awk '
+    found=$(cd "$notes" 2>/dev/null && find . -name '.?*' -prune -o -type f -name '*.md' -print | ending=/${name%.md}.md LC_ALL=C awk '
+        substr($0, length($0) - length(ENVIRON["ending"]) + 1) != ENVIRON["ending"] { next }
         { depth = gsub(/\//, "/") }
         found == "" || depth < shallowest { found = $0; shallowest = depth }
-        END { print found }
+        END { print substr(found, 3) }
     ')
-    if [ -z "$found" ]; then
-        found=$notes/$name
+    if [ -n "$found" ]; then
+        found=$notes/$found
+    else
+        name=$(note_name "$client" "$name") || return 0
+        found=$notes/$name.md
         prepare_notes "$notes" && mkdir -p "${found%/*}" && : >>"$found" || return 1
     fi
     edit "$found"

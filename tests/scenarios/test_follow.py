@@ -25,6 +25,8 @@ LINK = "https://example.org/linked"
 STOPPED_CLOCK = 1_000_000_000
 FILE_LINE = "3"
 WIKILINK_NOTE = "Plans"
+QUESTION_NOTE = "What next?"
+QUESTION_DECOY = "What nextX"
 NOTHING = "Nothing to follow under the cursor"
 NO_NOTE = "No note to open"
 OUTSIDE = "../outside"
@@ -219,6 +221,31 @@ class TestFollowANoteLeftUnchanged:
 
     def test_should_succeed_when_follow_selection_opens_a_note_left_unchanged(self, unchanged: Unchanged) -> None:
         assert_that(unchanged.status).is_equal_to(0)
+
+
+@dataclass(frozen=True)
+class Existing:
+    edit: list[str]
+    note: str
+
+
+class TestFollowAWikilinkToANoteNamedWithAWildcard:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def existing(cls, server: TmuxServer, screen: Screen) -> Existing:
+        notes = server.work / "notes"
+        note = notes / "Later" / f"{QUESTION_NOTE}.md"
+        note.parent.mkdir(parents=True)
+        note.write_text(f"# {QUESTION_NOTE}\n", encoding="utf-8")
+        (notes / f"{QUESTION_DECOY}.md").write_text(f"# {QUESTION_DECOY}\n", encoding="utf-8")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{QUESTION_NOTE}]] soon")
+        return Existing(first_edit(server)[1:], str(note))
+
+    def test_should_open_the_note_of_exactly_that_name_when_follow_selection_is_on_a_wikilink_holding_a_question_mark(
+        self, existing: Existing
+    ) -> None:
+        assert_that(existing.edit).is_equal_to([existing.note])
 
 
 @dataclass(frozen=True)
