@@ -20,6 +20,7 @@ LOOKS_WITHOUT_ACTING = 3.5
 WATCHER_START = 3.0
 TURNED_ON = "set -g @tamed_macos on"
 TURNED_OFF = "set -g @tamed_macos off"
+LEFT_UNSET = "set -gu @tamed_macos"
 SETUP_WATCHER = MACOS_STUBS / "tmux-documents-access"
 LONG_MESSAGES = "set -g display-time 10000"
 APPLICATION = "com.apple.Terminal"
@@ -178,16 +179,17 @@ class TestOneDocumentsWatcherPerServer:
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
-@pytest.mark.server_settings(TURNED_ON)
+@pytest.mark.server_settings(LEFT_UNSET)
 class TestMacosLoadWithTccutil:
     @pytest.fixture(scope="class")
     @classmethod
-    def started(cls, server: TmuxServer) -> str:
-        server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT)
-        return watcher(server)
+    def started(cls, server: TmuxServer) -> bool:
+        return server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT) and running(watcher(server))
 
-    def test_should_start_a_watcher_when_tamed_macos_load_finds_tccutil(self, started: str) -> None:
-        assert_that(running(started)).is_true()
+    def test_should_start_a_watcher_when_tamed_macos_load_finds_tccutil_and_tamed_macos_is_unset(
+        self, started: bool
+    ) -> None:
+        assert_that(started).is_true()
 
 
 @pytest.mark.server_without("tccutil")
