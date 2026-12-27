@@ -34,7 +34,8 @@ TABLE: tuple[tuple[str, str | None, str], ...] = (
     ("StopFailure", None, f"waiting '{LABEL}'"),
     ("PermissionRequest", None, f"asking '{LABEL}' {DEPTH} '{PATTERN}'"),
     ("PreToolUse", "AskUserQuestion|ExitPlanMode", f"waiting '{LABEL}'"),
-    ("Notification", "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog", f"waiting '{LABEL}'"),
+    ("Notification", "permission_prompt", f"asking '{LABEL}' {DEPTH} '{PATTERN}'"),
+    ("Notification", "idle_prompt|elicitation_dialog|elicitation_url_dialog", f"waiting '{LABEL}'"),
     ("UserPromptSubmit", None, "working"),
     ("PostToolBatch", None, "working"),
     ("SessionStart", "startup|resume|clear", f"ready '{LABEL}'"),
@@ -66,7 +67,11 @@ def our_group(matcher: str | None, arguments: str) -> JsonObject:
     return group if matcher is None else {"matcher": matcher, **group}
 
 
-OURS = {event: our_group(matcher, arguments) for event, matcher, arguments in TABLE}
+def our_groups(event: str) -> list[JsonObject]:
+    return [our_group(matcher, arguments) for named, matcher, arguments in TABLE if named == event]
+
+
+OURS = {event: our_groups(event) for event, _, _ in TABLE}
 OUR_COMMANDS = sorted((event, f"{HOOK} {arguments}") for event, _, arguments in TABLE)
 
 
@@ -178,8 +183,9 @@ def table_invocations(folder: str) -> list[tuple[str, list[str]]]:
     return sorted((event, [hook, *shlex.split(arguments)]) for event, _, arguments in TABLE)
 
 
-def last_groups_of(document: JsonObject) -> dict[str, object]:
-    return {event: groups[-1] for event, groups in table_of(document).items() if event in OURS and groups}
+def last_groups_of(document: JsonObject) -> dict[str, list[object]]:
+    table = table_of(document)
+    return {event: groups[-len(OURS[event]) :] for event, groups in table.items() if event in OURS and groups}
 
 
 def empty_events_of(document: JsonObject) -> set[str]:

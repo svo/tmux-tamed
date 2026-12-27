@@ -22,7 +22,8 @@ def ours:
     PermissionRequest: [asking],
     PreToolUse: [{matcher: "AskUserQuestion|ExitPlanMode"} + waiting],
     Notification: [
-      {matcher: "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog"} + waiting
+      {matcher: "permission_prompt"} + asking,
+      {matcher: "idle_prompt|elicitation_dialog|elicitation_url_dialog"} + waiting
     ],
     UserPromptSubmit: [working],
     PostToolBatch: [working],

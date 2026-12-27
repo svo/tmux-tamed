@@ -81,6 +81,11 @@ def ask_permission(fake: FakeAgent, label: str = LABEL, pattern: str = PATTERN, 
     return fake.wait_for_option("@agent_asking")
 
 
+def notify_permission(fake: FakeAgent) -> str:
+    fake.hook("Notification", "asking", LABEL, DEPTH, PATTERN)
+    return fake.wait_for_option("@agent_asking")
+
+
 def ask_question(fake: FakeAgent) -> str:
     fake.hook("PreToolUse", "waiting", LABEL)
     return fake.wait_for_option("@agent_waiting")

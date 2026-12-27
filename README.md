@@ -64,7 +64,7 @@ tamed finds its own folder, so its hooks and keys work wherever it is. Sourcing 
 tamed-claude install [--remove PATH]... [SETTINGS]
 ```
 
-merges one hook per event into Claude Code's settings, `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json` unless `SETTINGS` names another file:
+merges one hook per event, and two for `Notification`, into Claude Code's settings, `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json` unless `SETTINGS` names another file:
 
 ```bash
 ~/.tmux/plugins/tmux-tamed/scripts/tamed-claude install
@@ -98,9 +98,12 @@ The other way round, an install through the plugin's folder cannot tell which li
 | `PreToolUse` | `AskUserQuestion\|ExitPlanMode` | `waiting 'Claude Code'` |
 | `PermissionRequest` | | `asking 'Claude Code' 3 'esc to interrupt'` |
 | `PostToolBatch` | | `working` |
-| `Notification` | `permission_prompt\|idle_prompt\|elicitation_dialog\|elicitation_url_dialog` | `waiting 'Claude Code'` |
+| `Notification` | `permission_prompt` | `asking 'Claude Code' 3 'esc to interrupt'` |
+| `Notification` | `idle_prompt\|elicitation_dialog\|elicitation_url_dialog` | `waiting 'Claude Code'` |
 | `Stop`, `StopFailure` | | `waiting 'Claude Code'` |
 | `SessionEnd` | | `clear` |
+
+Claude Code runs no `PermissionRequest` hook for a sandboxed command's network request, so its `permission_prompt` notification runs `asking` too: it is the only sign of that prompt, and with `waiting` nothing saw the prompt approved, so the pane showed waiting until the approved command had run. When a `PermissionRequest` came first, the notification finds the pane already waiting on the same prompt: it keeps the waiting time, rings no second bell, and its watcher takes over from the one the request started.
 
 Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume` and drops `@agent_remote_resume`. In three cases it runs something other than the hook's command:
 

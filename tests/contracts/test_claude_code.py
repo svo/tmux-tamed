@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -28,10 +29,15 @@ STOP = "Stop"
 SUBAGENT_TYPE = REPORTING_TYPES[0]
 SUBAGENT_SUFFIX = "-subagent"
 UNCAPTURED_EVENTS = frozenset({"StopFailure"})
-MATCHED_FIELDS = {"SessionStart": "source", "Notification": "notification_type", "PreToolUse": "tool_name"}
+NOTIFICATION = "Notification"
+PERMISSION_PROMPT = "permission_prompt"
+UNASKED_NOTIFICATIONS = ("idle_prompt", "elicitation_dialog", "elicitation_url_dialog")
+MATCHED_FIELDS = {"SessionStart": "source", NOTIFICATION: "notification_type", "PreToolUse": "tool_name"}
+MATCHER_FIELD = "matcher"
+EVERY_QUALIFIER = ("", "*")
+NO_SETTINGS = "{}"
 OURS_TABLE = re.compile(r"def ours:\s*\{(.*?)\};", re.DOTALL)
 HOOKED_EVENT = re.compile(r"^\s*(\w+):\s*\[", re.MULTILINE)
-EVENT_MATCHER = re.compile(r"(\w+):\s*\[\s*\{matcher:\s*\"([^\"]*)\"\}")
 MATCHER = re.compile(r"matcher:\s*\"([^\"]*)\"")
 RESUMED_ID = "4f8a2c1e-9b7d-4e3a-8c6f-2d1b0a9e8f7c"
 LONGEST_ID = "a" * 128
@@ -42,7 +48,10 @@ JQ_FIELD = re.compile(r"\.(\w+)")
 JQ_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 HOOK_DEFINITION = re.compile(r"^def (\w+): run\(\"([^\"]*)\"\);$", re.MULTILINE)
 ASKING = "asking"
-LABELLED_COMMANDS = ("waiting", ASKING, "ready")
+WAITING = "waiting"
+LABELLED_COMMANDS = (WAITING, ASKING, "ready")
+
+InstalledHooks = Mapping[str, list[Mapping[str, object]]]
 
 
 def ours_table(filter_source: str) -> str:
@@ -76,6 +85,40 @@ def compiles(matcher: str) -> bool:
 
 def matches_any(matcher: str, qualifiers: list[str]) -> bool:
     return compiles(matcher) and any(re.fullmatch(matcher, qualifier) for qualifier in qualifiers)
+
+
+def objects_in(value: object) -> list[Mapping[str, object]]:
+    return [entry for entry in value if isinstance(entry, dict)] if isinstance(value, list) else []
+
+
+def installed_hooks() -> InstalledHooks:
+    jq = shutil.which("jq")
+    if jq is None:
+        raise FileNotFoundError("jq is not on PATH")
+    paths = ["--arg", "script", str(plugin.SCRIPT), "--arg", "hook", str(WRAPPER), "--from-file", str(FILTER)]
+    completed = subprocess.run(
+        [jq, "--null-input", *paths], input=NO_SETTINGS, check=True, capture_output=True, encoding="utf-8"
+    )
+    hooks = json.loads(completed.stdout).get("hooks", {})
+    return {str(event): objects_in(groups) for event, groups in hooks.items()}
+
+
+def installed_matchers(installed: InstalledHooks) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (event, str(group[MATCHER_FIELD]))
+        for event, groups in installed.items()
+        for group in groups
+        if MATCHER_FIELD in group
+    )
+
+
+def runs_for(group: Mapping[str, object], qualifier: str) -> bool:
+    matcher = group.get(MATCHER_FIELD, "")
+    return matcher in EVERY_QUALIFIER or (isinstance(matcher, str) and matches_any(matcher, [qualifier]))
+
+
+def arguments_of(hook: Mapping[str, object]) -> tuple[str, ...]:
+    return tuple(shlex.split(str(hook.get("command", "")))[1:])
 
 
 @dataclass(frozen=True)
@@ -128,7 +171,7 @@ class Sample:
 class ClaudeCodeContract:
     samples: tuple[Sample, ...]
     hooked_events: frozenset[str]
-    matchers: Mapping[str, str]
+    installed: InstalledHooks
     matcher_strings: tuple[str, ...]
     wrapper_fields: frozenset[str]
     wrapper_strings: frozenset[str]
@@ -141,7 +184,7 @@ class ClaudeCodeContract:
         return cls(
             tuple(Sample.read(path) for path in sorted(SAMPLES.glob("*.json"))),
             frozenset(HOOKED_EVENT.findall(table)),
-            dict(EVENT_MATCHER.findall(table)),
+            installed_hooks(),
             tuple(MATCHER.findall(filter_source)),
             wrapper_fields(WRAPPER.read_text(encoding="utf-8")),
             wrapper_strings(WRAPPER.read_text(encoding="utf-8")),
@@ -191,7 +234,12 @@ class ClaudeCodeContract:
         return [sample.qualifier(event) for sample in self.samples if sample.event == event]
 
     def unmatched_matchers(self) -> list[str]:
-        return [matcher for event, matcher in self.matchers.items() if not matches_any(matcher, self.qualifiers(event))]
+        matchers = installed_matchers(self.installed)
+        return [matcher for event, matcher in matchers if not matches_any(matcher, self.qualifiers(event))]
+
+    def commands_run(self, event: str, qualifier: str) -> list[tuple[str, ...]]:
+        groups = [group for group in self.installed.get(event, []) if runs_for(group, qualifier)]
+        return [arguments_of(hook) for group in groups for hook in objects_in(group.get("hooks"))]
 
 
 class TestClaudeCodeHooks:
@@ -259,6 +307,19 @@ class TestClaudeCodeHooks:
         self, contract: ClaudeCodeContract
     ) -> None:
         assert_that(contract.asking_arguments).is_equal_to((LABEL, DEPTH, PATTERN))
+
+    def test_should_watch_the_footer_when_the_filter_hooks_the_permission_prompt_notification(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.commands_run(NOTIFICATION, PERMISSION_PROMPT)).is_equal_to(
+            [(ASKING, LABEL, DEPTH, PATTERN)]
+        )
+
+    @pytest.mark.parametrize("notification_type", UNASKED_NOTIFICATIONS)
+    def test_should_mark_the_pane_waiting_when_the_filter_hooks_a_notification_that_asks_no_permission(
+        self, contract: ClaudeCodeContract, notification_type: str
+    ) -> None:
+        assert_that(contract.commands_run(NOTIFICATION, notification_type)).is_equal_to([(WAITING, LABEL)])
 
     def test_should_name_claude_code_when_the_filter_defines_a_hook_that_marks_the_pane_waiting(
         self, contract: ClaudeCodeContract
