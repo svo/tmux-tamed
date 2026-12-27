@@ -55,6 +55,12 @@ PANE_NOT_FOUND = "Can't find pane: "
 SHARED_ROW = re.compile(rf"\S+ › \d+:{SHARED_WINDOW}")
 ZOOMED = "1"
 UNZOOMED = "0"
+SHORT_HEIGHT = "12"
+FITTING_WINDOWS = ("one", "two", "three", "four", "five")
+LAST_WINDOW = "six"
+FURTHER_WINDOWS = ("six", "seven")
+ONE_MORE = "and 1 more"
+TWO_MORE = "and 2 more"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -134,6 +140,17 @@ def split_window(server: TmuxServer) -> tuple[str, str]:
 
 def zoom_of(server: TmuxServer, pane: str) -> str:
     return server.display("#{window_zoomed_flag}", pane)
+
+
+def bookmark_windows(server: TmuxServer, names: tuple[str, ...]) -> None:
+    for step, name in enumerate(names):
+        server.tmux("set-option", "-p", "-t", window_pane(server, name), "@tamed_bookmark", str(HELD_SECOND + step))
+
+
+def short_menu(screen: Screen) -> str:
+    screen.resize_height(SHORT_HEIGHT)
+    press(screen, MENU_KEY)
+    return screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
 
 
 @dataclass(frozen=True)
@@ -273,6 +290,55 @@ class TestBookmarksMenuWithOneStampOnPanesNumberedInOneAndTwoDigits:
         self, listed: list[str]
     ) -> None:
         assert_that(listed).is_equal_to([NUMBERED_WINDOWS[1], NUMBERED_WINDOWS[-1]])
+
+
+@dataclass(frozen=True)
+class ChosenOnAShortClient:
+    menu: str
+    last: str
+    shown: str
+
+
+class TestBookmarksMenuWithOneBookmarkPastItsHeight:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> ChosenOnAShortClient:
+        bookmark_windows(server, FITTING_WINDOWS)
+        last = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", DASHED_SESSION, "-n", LAST_WINDOW)
+        server.tmux("set-option", "-p", "-t", last, "@tamed_bookmark", str(HELD_SECOND + len(FITTING_WINDOWS)))
+        menu = short_menu(screen)
+        screen.send(str(len(FITTING_WINDOWS) + 1))
+        server.wait_until(lambda: screen.client_format("#{pane_id}") == last, WAIT_TIMEOUT)
+        return ChosenOnAShortClient(menu, last, screen.client_format("#{pane_id}"))
+
+    def test_should_list_the_last_bookmark_when_bookmarks_menu_has_room_for_all_but_one(
+        self, chosen: ChosenOnAShortClient
+    ) -> None:
+        assert_that(listed_windows(chosen.menu)).is_equal_to([*FITTING_WINDOWS, LAST_WINDOW])
+
+    def test_should_leave_out_the_count_of_more_when_bookmarks_menu_has_room_for_all_but_one(
+        self, chosen: ChosenOnAShortClient
+    ) -> None:
+        assert_that(chosen.menu).does_not_contain(ONE_MORE)
+
+    def test_should_go_to_the_last_bookmark_when_its_number_is_pressed_in_bookmarks_menu_with_room_for_all_but_one(
+        self, chosen: ChosenOnAShortClient
+    ) -> None:
+        assert_that(chosen.shown).is_equal_to(chosen.last)
+
+
+class TestBookmarksMenuWithTwoBookmarksPastItsHeight:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> str:
+        bookmark_windows(server, (*FITTING_WINDOWS, *FURTHER_WINDOWS))
+        return short_menu(screen)
+
+    def test_should_list_the_bookmarks_that_fit_when_bookmarks_menu_has_room_for_all_but_two(self, menu: str) -> None:
+        assert_that(listed_windows(menu)).is_equal_to(list(FITTING_WINDOWS))
+
+    def test_should_count_the_two_left_out_when_bookmarks_menu_has_room_for_all_but_two(self, menu: str) -> None:
+        assert_that(menu).contains(TWO_MORE)
 
 
 @dataclass(frozen=True)
