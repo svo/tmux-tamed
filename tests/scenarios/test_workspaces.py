@@ -50,6 +50,11 @@ RESTORED_MARK = "@tamed_workspaces_restored"
 RESTORED = "Restored "
 SPARE_SESSION = "spare"
 ROOT_TABLE = "root"
+FOLDER_COLUMN = 10
+TABBED_FOLDER = "with\ttab"
+SPLIT_FOLDER = "a\nb"
+FORGED_SESSION = "ghost"
+FORGED_ID = "forged-0d9e"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -390,6 +395,147 @@ class TestReopenAWorkspaceWhoseNamesHoldStyleMarkup:
         self, reopened: Reopened
     ) -> None:
         assert_that(reopened.paths).is_equal_to({reopened.folder})
+
+
+@dataclass(frozen=True)
+class Escaped:
+    columns: list[int]
+    panes: int
+    plain: str
+    message: str
+    sessions: list[str]
+    folders: dict[str, str]
+    bookmark: str
+    made: dict[str, str]
+
+
+def laid_out_as_a_row() -> str:
+    forged = Row(FORGED_SESSION, 0, "sh", Path("nowhere"), resume=resume_command(FORGED_ID), remote="")
+    return f"a\n{forged.line()}\nb"
+
+
+def resolved(path: str | Path) -> str:
+    return str(Path(path).resolve())
+
+
+def folder_of(server: TmuxServer, session: str) -> str:
+    return resolved(server.expand("#{pane_current_path}", f"={session}:"))
+
+
+def open_in_folders(server: TmuxServer, names: dict[str, str]) -> dict[str, str]:
+    made = {session: folder(server, name) for session, name in names.items()}
+    for session, place in made.items():
+        server.tmux("new-session", "-d", "-s", session, "-c", str(place))
+    return {session: resolved(place) for session, place in made.items()}
+
+
+def saved_and_closed(server: TmuxServer, made: dict[str, str]) -> list[list[str]]:
+    server.tmux("set-option", "-g", "@tamed_workspaces_name", "escaped")
+    run_tool(server, "save", "")
+    for session in made:
+        server.tmux("kill-session", "-t", f"={session}")
+    return rows_of(saved_folder(server) / "escaped.tsv")
+
+
+def saved_folder_of(rows: list[list[str]], session: str) -> str:
+    return resolved(next((row[FOLDER_COLUMN] for row in rows if row[0] == session), ""))
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestSaveAPaneInAFolderWhoseNameHoldsControlCharacters:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def escaped(cls, server: TmuxServer, screen: Screen) -> Escaped:
+        made = open_in_folders(server, {"plain": "plain", "tabbed": TABBED_FOLDER, "trap": laid_out_as_a_row()})
+        panes = len(server.tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines())
+        rows = saved_and_closed(server, made)
+        open_menu(screen)
+        screen.send("1")
+        message = screen.wait_for_line(RESTORED, timeout=WAIT_TIMEOUT)
+        return Escaped(
+            [len(row) for row in rows],
+            panes,
+            saved_folder_of(rows, "plain"),
+            message,
+            sorted(sessions(server)),
+            {session: folder_of(server, session) for session in made},
+            server.expand("#{@tamed_bookmark}", "=tabbed:"),
+            made,
+        )
+
+    def test_should_write_one_full_row_for_each_pane_when_workspaces_save_finds_control_characters_in_folders(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.columns).is_equal_to([SAVE_COLUMNS] * escaped.panes)
+
+    def test_should_write_an_ordinary_folder_as_it_is_when_workspaces_save_escapes_other_folders(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.plain).is_equal_to(escaped.made["plain"])
+
+    def test_should_start_the_pane_in_its_folder_when_workspaces_open_restores_a_folder_whose_name_holds_a_tab(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.folders["tabbed"]).is_equal_to(escaped.made["tabbed"])
+
+    def test_should_leave_the_pane_unbookmarked_when_workspaces_open_restores_a_folder_whose_name_holds_a_tab(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.bookmark).is_empty()
+
+    def test_should_start_the_pane_in_its_folder_when_workspaces_open_restores_a_folder_whose_name_holds_a_line_break(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.folders["trap"]).is_equal_to(escaped.made["trap"])
+
+    def test_should_add_no_session_when_workspaces_open_restores_a_folder_whose_name_holds_a_line_break(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.sessions).is_equal_to(["main", "plain", "tabbed", "trap"])
+
+    def test_should_restart_no_agent_when_workspaces_open_restores_a_folder_whose_name_lays_out_a_row(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.message).contains("Restored 3 sessions; 1 was already open")
+
+
+@dataclass(frozen=True)
+class Earlier:
+    sessions: list[str]
+    folder: str
+    made: str
+
+
+def octal(path: Path) -> str:
+    return "".join(f"\\0{byte:03o}" for byte in str(path).encode("utf-8"))
+
+
+class TestOpenAWorkspaceWhoseFoldersHoldControlCharacters:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def earlier(cls, server: TmuxServer) -> Earlier:
+        tabbed = folder(server, TABBED_FOLDER)
+        write_workspace(
+            saved_folder(server) / "earlier.tsv",
+            [
+                Row("kept", 0, "sh", folder(server, "kept"), remote=""),
+                Row("shifted", 0, "sh", tabbed, remote=""),
+                Row("split", 0, "sh", folder(server, SPLIT_FOLDER)),
+                Row("helper", 0, "sh", Path(octal(tabbed))),
+            ],
+        )
+        run_tool(server, "open", "", "earlier")
+        return Earlier(sorted(sessions(server)), folder_of(server, "helper"), resolved(tabbed))
+
+    def test_should_leave_out_the_rows_a_folder_split_or_shifted_when_workspaces_open_reads_a_workspace_saved_raw(
+        self, earlier: Earlier
+    ) -> None:
+        assert_that(earlier.sessions).is_equal_to(["helper", "kept", "main"])
+
+    def test_should_start_the_pane_in_its_folder_when_workspaces_open_reads_a_folder_the_setup_script_saved_in_octal(
+        self, earlier: Earlier
+    ) -> None:
+        assert_that(earlier.folder).is_equal_to(earlier.made)
 
 
 @dataclass(frozen=True)
