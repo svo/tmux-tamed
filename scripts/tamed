@@ -29,7 +29,7 @@ inspect() {
 $(tmux display-message -p -t "$TMUX_PANE" \
         "#{window_id} #{?@agent_waiting,1,0} #{?@agent_label,1,0} #{&&:#{window_zoomed_flag},#{&&:#{!:#{pane_zoomed_flag}},#{!:#{pane_floating_flag}}}} $idle_since $silence $condition")
 EOF
-    [ -n "$window" ]
+    [ "${window#@}" != "$window" ]
 }
 
 shell_quoted() {
@@ -148,8 +148,9 @@ announce() {
     front=$(frontmost)
 
     tmux list-clients -F '#{client_name} #{client_pid} #{window_id}' | while read -r client process shown; do
-        tmux display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
-            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting"
+        tmux show-options -p -t "$TMUX_PANE" \; \
+            display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
+            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting" || continue
         [ -c "$client" ] || continue
         if [ "$shown" = "$window" ] && [ "$covered" = 0 ]; then
             while [ "${process:-0}" -gt 1 ] && [ "$process" != "${front:-$process}" ]; do
