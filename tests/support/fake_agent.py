@@ -6,6 +6,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOOK_TIMEOUT_SECONDS = 5
@@ -27,15 +28,14 @@ def number(arguments: list[str], default: int) -> int:
         return default
 
 
-def split_hook(arguments: list[str]) -> tuple[str, str, list[str]]:
+def split_hook(arguments: list[str]) -> tuple[str, list[str], list[str]]:
     if "--" in arguments:
         separator = arguments.index("--")
         head, command = arguments[:separator], arguments[separator + 1 :]
     else:
         head, command = arguments, []
     event = head[0] if head else ""
-    agent_id = head[1] if len(head) > 1 else ""
-    return event, agent_id, command
+    return event, head[1:], command
 
 
 def background_task(argument: str) -> dict[str, str]:
@@ -56,6 +56,7 @@ class FakeAgent:
             "busy": self.set_busy,
             "dialog": self.show_dialog,
             "hook": self.fire_hook,
+            "together": self.fire_hooks_together,
             "session": self.set_session,
             "tasks": self.set_tasks,
             "exit": self.quit,
@@ -108,23 +109,34 @@ class FakeAgent:
     def set_tasks(self, arguments: list[str]) -> None:
         self.tasks = [background_task(argument) for argument in arguments]
 
-    def fire_hook(self, arguments: list[str]) -> None:
-        event, agent_id, command = split_hook(arguments)
-        payload: dict[str, object] = {"session_id": self.session, "hook_event_name": event}
+    def payload(self, event: str, agent_id: str) -> str:
+        fields: dict[str, object] = {"session_id": self.session, "hook_event_name": event}
         if agent_id:
-            payload["agent_id"] = agent_id
+            fields["agent_id"] = agent_id
         if self.tasks is not None:
-            payload["background_tasks"] = self.tasks
+            fields["background_tasks"] = self.tasks
+        return json.dumps(fields)
+
+    def run_hook(self, event: str, agent_id: str, command: list[str]) -> None:
         try:
             subprocess.run(
                 [self.hook_command, *command],
-                input=json.dumps(payload),
+                input=self.payload(event, agent_id),
                 text=True,
                 check=False,
                 timeout=HOOK_TIMEOUT_SECONDS,
             )
         except (OSError, subprocess.TimeoutExpired) as failure:
             self.write(f"hook failed: {failure}\n")
+
+    def fire_hook(self, arguments: list[str]) -> None:
+        event, agent_ids, command = split_hook(arguments)
+        self.run_hook(event, next(iter(agent_ids), ""), command)
+
+    def fire_hooks_together(self, arguments: list[str]) -> None:
+        event, agent_ids, command = split_hook(arguments)
+        with ThreadPoolExecutor(max_workers=max(len(agent_ids), 1)) as pool:
+            list(pool.map(lambda agent_id: self.run_hook(event, agent_id, command), agent_ids))
 
     def quit(self, arguments: list[str]) -> None:
         sys.exit(number(arguments, 0))

@@ -97,27 +97,20 @@ install_hooks() {
     refuse "could not write $settings, which is left as it was"
 }
 
-including() {
-    case " $1 " in
-    *" $2 "*) printf '%s\n' "$1" ;;
-    *) printf '%s\n' "${1:+$1 }$2" ;;
+plain() {
+    case $1 in
+    '' | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*) return 1 ;;
     esac
 }
 
-excluding() {
-    kept=
-    for entry in $1; do
-        [ "$entry" = "$2" ] || kept=${kept:+$kept }$entry
-    done
-    printf '%s\n' "$kept"
-}
-
-remember_askers() {
-    if [ -n "$1" ]; then
-        tmux set-option -p -t "$TMUX_PANE" @tamed_claude_askers "$1"
-    else
-        tmux set-option -p -u -t "$TMUX_PANE" @tamed_claude_askers
-    fi
+change_askers() {
+    {
+        read -r askers
+        read -r open
+    } <<EOF
+$(tmux display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}' \; "$@" \; \
+        display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}')
+EOF
 }
 
 held_by_another_conversation() {
@@ -132,10 +125,7 @@ taking_the_pane_over() {
 }
 
 resume() {
-    case $1 in
-    '' | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*) exit 1 ;;
-    esac
-    [ "${#1}" -le 128 ] || exit 1
+    plain "$1" && [ "${#1}" -le 128 ] || exit 1
     printf 'claude --resume %s\n' "$1"
     exit 0
 }
@@ -164,10 +154,8 @@ EOF
 
 set -f
 tab=$(printf '\t')
-pane=$(tmux display-message -p -t "$TMUX_PANE" "#{?@agent_working,working,#{?@agent_waiting,waiting,}}$tab#{@tamed_claude_askers}$tab#{@agent_resume}")
+pane=$(tmux display-message -p -t "$TMUX_PANE" "#{?@agent_working,working,#{?@agent_waiting,waiting,}}$tab#{@agent_resume}")
 mark=${pane%%"$tab"*}
-pane=${pane#*"$tab"}
-askers=${pane%%"$tab"*}
 conversation=${pane#*"$tab"}
 
 ! held_by_another_conversation || taking_the_pane_over || exit 0
@@ -181,18 +169,28 @@ SessionStart | UserPromptSubmit)
 esac
 
 asker=${subagent:-main}
+plain "$asker" || asker=_$(printf '%s' "$asker" | od -An -v -tx1 | tr -dc 0123456789abcdef)
+pattern="(^| )$asker( |\$)"
+listed="#{m/r:$pattern,#{@tamed_claude_askers}}"
+forget_askers="set-option -p -u -t $TMUX_PANE @tamed_claude_askers"
 case $event in
-SessionStart | SessionEnd | UserPromptSubmit) open= ;;
-PreToolUse | PermissionRequest) open=$(including "$askers" "$asker") ;;
-PostToolBatch | Stop | StopFailure) open=$(excluding "$askers" "$asker") ;;
-*) open=$askers ;;
+SessionStart | SessionEnd | UserPromptSubmit)
+    change_askers if -F -t "$TMUX_PANE" '#{!=:#{@tamed_claude_askers},}' "$forget_askers"
+    ;;
+PreToolUse | PermissionRequest)
+    change_askers if -F -t "$TMUX_PANE" "#{!:$listed}" \
+        "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{?#{!=:#{@tamed_claude_askers},},#{@tamed_claude_askers} $asker,$asker}'"
+    ;;
+PostToolBatch | Stop | StopFailure)
+    change_askers if -F -t "$TMUX_PANE" "#{==:#{@tamed_claude_askers},$asker}" "$forget_askers" \; \
+        if -F -t "$TMUX_PANE" "$listed" \
+        "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{s/^ +| +\$//:#{s/$pattern/ /:@tamed_claude_askers}}'"
+    ;;
 esac
-[ "$open" = "$askers" ] || remember_askers "$open"
 
 case $event in
 PreToolUse | PermissionRequest)
-    [ -z "$subagent" ] || [ "$open" != "$askers" ] ||
-        [ -n "$(excluding "$askers" "$subagent")" ] || "$script" working
+    [ -z "$subagent" ] || [ "$askers" != "$asker" ] || "$script" working
     ;;
 PostToolBatch)
     [ -z "$open" ] || exit 0
