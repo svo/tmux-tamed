@@ -92,13 +92,9 @@ def held_in(server: TmuxServer, pane: str) -> str:
     return pane_text(server, pane)
 
 
-def client_value(server: TmuxServer, screen: Screen, fmt: str) -> str:
-    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
-
-
 def key_table(server: TmuxServer, screen: Screen) -> str:
-    server.wait_until(lambda: client_value(server, screen, "#{client_key_table}") == ROOT_TABLE, POPUP_TIMEOUT)
-    return client_value(server, screen, "#{client_key_table}")
+    server.wait_until(lambda: screen.client_format("#{client_key_table}") == ROOT_TABLE, POPUP_TIMEOUT)
+    return screen.client_format("#{client_key_table}")
 
 
 def server_options(server: TmuxServer) -> str:
@@ -206,7 +202,7 @@ class TestPaletteClosedAfterKeysSentWithTheKey:
     @classmethod
     def closed(cls, server: TmuxServer, screen: Screen) -> Closed:
         pane = server.display("#{pane_id}", SESSION)
-        pid = client_value(server, screen, "#{client_pid}")
+        pid = screen.client_format("#{client_pid}")
         server.tmux("set-option", "-s", f"{PICK_OPTION}{pid}", f"rename-window {STALE_NAME}")
         screen.send(PREFIX, PALETTE_KEY, HELD_TEXT, "Enter")
         screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
