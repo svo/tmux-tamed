@@ -55,6 +55,8 @@ AUTOSAVE_EVENTS = (
     "after-kill-pane",
     "pane-exited",
     "client-detached",
+    "after-set-option",
+    "after-resize-pane",
 )
 AUTOSAVE = "tamed-workspaces autosave"
 EDITOR_EVENTS = ("window-resized", "window-unzoomed")
