@@ -139,6 +139,23 @@ COLONS_NAME = "x:1:y"
 LINE_RANGE = f"{LISTED}:2-3"
 BOTH_SIDES = "docs/both.md"
 TOP_ONLY = "docs/top.md"
+DOCS_WORD = f"DOCS_URL={URL}"
+DOCS_LINE = f"export {DOCS_WORD}"
+FOREIGN_AFTER_A_KEY = "DOCS_URL=ftp://host/x"
+NOT_FOLLOWING_FTP = "Not following ftp links: ftp://host/x"
+ARTICLE_AFTER_A_KEY = f"url={ARTICLE}"
+READ_WORD = f"Read({LISTED})"
+READ_LINE = f"\u23fa {READ_WORD}"
+JSON_LINE = '{"file":"' + LISTED + '","url":"' + URL + '"}'
+CAPITAL_LINK = "HTTPS://EXAMPLE.COM/PAGE"
+MIXED_CASE_WWW = "Www.Example.com/x"
+CAPITAL_MAIL = "MAILTO:someone@example.com"
+MIXED_CASE_LINK = "Http://Example.com/x"
+COMMENTED_SOURCE = "src/a.cpp"
+SSH_LINK = "ssh://git@example.com/r.git"
+SYMBOLS_SCHEME_LINK = "git+https://example.com/r.git"
+NO_SCHEME = "x_y://z"
+NOT_IN_A_MODE = "not in a mode"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -561,14 +578,25 @@ def edited_from_the_cursor(
     return edited_since(server, already)
 
 
-def edited_from_a_hyperlink(server: TmuxServer, screen: Screen, target: str) -> list[str]:
-    already = len(server.edited())
+def follow_a_hyperlink_from_the_cursor(server: TmuxServer, screen: Screen, target: str) -> None:
     pane = screen.shown_pane
     show_hyperlink(server, pane, server.work, target)
     server.tmux("copy-mode", "-t", pane)
     put_cursor_on(server, pane, LINKED)
     screen.send(FOLLOW_KEY)
+
+
+def edited_from_a_hyperlink(server: TmuxServer, screen: Screen, target: str) -> list[str]:
+    already = len(server.edited())
+    follow_a_hyperlink_from_the_cursor(server, screen, target)
     return edited_since(server, already)
+
+
+def opened_from_a_hyperlink(server: TmuxServer, screen: Screen, target: str) -> list[str]:
+    already = len(server.opened())
+    follow_a_hyperlink_from_the_cursor(server, screen, target)
+    server.wait_until(lambda: len(server.opened()) > already, WAIT_TIMEOUT)
+    return server.opened()[already:]
 
 
 def edited_by_link(server: TmuxServer, screen: Screen, target: str) -> list[str]:
@@ -2054,6 +2082,266 @@ class TestFollowAPathInAGitDiffFromInsideItsRepository:
         assert_that(from_inside.nearer).is_equal_to([f"{from_inside.inside}/{BOTH_SIDES}"])
 
 
+def said_after_selecting(server: TmuxServer, screen: Screen, text: str, message: str) -> str:
+    follow_selection(server, screen, text)
+    return screen.wait_for_text(message, WAIT_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class AfterAnEqualsSign:
+    on_the_address: list[str]
+    on_the_name: str
+    selected: str
+    www: list[str]
+    foreign: str
+    before_the_brackets: list[str]
+    inside_the_brackets: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowALinkAfterAnEqualsSign:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def after_an_equals_sign(cls, server: TmuxServer, screen: Screen) -> AfterAnEqualsSign:
+        selected = shown_after_following(server, screen, DOCS_WORD, DOCS_WORD)
+        on_the_address = opened_from_the_cursor(server, screen, DOCS_LINE, "example")
+        foreign = said_from_the_cursor(server, screen, FOREIGN_AFTER_A_KEY, "host", NOT_FOLLOWING_FTP)
+        return AfterAnEqualsSign(
+            on_the_address=on_the_address,
+            on_the_name=said_from_the_cursor(server, screen, DOCS_LINE, "DOCS", f"{NOTHING_AT} {DOCS_WORD}"),
+            selected=selected,
+            www=opened_from_the_cursor(server, screen, "site=www.example.com", "example"),
+            foreign=foreign,
+            before_the_brackets=opened_from_the_cursor(server, screen, ARTICLE_AFTER_A_KEY, "wiki/"),
+            inside_the_brackets=said_from_the_cursor(
+                server, screen, ARTICLE_AFTER_A_KEY, "software", f"{NOTHING_AT} {ARTICLE_AFTER_A_KEY}"
+            ),
+        )
+
+    def test_should_open_the_address_when_follow_cursor_is_on_a_link_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.on_the_address).is_equal_to([URL])
+
+    def test_should_name_the_whole_word_when_follow_cursor_is_on_the_name_in_front_of_a_link_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.on_the_name).contains(f"{NOTHING_AT} {DOCS_WORD}")
+
+    def test_should_follow_the_text_as_written_when_follow_selection_holds_a_link_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.selected).contains(f"{NOTHING_AT} {DOCS_WORD}")
+
+    def test_should_open_the_address_when_follow_cursor_is_on_a_name_starting_with_www_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.www).is_equal_to(["https://www.example.com"])
+
+    def test_should_name_the_scheme_of_the_link_when_follow_cursor_is_on_a_link_of_another_kind_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.foreign).contains(NOT_FOLLOWING_FTP)
+
+    def test_should_open_the_whole_address_when_follow_cursor_is_before_the_brackets_of_a_link_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.before_the_brackets).is_equal_to([ARTICLE])
+
+    def test_should_name_the_whole_word_when_follow_cursor_is_inside_the_brackets_of_a_link_after_an_equals_sign(
+        self, after_an_equals_sign: AfterAnEqualsSign
+    ) -> None:
+        assert_that(after_an_equals_sign.inside_the_brackets).contains(f"{NOTHING_AT} {ARTICLE_AFTER_A_KEY}")
+
+
+@dataclass(frozen=True)
+class InsideAWord:
+    listed: str
+    in_brackets: list[str]
+    at_a_line: list[str]
+    after_an_option: list[str]
+    in_quotes: list[str]
+    in_json: list[str]
+    address_in_json: list[str]
+    on_the_closing_quote: list[str]
+    on_the_name: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAPathInsideAWord:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def inside_a_word(cls, server: TmuxServer, screen: Screen) -> InsideAWord:
+        listed = written(server.work, LISTED)
+        return InsideAWord(
+            listed=resolved(str(listed)),
+            in_brackets=edited_from_the_cursor(server, screen, READ_LINE, "todo"),
+            at_a_line=edited_from_the_cursor(server, screen, f"Read({LISTED}:2)", "todo"),
+            after_an_option=edited_from_the_cursor(server, screen, f"--file={LISTED}", "todo"),
+            in_quotes=edited_from_the_cursor(server, screen, f'"path":"{LISTED}",', "todo"),
+            in_json=edited_from_the_cursor(server, screen, JSON_LINE, "todo"),
+            address_in_json=opened_from_the_cursor(server, screen, JSON_LINE, "example"),
+            on_the_closing_quote=opened_from_the_cursor(server, screen, JSON_LINE, '"}'),
+            on_the_name=said_from_the_cursor(server, screen, READ_LINE, "Read", f"{NOTHING_AT} {READ_WORD}"),
+        )
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_in_brackets_after_a_name(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.in_brackets).is_equal_to([inside_a_word.listed])
+
+    def test_should_open_the_file_at_its_line_when_follow_cursor_is_on_a_path_and_line_in_brackets_after_a_name(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.at_a_line).is_equal_to(["+2", inside_a_word.listed])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_after_an_option_and_an_equals_sign(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.after_an_option).is_equal_to([inside_a_word.listed])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_in_quotes_after_a_key(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.in_quotes).is_equal_to([inside_a_word.listed])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_in_a_json_line_that_also_holds_a_link(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.in_json).is_equal_to([inside_a_word.listed])
+
+    def test_should_open_the_address_when_follow_cursor_is_on_a_link_in_a_json_line_that_also_holds_a_path(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.address_in_json).is_equal_to([URL])
+
+    def test_should_open_the_address_when_follow_cursor_is_on_the_quote_that_closes_a_link_in_a_json_line(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.on_the_closing_quote).is_equal_to([URL])
+
+    def test_should_name_the_whole_word_when_follow_cursor_is_on_the_name_in_front_of_a_path_in_brackets(
+        self, inside_a_word: InsideAWord
+    ) -> None:
+        assert_that(inside_a_word.on_the_name).contains(f"{NOTHING_AT} {READ_WORD}")
+
+
+@dataclass(frozen=True)
+class InCapitals:
+    listed: str
+    from_the_cursor: list[str]
+    selected: list[str]
+    behind_a_hyperlink: list[str]
+    by_link: list[str]
+    file_selected: list[str]
+    file_by_link: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowALinkWhoseSchemeIsInCapitals:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def in_capitals(cls, server: TmuxServer, screen: Screen) -> InCapitals:
+        listed = written(server.work, LISTED)
+        return InCapitals(
+            listed=resolved(str(listed)),
+            from_the_cursor=opened_from_the_cursor(server, screen, f"see {CAPITAL_LINK} here", "EXAMPLE"),
+            selected=opened_by_following(server, screen, MIXED_CASE_WWW),
+            behind_a_hyperlink=opened_from_a_hyperlink(server, screen, CAPITAL_MAIL),
+            by_link=opened_by_link(server, screen, MIXED_CASE_LINK),
+            file_selected=edited_by_selecting(server, screen, f"FILE://{listed}"),
+            file_by_link=edited_by_link(server, screen, f"File://localhost{listed}"),
+        )
+
+    def test_should_open_the_link_as_written_when_follow_cursor_is_on_a_link_whose_scheme_is_in_capitals(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.from_the_cursor).is_equal_to([CAPITAL_LINK])
+
+    def test_should_open_the_address_as_written_when_follow_selection_starts_with_www_in_mixed_case(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.selected).is_equal_to([f"https://{MIXED_CASE_WWW}"])
+
+    def test_should_open_the_mail_link_when_follow_cursor_is_on_a_hyperlink_to_one_written_in_capitals(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.behind_a_hyperlink).is_equal_to([CAPITAL_MAIL])
+
+    def test_should_open_the_link_as_written_when_follow_link_names_one_whose_scheme_starts_with_a_capital(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.by_link).is_equal_to([MIXED_CASE_LINK])
+
+    def test_should_open_the_file_when_follow_selection_is_a_file_link_written_in_capitals(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.file_selected).is_equal_to([in_capitals.listed])
+
+    def test_should_open_the_file_when_follow_link_names_a_file_link_on_localhost_starting_with_a_capital(
+        self, in_capitals: InCapitals
+    ) -> None:
+        assert_that(in_capitals.file_by_link).is_equal_to([in_capitals.listed])
+
+
+@dataclass(frozen=True)
+class OtherKinds:
+    listed: str
+    source: str
+    hit_on_a_comment: list[str]
+    hit_on_an_address: list[str]
+    real_scheme: str
+    scheme_with_symbols: str
+    no_scheme: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowALinkOfAnotherKind:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def other_kinds(cls, server: TmuxServer, screen: Screen) -> OtherKinds:
+        listed = written(server.work, LISTED)
+        source = written(server.work, COMMENTED_SOURCE)
+        return OtherKinds(
+            listed=resolved(str(listed)),
+            source=resolved(str(source)),
+            hit_on_a_comment=edited_from_the_cursor(server, screen, f"{COMMENTED_SOURCE}:12://comment", "comment"),
+            hit_on_an_address=edited_from_the_cursor(server, screen, f"{LISTED}:2:https://example.com/x", "example"),
+            real_scheme=said_from_the_cursor(
+                server, screen, f"see {SSH_LINK} now", "example", f"Not following ssh links: {SSH_LINK}"
+            ),
+            scheme_with_symbols=said_after_selecting(
+                server, screen, SYMBOLS_SCHEME_LINK, f"Not following git+https links: {SYMBOLS_SCHEME_LINK}"
+            ),
+            no_scheme=shown_after_following(server, screen, NO_SCHEME, NO_SCHEME),
+        )
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_a_grep_hit_whose_text_starts_with_two_slashes(
+        self, other_kinds: OtherKinds
+    ) -> None:
+        assert_that(other_kinds.hit_on_a_comment).is_equal_to(["+12", other_kinds.source])
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_the_address_in_a_grep_hit(
+        self, other_kinds: OtherKinds
+    ) -> None:
+        assert_that(other_kinds.hit_on_an_address).is_equal_to(["+2", other_kinds.listed])
+
+    def test_should_name_the_scheme_when_follow_cursor_is_on_a_link_of_another_kind(
+        self, other_kinds: OtherKinds
+    ) -> None:
+        assert_that(other_kinds.real_scheme).contains(f"Not following ssh links: {SSH_LINK}")
+
+    def test_should_name_the_whole_scheme_when_follow_selection_is_a_link_whose_scheme_holds_a_plus(
+        self, other_kinds: OtherKinds
+    ) -> None:
+        assert_that(other_kinds.scheme_with_symbols).contains(f"Not following git+https links: {SYMBOLS_SCHEME_LINK}")
+
+    def test_should_read_the_text_as_a_path_when_follow_selection_has_no_scheme_in_front_of_its_slashes(
+        self, other_kinds: OtherKinds
+    ) -> None:
+        assert_that(other_kinds.no_scheme).contains(f"{NOTHING_AT} {NO_SCHEME}")
+
+
 @dataclass(frozen=True)
 class Withheld:
     file: str
@@ -2557,6 +2845,59 @@ class TestFollowADoubleClickedLinkWhileTmuxAnswersSlowly:
         self, double_clicked: DoubleClicked
     ) -> None:
         assert_that(double_clicked.remembered).matches(rf"^\d+ {re.escape(LINK)}$")
+
+
+@dataclass(frozen=True)
+class PressedTwice:
+    said_after_copy_mode: int
+    refused_after_copy_mode: bool
+    opened: list[str]
+    said: int
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowTheCursorPressedTwice:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def pressed_twice(cls, server: TmuxServer, screen: Screen) -> PressedTwice:
+        pane = screen.shown_pane
+        follow_the_link_under_the_cursor(server, screen)
+        first_opened(server)
+        server.wait_until(lambda: server.display(IN_MODE, pane) == "0", WAIT_TIMEOUT)
+        cursor = shlex.join([str(plugin.tool_path("follow")), "cursor", screen.client, pane])
+        server.run("run-shell", cursor, check=False)
+        said_after_copy_mode = times_said(server, NOTHING)
+        refused_after_copy_mode = NOT_IN_A_MODE in server.tmux("show-messages")
+        already = len(server.opened())
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, URL)
+        screen.send(FOLLOW_KEY, FOLLOW_KEY)
+        server.wait_until(lambda: len(server.opened()) > already, WAIT_TIMEOUT)
+        server.wait_until(
+            lambda: len(server.opened()) > already + 1 or times_said(server, NOTHING) > said_after_copy_mode,
+            SECOND_HELPER_WAIT,
+        )
+        return PressedTwice(
+            said_after_copy_mode, refused_after_copy_mode, server.opened()[already:], times_said(server, NOTHING)
+        )
+
+    def test_should_say_nothing_when_follow_cursor_runs_after_the_pane_has_left_copy_mode(
+        self, pressed_twice: PressedTwice
+    ) -> None:
+        assert_that(pressed_twice.said_after_copy_mode).is_equal_to(0)
+
+    def test_should_send_no_keys_when_follow_cursor_runs_after_the_pane_has_left_copy_mode(
+        self, pressed_twice: PressedTwice
+    ) -> None:
+        assert_that(pressed_twice.refused_after_copy_mode).is_false()
+
+    def test_should_open_the_link_once_when_follow_cursor_is_pressed_twice_in_a_row(
+        self, pressed_twice: PressedTwice
+    ) -> None:
+        assert_that(pressed_twice.opened).is_equal_to([URL])
+
+    def test_should_say_nothing_when_follow_cursor_is_pressed_twice_in_a_row(self, pressed_twice: PressedTwice) -> None:
+        assert_that(pressed_twice.said).is_equal_to(0)
 
 
 @pytest.mark.server_settings(VI_KEYS)
