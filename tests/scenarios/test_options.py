@@ -44,6 +44,14 @@ SESSION_PREFIX = "<s>"
 WINDOW_PREFIX = "<w>"
 PANE_PREFIX = "<p>"
 TREE_WINDOW = "home"
+STYLED_WINDOW = "sty#[fg=red]le"
+STYLED_SESSION = "gr#[fg=red]oup"
+MIRROR_SESSION = "mirror"
+GROUPED = "(group "
+STYLED_WINDOW_ROW = "0: style*"
+STYLED_GROUP = "(group group: group,mirror)"
+STYLED_SESSION_ROW = "group: 1 windows"
+STYLED_WINDOW_LIST = "0:style*"
 NEXT_KEY = "N"
 MENU_KEY = "G"
 CHANGED_QUIET = "7"
@@ -890,10 +898,9 @@ class Tree:
     pane_command: str
 
 
-def open_tree(server: TmuxServer, screen: Screen) -> str:
-    pane = screen.shown_pane
+def open_tree(server: TmuxServer, screen: Screen, pane: str, shown_with: str = PANE_PREFIX) -> str:
     server.tmux("choose-tree", "-t", pane, "-F", TREE_FORMAT)
-    shown = screen.wait_for_text(PANE_PREFIX)
+    shown = screen.wait_for_text(shown_with)
     screen.send("q")
     server.wait_until(lambda: server.display("#{pane_mode}", pane) == "")
     return shown
@@ -910,7 +917,7 @@ class TestTreePrefixes:
     def tree(cls, server: TmuxServer, screen: Screen) -> Tree:
         pane = screen.shown_pane
         server.tmux("rename-window", "-t", pane, TREE_WINDOW)
-        return Tree(open_tree(server, screen), server.display("#{pane_current_command}", pane))
+        return Tree(open_tree(server, screen, pane), server.display("#{pane_current_command}", pane))
 
     def test_should_show_the_session_prefix_when_tamed_tree_session_prefix_is_set(self, tree: Tree) -> None:
         assert_that(tree.shown).contains(f"{tmux.SESSION}: {SESSION_PREFIX}1 windows")
@@ -920,6 +927,37 @@ class TestTreePrefixes:
 
     def test_should_show_the_pane_prefix_when_tamed_tree_pane_prefix_is_set(self, tree: Tree) -> None:
         assert_that(tree.shown).contains(f"{PANE_PREFIX}{tree.pane_command}")
+
+
+class TestTreeRowsOfNamesHoldingStyleMarkup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        pane = screen.shown_pane
+        server.tmux("rename-window", "-t", pane, STYLED_WINDOW)
+        server.tmux("new-session", "-d", "-s", STYLED_SESSION)
+        server.tmux("new-session", "-d", "-t", STYLED_SESSION, "-s", MIRROR_SESSION)
+        return open_tree(server, screen, pane, GROUPED)
+
+    def test_should_style_a_window_name_holding_markup_as_tmux_does_when_the_tree_shows_its_window_row(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(STYLED_WINDOW_ROW)
+
+    def test_should_style_a_group_holding_markup_as_tmux_does_when_the_tree_shows_a_grouped_session_row(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(STYLED_GROUP)
+
+    def test_should_style_a_session_name_holding_markup_as_tmux_draws_it_when_the_tree_starts_its_session_row(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(STYLED_SESSION_ROW)
+
+    def test_should_style_a_window_name_holding_markup_as_tmux_does_when_the_window_list_shows_it(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(STYLED_WINDOW_LIST)
 
 
 @dataclass(frozen=True)
