@@ -34,7 +34,9 @@ choices() {
         }
         $1 == "s" {
             names[$3] = 1
-            paths[$4] = 1
+            folder = $4
+            sub(/\/+$/, "", folder)
+            paths[folder] = 1
             if ($2 == current)
                 next
             state = $6 == "waiting" ? "  \033[33mwaiting\033[0m" : $6 == "working" ? "  \033[32mworking\033[0m" : ""
