@@ -6,26 +6,67 @@
 
 tab=$(printf '\t')
 
-jump() {
-    pane=$1
-    line=$2
-    query=$3
-    text=$4
-    tmux switch-client -c "$client" -t "$pane" \; copy-mode -t "$pane" || return
-    read -r hsize numbers <<EOF
-$(tmux display-message -p -t "$pane" '#{history_size} #{copy-mode-line-numbers}')
-EOF
+place() {
     index=$((line - 1))
     if [ "$index" -lt "$hsize" ]; then
         case $numbers in
         off | default) goto=$((hsize - index)) ;;
         *) goto=$line ;;
         esac
-        tmux send-keys -t "$pane" -X goto-line "$goto" \; send-keys -t "$pane" -X top-line
+        set -- send-keys -t "$pane" -X goto-line "$goto" \; send-keys -t "$pane" -X top-line
     else
         set -- send-keys -t "$pane" -X history-bottom \; send-keys -t "$pane" -X top-line
         [ "$index" -eq "$hsize" ] || set -- "$@" \; send-keys -t "$pane" -N $((index - hsize)) -X cursor-down
-        tmux "$@"
+    fi
+    at=$(tmux "$@" \; display-message -p -t "$pane" '#{copy_cursor_x} #{copy_cursor_line}') || return
+    column=${at%% *}
+    found=${at#* }
+}
+
+relocated() {
+    tmux capture-pane -p -M -S - -E - -t "$pane" | awk -v line="$line" -v span=5 '
+        NR == FNR {
+            if (FNR >= line - span && FNR <= line + span)
+                was[FNR - line] = $0 ""
+            next
+        }
+        { now[++rows] = $0 "" }
+        END {
+            for (row = 1; row <= rows; row++) {
+                if (now[row] != was[0])
+                    continue
+                alike = 0
+                for (step = -span; step <= span; step++)
+                    alike += (step in was) && ((row + step) in now) && now[row + step] == was[step]
+                away = row > line ? row - line : line - row
+                if (!best || alike > most || alike == most && away < least) {
+                    best = row
+                    most = alike
+                    least = away
+                }
+            }
+            if (best)
+                print best
+        }
+    ' "$work/${pane#%}" -
+}
+
+jump() {
+    pane=$1
+    line=$2
+    query=$3
+    text=$4
+    read -r hsize numbers <<EOF
+$(tmux copy-mode -t "$pane" \; send-keys -t "$pane" -X refresh-now \; display-message -p -t "$pane" '#{history_size} #{copy-mode-line-numbers}')
+EOF
+    [ -n "$hsize" ] || return
+    place || return
+    if [ "$found" != "$text" ]; then
+        moved=$(relocated)
+        if [ -n "$moved" ] && [ "$moved" != "$line" ]; then
+            line=$moved
+            place || return
+        fi
     fi
 
     term=
@@ -45,11 +86,21 @@ EOF
     case $text in
     *"$term"*)
         if [ -n "$term" ] && [ "$index" -gt 0 ]; then
-            tmux send-keys -t "$pane" -X cursor-up \; send-keys -t "$pane" -X end-of-line \; \
-                send-keys -t "$pane" -X search-forward-text "$(literal "$term")"
+            if [ "$column" != 0 ]; then
+                read -r scrolled down <<EOF
+$(tmux send-keys -t "$pane" -X start-of-line \; display-message -p -t "$pane" '#{scroll_position} #{copy_cursor_y}')
+EOF
+                below=$((index - hsize + scrolled - down))
+                column=0
+                [ "$below" -le 0 ] ||
+                    column=$(tmux send-keys -t "$pane" -N "$below" -X cursor-down \; display-message -p -t "$pane" '#{copy_cursor_x}')
+            fi
+            [ "$column" != 0 ] ||
+                tmux send-keys -t "$pane" -X cursor-left \; send-keys -t "$pane" -X search-forward-text "$(literal "$term")"
         fi
         ;;
     esac
+    tmux switch-client -c "$client" -t "$pane"
     tmux send-keys -t "$pane" -X scroll-middle
 }
 
