@@ -1268,6 +1268,7 @@ class Renumbered:
     windows: list[str]
     marks: dict[str, str]
     sessions: list[str]
+    menu: str
     sessions_again: list[str]
 
 
@@ -1287,10 +1288,9 @@ class TestRestoreNumberedSessionsAfterARestart:
         restored = sorted(sessions(server))
         windows = windows_of(server, "2")
         marks = restored_marks(server)
-        open_menu(screen)
-        screen.send("r")
-        screen.wait_for_text(f"{RESTORED}0 sessions", WAIT_TIMEOUT)
-        return Renumbered(message, windows, marks, restored, sorted(sessions(server)))
+        menu = open_menu(screen)
+        run_tool(server, "restore", screen.client)
+        return Renumbered(message, windows, marks, restored, menu, sorted(sessions(server)))
 
     def test_should_bring_the_earlier_session_back_under_a_free_number_when_workspaces_restore_finds_its_number_open(
         self, renumbered: Renumbered
@@ -1311,6 +1311,11 @@ class TestRestoreNumberedSessionsAfterARestart:
         self, renumbered: Renumbered
     ) -> None:
         assert_that(renumbered.sessions).is_equal_to(["0", "1", "2", "main"])
+
+    def test_should_leave_out_the_restore_row_when_workspaces_menu_finds_the_numbered_sessions_restored_or_untouched(
+        self, renumbered: Renumbered
+    ) -> None:
+        assert_that(renumbered.menu).does_not_contain(OFFER)
 
     def test_should_restore_nothing_twice_when_workspaces_restore_runs_again(self, renumbered: Renumbered) -> None:
         assert_that(renumbered.sessions_again).is_equal_to(renumbered.sessions)
@@ -1380,6 +1385,195 @@ class TestOpenAWorkspaceThisServerSaved:
         self, message: str
     ) -> None:
         assert_that(message).contains("Restored 0 sessions; 2 were already open")
+
+
+@dataclass(frozen=True)
+class OfferedWhileItRestores:
+    offered: str
+    every_session_open: str
+    entered: list[str]
+    offered_again: str
+    message: str
+    kept: bool
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreOfferedOnlyWhileItRestoresSomething:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def offers(cls, server: TmuxServer, screen: Screen) -> OfferedWhileItRestores:
+        before = kept_from_before_restart_by(server)
+        write_workspace(before, orchard(server), started=EARLIER_START)
+        write_workspace(saved_folder(server) / "evening.tsv", [Row("dusk", 0, "shell", server.work)])
+        offered = open_menu(screen)
+        screen.send("r")
+        screen.wait_for_text(f"{RESTORED}2 sessions", WAIT_TIMEOUT)
+        every_session_open = open_menu(screen)
+        screen.send("Enter")
+        screen.wait_for_text(f"{RESTORED}1 session", WAIT_TIMEOUT)
+        entered = sessions(server)
+        server.tmux("kill-session", "-t", "=cellar")
+        offered_again = open_menu(screen)
+        screen.send("r")
+        message = screen.wait_for_text(f"{RESTORED}1 session; 1 was already open", WAIT_TIMEOUT)
+        return OfferedWhileItRestores(offered, every_session_open, entered, offered_again, message, before.exists())
+
+    def test_should_offer_to_restore_when_workspaces_menu_finds_sessions_from_before_tmux_restarted_not_open(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.offered).contains(f"{OFFER} · 2 sessions")
+
+    def test_should_leave_out_the_restore_row_when_workspaces_menu_finds_every_session_open(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.every_session_open).does_not_contain(OFFER)
+
+    def test_should_open_the_first_workspace_when_enter_is_pressed_on_workspaces_menu_with_every_session_open(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.entered).contains("dusk")
+
+    def test_should_offer_to_restore_again_when_workspaces_menu_finds_a_restored_session_closed(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.offered_again).contains(f"{OFFER} · 2 sessions")
+
+    def test_should_bring_back_the_closed_session_when_workspaces_restore_is_chosen_again(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.message).contains(f"{RESTORED}1 session; 1 was already open")
+
+    def test_should_keep_the_earlier_state_when_workspaces_restore_has_brought_every_session_back(
+        self, offers: OfferedWhileItRestores
+    ) -> None:
+        assert_that(offers.kept).is_true()
+
+
+class TestRestoreNotOfferedForAnEarlierStateWithoutPaneRows:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> str:
+        before = kept_from_before_restart_by(server)
+        before.parent.mkdir(parents=True, exist_ok=True)
+        before.write_text(f"{HEADER}\t{EARLIER_START}\t{SAVED_AT}\npasture\t1\t0\n", encoding="utf-8")
+        return open_menu(screen)
+
+    def test_should_leave_out_the_restore_row_when_workspaces_menu_finds_no_pane_row_from_before_tmux_restarted(
+        self, menu: str
+    ) -> None:
+        assert_that(menu).does_not_contain(OFFER)
+
+
+def left_by_the_last_server(server: TmuxServer, rows: list[Row]) -> str:
+    autosave = autosaved_by(server)
+    write_workspace(autosave, rows, started=EARLIER_START)
+    written = text_of(autosave)
+    server.tmux("new-session", "-d", "-s", "harvest")
+    return written
+
+
+@dataclass(frozen=True)
+class OnePaneKept:
+    kept: bool
+    menu: str
+    calls: list[list[str]]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES, NON_LOGIN_PANES)
+class TestOnePaneWithAConversationFromBeforeTmuxRestarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer, screen: Screen) -> OnePaneKept:
+        before = kept_from_before_restart_by(server)
+        pasture = folder(server, "pasture")
+        written = left_by_the_last_server(
+            server, [Row("pasture", 0, "agent", pasture, resume=resume_command(HOST_ID), remote="")]
+        )
+        server.wait_until(lambda: before.exists(), AUTOSAVE_TIMEOUT)
+        menu = open_menu(screen)
+        screen.send("r")
+        screen.wait_for_text(f"{RESTORED}1 session and restarted 1 agent", WAIT_TIMEOUT)
+        server.wait_until(lambda: len(server.agent_calls()) > 0, WAIT_TIMEOUT)
+        return OnePaneKept(text_of(before) == written, menu, server.agent_calls())
+
+    def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_finds_one_pane_with_a_conversation(
+        self, kept: OnePaneKept
+    ) -> None:
+        assert_that(kept.kept).is_true()
+
+    def test_should_offer_one_session_when_workspaces_menu_finds_one_pane_with_a_conversation_from_before_a_restart(
+        self, kept: OnePaneKept
+    ) -> None:
+        assert_that(kept.menu).contains(f"{OFFER} · 1 session,")
+
+    def test_should_resume_the_conversation_when_workspaces_restore_brings_back_one_pane_from_before_a_restart(
+        self, kept: OnePaneKept
+    ) -> None:
+        assert_that(kept.calls).is_equal_to([resumed_by(HOST_ID).split(" ")])
+
+
+@dataclass(frozen=True)
+class OneBookmarkKept:
+    kept: bool
+    bookmark: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestOnePaneWithABookmarkFromBeforeTmuxRestarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer, screen: Screen) -> OneBookmarkKept:
+        before = kept_from_before_restart_by(server)
+        lookout = folder(server, "lookout")
+        written = left_by_the_last_server(
+            server, [Row("lookout", 0, "shell", lookout, bookmark=BOOKMARKED_AT, remote="")]
+        )
+        server.wait_until(lambda: before.exists(), AUTOSAVE_TIMEOUT)
+        restore_from_the_menu(screen)
+        return OneBookmarkKept(text_of(before) == written, server.expand("#{@tamed_bookmark}", "=lookout:"))
+
+    def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_finds_one_bookmarked_pane(
+        self, kept: OneBookmarkKept
+    ) -> None:
+        assert_that(kept.kept).is_true()
+
+    def test_should_bring_the_bookmark_back_when_workspaces_restore_brings_back_one_pane_from_before_a_restart(
+        self, kept: OneBookmarkKept
+    ) -> None:
+        assert_that(kept.bookmark).is_equal_to(BOOKMARKED_AT)
+
+
+class TestOnePaneWithARemoteConversationFromBeforeTmuxRestarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> bool:
+        before = kept_from_before_restart_by(server)
+        boxed = folder(server, "boxed")
+        written = left_by_the_last_server(server, [Row("boxed", 0, "agent", boxed, remote=resume_command(REMOTE_ID))])
+        server.wait_until(lambda: before.exists(), AUTOSAVE_TIMEOUT)
+        return text_of(before) == written
+
+    def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_finds_one_pane_with_a_remote_conversation(
+        self, kept: bool
+    ) -> None:
+        assert_that(kept).is_true()
+
+
+class TestOnePlainPaneFromBeforeTmuxRestarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> bool:
+        before = kept_from_before_restart_by(server)
+        write_workspace(before, orchard(server))
+        offer = text_of(before)
+        left_by_the_last_server(server, [shell_row("0", server.home)])
+        server.wait_until(lambda: saved_with(autosaved_by(server), "harvest"), AUTOSAVE_TIMEOUT)
+        return text_of(before) == offer
+
+    def test_should_keep_the_earlier_offer_when_workspaces_autosave_finds_one_plain_pane_left_by_the_last_server(
+        self, kept: bool
+    ) -> None:
+        assert_that(kept).is_true()
 
 
 @pytest.mark.server_settings("set -g @tamed_workspaces off")
@@ -1701,3 +1895,20 @@ class TestWorkspacesMenuOnAShortClient:
         self, short: ShortMenu
     ) -> None:
         assert_that(short.removal_menu).contains("and 7 more")
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestWorkspacesMenuOnAShortClientWithEverySessionFromBeforeOpen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> str:
+        write_workspace(kept_from_before_restart_by(server), [Row(SESSION, 0, "shell", server.work)])
+        for name in MANY_WORKSPACES:
+            write_workspace(saved_folder(server) / f"{name}.tsv", [Row(f"s{name}", 0, "shell", server.work)])
+        screen.resize_height(SHORT_HEIGHT)
+        return open_menu(screen)
+
+    def test_should_list_workspaces_on_the_lines_of_the_restore_row_when_workspaces_menu_finds_every_session_open(
+        self, menu: str
+    ) -> None:
+        assert_that(listed_in(menu)).is_equal_to(MANY_WORKSPACES[:LISTED_ON_A_SHORT_CLIENT])
