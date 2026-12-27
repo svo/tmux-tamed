@@ -1,6 +1,7 @@
 import os
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -145,6 +146,9 @@ class FakeAgent:
     def hook(self, event: str, *arguments: str, agent_id: str | None = None) -> None:
         head = [event] if agent_id is None else [event, agent_id]
         self.send(shlex.join(["hook", *head, "--", *arguments]))
+
+    def hooks_together(self, event: str, agent_ids: Sequence[str], *arguments: str) -> None:
+        self.send(shlex.join(["together", event, *agent_ids, "--", *arguments]))
 
     def print(self, lines: int = 1) -> None:
         self.send(f"print {lines}")

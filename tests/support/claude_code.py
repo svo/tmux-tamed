@@ -12,6 +12,7 @@ SYMBOL = "✳"
 RUNNING = "running"
 REPORTING_TYPES = ("subagent", "workflow")
 MESSAGE = f"{LABEL} {plugin.MESSAGE_MARK} {WINDOW}"
+ASKERS = "@tamed_claude_askers"
 WORD = "claude"
 EVENTS_HEADER = ("Event", "Matcher", "Command")
 OURS = "def ours:"
@@ -79,6 +80,10 @@ def tool_batch(fake: FakeAgent, agent_id: str | None = None) -> None:
 def ask_permission(fake: FakeAgent, label: str = LABEL, pattern: str = PATTERN, agent_id: str | None = None) -> str:
     fake.hook("PermissionRequest", "asking", label, DEPTH, pattern, agent_id=agent_id)
     return fake.wait_for_option("@agent_asking")
+
+
+def ask_permission_together(fake: FakeAgent, *agent_ids: str) -> None:
+    fake.hooks_together("PermissionRequest", agent_ids, "asking", LABEL, DEPTH, PATTERN)
 
 
 def notify_permission(fake: FakeAgent) -> str:

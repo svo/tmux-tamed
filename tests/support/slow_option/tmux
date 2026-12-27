@@ -1,0 +1,9 @@
+#!/bin/sh
+
+if [ -n "$FAKE_SLOW_OPTION" ]; then
+    case $* in
+    *"$FAKE_SLOW_OPTION"*) sleep 1 ;;
+    esac
+fi
+PATH=${PATH#"${0%/*}:"}
+exec tmux "$@"

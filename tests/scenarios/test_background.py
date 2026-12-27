@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from assertpy import assert_that
@@ -15,6 +16,11 @@ MONITOR = "monitor"
 FINISHED = "completed"
 SUBAGENT_ID = "a0000000000000001"
 OTHER_SUBAGENT_ID = "a0000000000000002"
+SPECIAL_SUBAGENT_ID = "a1 .*'#{b},}"
+ASKING_TOGETHER = (SUBAGENT_ID, OTHER_SUBAGENT_ID)
+PANES_ASKING_TOGETHER = 10
+SLOW_OPTION = Path(__file__).resolve().parents[1] / "support" / "slow_option"
+SETTLE_TIMEOUT = 30.0
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,19 @@ class MainWhileSubagentAsks:
     after_subagent_batch: str
 
 
+@dataclass(frozen=True)
+class AskedTogether:
+    not_waiting_after_one_batch: list[str]
+    not_working_after_both_batches: list[str]
+
+
+@dataclass(frozen=True)
+class SpecialId:
+    asked: str
+    during_other_batch: AgentState
+    after_own_batch: str
+
+
 def prompted_agent(server: TmuxServer, name: str) -> tuple[FakeAgent, str]:
     fake = agent.start_in_window(server, name)
     claude_code.start_session(fake)
@@ -108,6 +127,30 @@ def subagent_batch_during(fake: FakeAgent) -> AgentState:
     claude_code.tool_batch(fake, SUBAGENT_ID)
     fake.print_and_wait()
     return fake.state()
+
+
+def asking_together(server: TmuxServer, name: str) -> FakeAgent:
+    fake = agent.start_in_window(server, name)
+    fake.hook("SessionStart", "ready", LABEL)
+    fake.hook("UserPromptSubmit", "working")
+    claude_code.ask_permission_together(fake, *ASKING_TOGETHER)
+    return fake
+
+
+def printed(fake: FakeAgent, lines: int) -> bool:
+    return fake.server.wait_until(lambda: fake.shows(f"line {lines}"), SETTLE_TIMEOUT)
+
+
+def batches_ended(fakes: list[FakeAgent], shift: int, lines: int) -> None:
+    for place, fake in enumerate(fakes):
+        claude_code.tool_batch(fake, ASKING_TOGETHER[(place + shift) % len(ASKING_TOGETHER)])
+        fake.print(lines)
+    for fake in fakes:
+        printed(fake, lines)
+
+
+def panes_without(fakes: list[FakeAgent], option: str) -> list[str]:
+    return [fake.pane for fake in fakes if not fake.option(option)]
 
 
 class TestTurnsEndingWithBackgroundWork:
@@ -422,3 +465,48 @@ class TestMainAgentWhileASubagentAsks:
         self, main_while_asked: MainWhileSubagentAsks
     ) -> None:
         assert_that(main_while_asked.after_subagent_batch).matches(EPOCH)
+
+
+@pytest.mark.server_stubs(SLOW_OPTION)
+@pytest.mark.server_environment(FAKE_SLOW_OPTION=claude_code.ASKERS)
+class TestSubagentsAskingAtTheSameMoment:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def asked_together(cls, server: TmuxServer) -> AskedTogether:
+        fakes = [asking_together(server, f"together-{place}") for place in range(PANES_ASKING_TOGETHER)]
+        batches_ended(fakes, 0, 1)
+        not_waiting = panes_without(fakes, "@agent_waiting")
+        batches_ended(fakes, 1, 2)
+        return AskedTogether(not_waiting, panes_without(fakes, "@agent_working"))
+
+    def test_should_keep_every_pane_waiting_when_one_of_two_subagents_that_asked_at_the_same_moment_ends_its_batch(
+        self, asked_together: AskedTogether
+    ) -> None:
+        assert_that(asked_together.not_waiting_after_one_batch).is_empty()
+
+    def test_should_mark_every_pane_working_when_both_subagents_that_asked_at_the_same_moment_have_ended_their_batches(
+        self, asked_together: AskedTogether
+    ) -> None:
+        assert_that(asked_together.not_working_after_both_batches).is_empty()
+
+
+class TestSubagentWithAnIdOfSpecialCharacters:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def special(cls, server: TmuxServer) -> SpecialId:
+        fake, _ = prompted_agent(server, WINDOW)
+        claude_code.ask_permission(fake, agent_id=SPECIAL_SUBAGENT_ID)
+        asked = fake.option("@agent_waiting")
+        during_other_batch = subagent_batch_during(fake)
+        claude_code.tool_batch(fake, SPECIAL_SUBAGENT_ID)
+        return SpecialId(asked, during_other_batch, fake.wait_for_option("@agent_working"))
+
+    def test_should_keep_the_waiting_time_when_another_subagent_ends_its_batch_while_one_with_a_special_id_asks(
+        self, special: SpecialId
+    ) -> None:
+        assert_that(special.during_other_batch.waiting).is_equal_to(special.asked)
+
+    def test_should_mark_the_pane_working_when_the_subagent_with_a_special_id_ends_its_batch(
+        self, special: SpecialId
+    ) -> None:
+        assert_that(special.after_own_batch).matches(EPOCH)
