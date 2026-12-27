@@ -126,7 +126,10 @@ clip)
 $(tmux display-message -p -t "$3" '#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}	#{pane_current_path}')
 EOF
     text=$(cat)
-    [ -n "$text" ] || exit 0
+    [ -n "$text" ] || {
+        say "$client" "Nothing to clip"
+        exit 0
+    }
     today || {
         say "$client" "Could not create $(shortened "$note")"
         exit 0
