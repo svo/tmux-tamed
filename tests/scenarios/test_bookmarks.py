@@ -31,6 +31,9 @@ IN_NO_MODE = "0"
 DASHED_SESSION = "-dash"
 LATER_STAMP = "1700000100"
 ROOT_TABLE = "root"
+MOUSE_ON = "set -g mouse on"
+TREE_MODE = "tree-mode"
+CLICK_TIMEOUT = 3.0
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -147,6 +150,41 @@ class TestNumberTypedTogetherWithTheBookmarksMenuKey:
         self, chosen: ChosenAhead
     ) -> None:
         assert_that(chosen.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class Clicked:
+    menu: str
+    bookmark: str
+    pane_mode: str
+
+
+@pytest.mark.server_settings(MOUSE_ON)
+class TestClickOnARowOfTheBookmarksMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clicked(cls, server: TmuxServer, screen: Screen) -> Clicked:
+        pane = screen.shown_pane
+        press(screen, MENU_KEY)
+        screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        server.wait_until(lambda: client_format(server, screen, "#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+        screen.click(BOOKMARK_THIS_PANE)
+        menu = screen.wait_for_text_gone(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        server.wait_until(lambda: bookmark_of(server, pane) != "", CLICK_TIMEOUT)
+        return Clicked(menu, bookmark_of(server, pane), server.display("#{pane_mode}", pane))
+
+    def test_should_close_the_bookmarks_menu_when_a_row_of_it_is_clicked(self, clicked: Clicked) -> None:
+        assert_that(clicked.menu).does_not_contain(BOOKMARK_THIS_PANE)
+
+    def test_should_leave_the_pane_without_a_bookmark_when_the_bookmark_row_of_the_bookmarks_menu_is_clicked(
+        self, clicked: Clicked
+    ) -> None:
+        assert_that(clicked.bookmark).is_empty()
+
+    def test_should_leave_the_window_tree_open_when_a_row_of_the_bookmarks_menu_is_clicked(
+        self, clicked: Clicked
+    ) -> None:
+        assert_that(clicked.pane_mode).is_equal_to(TREE_MODE)
 
 
 @dataclass(frozen=True)

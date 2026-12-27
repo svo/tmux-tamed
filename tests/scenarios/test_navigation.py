@@ -78,6 +78,7 @@ COPY_MODE = "copy-mode"
 VIEW_MODE = "view-mode"
 NO_MODE = ""
 ROOT_TABLE = "root"
+MOUSE_ON = "set -g mouse on"
 ZOOMED = "1"
 UNZOOMED = "0"
 COPIED_TEXT = "copied"
@@ -1188,6 +1189,47 @@ class TestMenuKeyTypedTogetherWithTheSessionsMenuKey:
         self, selected: str
     ) -> None:
         assert_that(selected).is_equal_to(AGENT_SESSIONS[0])
+
+
+@dataclass(frozen=True)
+class ClickedRow:
+    screen: str
+    session: str
+    mode: str
+
+
+def click_the_row_of(server: TmuxServer, screen: Screen, session: str) -> ClickedRow:
+    shell = screen.shown_pane
+    screen.send(PREFIX, MENU_KEY)
+    screen.wait_for_text(CLOSE)
+    server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE)
+    screen.click(f"{MENU_BORDER} {session}")
+    closed = screen.wait_for_text_gone(CLOSE)
+    server.wait_until(lambda: shown_to(server, screen, "#{session_name}") != tmux.SESSION, LEAVE_TIMEOUT)
+    return ClickedRow(closed, shown_to(server, screen, "#{session_name}"), mode_of(server, shell))
+
+
+@pytest.mark.server_settings(MOUSE_ON)
+class TestClickOnARowOfTheSessionsMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clicked(cls, server: TmuxServer, screen: Screen) -> ClickedRow:
+        shell = screen.shown_pane
+        waiting = AGENT_SESSIONS[0]
+        waiting_in_session(server, waiting, TITLES[waiting])
+        screen.show(shell)
+        return click_the_row_of(server, screen, waiting)
+
+    def test_should_close_the_sessions_menu_when_a_row_of_it_is_clicked(self, clicked: ClickedRow) -> None:
+        assert_that(clicked.screen).does_not_contain(CLOSE)
+
+    def test_should_stay_in_the_session_when_a_row_of_the_sessions_menu_is_clicked(self, clicked: ClickedRow) -> None:
+        assert_that(clicked.session).is_equal_to(tmux.SESSION)
+
+    def test_should_leave_the_session_tree_open_when_a_row_of_the_sessions_menu_is_clicked(
+        self, clicked: ClickedRow
+    ) -> None:
+        assert_that(clicked.mode).is_equal_to(TREE_MODE)
 
 
 class TestSessionsMenuWithASessionNameEndingInASemicolon:
