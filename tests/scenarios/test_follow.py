@@ -118,6 +118,21 @@ BRACKETED_SEARCH = "https://example.com/search?q=[[1,2]]"
 MARKDOWN_SHAPED = "[the site](https://example.com)"
 SPACED_NOTE = "Projects/Plan.md"
 SPACED_MISSING = "see [[ Gone ]] here"
+BRACKETED_NAME = "[id].tsx"
+BRACKETED_FOLDER_FILE = "[id]/page.tsx"
+ROUND_BRACKETED_FOLDER = "(group)"
+ROUND_BRACKETED_FOLDER_FILE = f"{ROUND_BRACKETED_FOLDER}/layout.tsx"
+SLUG_NAME = "[slug].tsx"
+GUIDE = "docs/guide.md"
+ADDRESS_FOLDER = "www.example.com"
+COLON_NAME = "notes:42"
+COLON_STEM = "notes"
+DIGITS_NAME = "12"
+HASH_LINE_NAME = "42"
+MISSING_AT_A_LINE = "nothing/here.txt:12"
+SEMICOLON_NAME = "semi;"
+DOTS_LINE = "wait ... then"
+ROOT_QUESTION = "rev-parse --show-toplevel"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -220,10 +235,14 @@ def behind_a_picture() -> bytes:
     return held.getvalue()
 
 
-def opened_by_link(server: TmuxServer, screen: Screen, target: Path | str) -> list[str]:
-    already = len(server.opened())
+def follow_link(server: TmuxServer, screen: Screen, target: Path | str) -> None:
     link = shlex.join([str(plugin.tool_path("follow")), "link", screen.client, screen.shown_pane, str(target)])
     server.run("run-shell", link, check=False)
+
+
+def opened_by_link(server: TmuxServer, screen: Screen, target: Path | str) -> list[str]:
+    already = len(server.opened())
+    follow_link(server, screen, target)
     return server.opened()[already:]
 
 
@@ -494,9 +513,11 @@ class TestFollowALinkWithoutAnOpener:
         assert_that(shown).contains(NO_OPENER)
 
 
-def follow_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> None:
+def follow_from_the_cursor(
+    server: TmuxServer, screen: Screen, line: str, shown: str, folder: Path | None = None
+) -> None:
     pane = screen.shown_pane
-    show_line(server, pane, server.work, line)
+    show_line(server, pane, folder or server.work, line)
     put_cursor_on(server, pane, shown)
     screen.send(FOLLOW_KEY)
 
@@ -508,18 +529,50 @@ def opened_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown:
     return server.opened()[already:]
 
 
-def said_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str, message: str) -> str:
-    follow_from_the_cursor(server, screen, line, shown)
+def said_from_the_cursor(
+    server: TmuxServer, screen: Screen, line: str, shown: str, message: str, folder: Path | None = None
+) -> str:
+    follow_from_the_cursor(server, screen, line, shown, folder)
     return screen.wait_for_text(message, WAIT_TIMEOUT)
 
 
-def edited_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> list[str]:
-    already = len(server.edited())
-    follow_from_the_cursor(server, screen, line, shown)
+def resolved_arguments(arguments: list[str]) -> list[str]:
+    return [part if part.startswith("+") else resolved(part) for part in arguments]
+
+
+def edited_since(server: TmuxServer, already: int) -> list[str]:
     server.wait_until(lambda: len(server.edited()) > already, WAIT_TIMEOUT)
     server.wait_until(lambda: floating_panes(server) == [], WAIT_TIMEOUT)
     edits = server.edited()[already:]
-    return [part if part.startswith("+") else resolved(part) for part in edits[0][1:]] if edits else []
+    return resolved_arguments(edits[0][1:]) if edits else []
+
+
+def edited_from_the_cursor(
+    server: TmuxServer, screen: Screen, line: str, shown: str, folder: Path | None = None
+) -> list[str]:
+    already = len(server.edited())
+    follow_from_the_cursor(server, screen, line, shown, folder)
+    return edited_since(server, already)
+
+
+def edited_from_a_hyperlink(server: TmuxServer, screen: Screen, target: str) -> list[str]:
+    already = len(server.edited())
+    pane = screen.shown_pane
+    show_hyperlink(server, pane, server.work, target)
+    server.tmux("copy-mode", "-t", pane)
+    put_cursor_on(server, pane, LINKED)
+    screen.send(FOLLOW_KEY)
+    return edited_since(server, already)
+
+
+def edited_by_link(server: TmuxServer, screen: Screen, target: str) -> list[str]:
+    already = len(server.edited())
+    follow_link(server, screen, target)
+    return edited_since(server, already)
+
+
+def edited_by_selecting(server: TmuxServer, screen: Screen, text: str) -> list[str]:
+    return resolved_arguments(edited_by_following(server, screen, text))
 
 
 @dataclass(frozen=True)
@@ -1470,6 +1523,280 @@ class TestFollowAFolderNamedWithStyleMarkup:
 
 
 @dataclass(frozen=True)
+class InBrackets:
+    work: str
+    named: list[str]
+    in_a_folder: list[str]
+    in_a_round_bracketed_folder: list[str]
+    at_a_line: list[str]
+    selected: list[str]
+    wrapped: list[str]
+    missing: str
+    address: list[str]
+    windows: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAFileNamedInBrackets:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def in_brackets(cls, server: TmuxServer, screen: Screen) -> InBrackets:
+        for name in (BRACKETED_NAME, BRACKETED_FOLDER_FILE, ROUND_BRACKETED_FOLDER_FILE, SLUG_NAME, GUIDE):
+            written(server.work, name)
+        (server.work / ADDRESS_FOLDER).mkdir()
+        named = edited_from_the_cursor(server, screen, f"see {BRACKETED_NAME} here", "[id]")
+        in_a_folder = edited_from_the_cursor(server, screen, f"see {BRACKETED_FOLDER_FILE} here", "[id]")
+        in_a_round_bracketed_folder = edited_from_the_cursor(
+            server, screen, f"see {ROUND_BRACKETED_FOLDER_FILE} here", ROUND_BRACKETED_FOLDER
+        )
+        at_a_line = edited_from_the_cursor(server, screen, f"see {BRACKETED_FOLDER_FILE}:{FILE_LINE} here", "page")
+        selected = edited_by_selecting(server, screen, f"{SLUG_NAME}\n")
+        wrapped = edited_from_the_cursor(server, screen, f"see ({GUIDE}). here", "docs")
+        missing = said_from_the_cursor(server, screen, "see [gone].tsx here", "gone", f"{NOTHING_AT} gone].tsx")
+        address = opened_from_the_cursor(server, screen, f"see {ADDRESS_FOLDER} here", "www")
+        follow_selection(server, screen, ROUND_BRACKETED_FOLDER)
+        server.wait_until(lambda: len(window_paths(server)) == 2, WAIT_TIMEOUT)
+        return InBrackets(
+            resolved(str(server.work)),
+            named,
+            in_a_folder,
+            in_a_round_bracketed_folder,
+            at_a_line,
+            selected,
+            wrapped,
+            missing,
+            address,
+            window_paths(server),
+        )
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_name_that_starts_with_a_bracket(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.named).is_equal_to([f"{in_brackets.work}/{BRACKETED_NAME}"])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_through_a_folder_named_in_square_brackets(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.in_a_folder).is_equal_to([f"{in_brackets.work}/{BRACKETED_FOLDER_FILE}"])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_path_through_a_folder_named_in_round_brackets(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.in_a_round_bracketed_folder).is_equal_to(
+            [f"{in_brackets.work}/{ROUND_BRACKETED_FOLDER_FILE}"]
+        )
+
+    def test_should_open_the_file_at_its_line_when_follow_cursor_is_on_a_path_in_brackets_with_a_line_after_it(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.at_a_line).is_equal_to([f"+{FILE_LINE}", f"{in_brackets.work}/{BRACKETED_FOLDER_FILE}"])
+
+    def test_should_open_the_file_when_follow_selection_is_on_a_name_that_starts_with_a_bracket(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.selected).is_equal_to([f"{in_brackets.work}/{SLUG_NAME}"])
+
+    def test_should_leave_out_the_brackets_and_the_full_stop_when_follow_cursor_is_on_a_path_inside_them(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.wrapped).is_equal_to([f"{in_brackets.work}/{GUIDE}"])
+
+    def test_should_take_off_the_first_bracket_when_follow_cursor_is_on_a_name_in_brackets_that_names_nothing(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.missing).contains(f"{NOTHING_AT} gone].tsx")
+
+    def test_should_open_the_address_when_follow_cursor_is_on_a_name_like_an_address_that_a_folder_has(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.address).is_equal_to([f"https://{ADDRESS_FOLDER}"])
+
+    def test_should_open_a_window_in_the_folder_when_follow_selection_names_a_folder_in_round_brackets(
+        self, in_brackets: InBrackets
+    ) -> None:
+        assert_that(in_brackets.windows).contains(f"{in_brackets.work}/{ROUND_BRACKETED_FOLDER}")
+
+
+@dataclass(frozen=True)
+class FromTheTop:
+    top: str
+    named: list[str]
+    asked_for_a_missing_name: int
+    asked_for_a_name_in_the_folder: int
+
+
+def roots_asked(trace: Path) -> int:
+    return trace.read_text(encoding="utf-8").count(ROOT_QUESTION) if trace.exists() else 0
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowANameInBracketsFromTheTopOfItsRepository:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def from_the_top(cls, server: TmuxServer, screen: Screen) -> FromTheTop:
+        top = server.work / PROJECT
+        inside = top / "src"
+        written(top, BRACKETED_FOLDER_FILE)
+        written(inside, GUIDE)
+        git_run(top, "init", "-q")
+        trace = server.work / "git.trace"
+        server.tmux("set-environment", "-g", "GIT_TRACE", str(trace))
+        named = edited_from_the_cursor(server, screen, f"see {BRACKETED_FOLDER_FILE} here", "[id]", inside)
+        already = roots_asked(trace)
+        said_from_the_cursor(
+            server, screen, "see ((missing.txt)), here", "missing", f"{NOTHING_AT} missing.txt", inside
+        )
+        asked_for_a_missing_name = roots_asked(trace) - already
+        already = roots_asked(trace)
+        edited_from_the_cursor(server, screen, f"see {GUIDE} here", "docs", inside)
+        return FromTheTop(resolved(str(top)), named, asked_for_a_missing_name, roots_asked(trace) - already)
+
+    def test_should_open_the_file_at_the_top_when_follow_cursor_is_on_a_path_through_a_folder_named_in_brackets(
+        self, from_the_top: FromTheTop
+    ) -> None:
+        assert_that(from_the_top.named).is_equal_to([f"{from_the_top.top}/{BRACKETED_FOLDER_FILE}"])
+
+    def test_should_ask_git_for_the_top_once_when_follow_cursor_takes_brackets_off_a_name_that_names_nothing(
+        self, from_the_top: FromTheTop
+    ) -> None:
+        assert_that(from_the_top.asked_for_a_missing_name).is_equal_to(1)
+
+    def test_should_not_ask_git_for_the_top_when_follow_cursor_is_on_a_path_in_the_folder_of_the_pane(
+        self, from_the_top: FromTheTop
+    ) -> None:
+        assert_that(from_the_top.asked_for_a_name_in_the_folder).is_equal_to(0)
+
+
+@dataclass(frozen=True)
+class ColonAndDigits:
+    named: str
+    stem: str
+    work: str
+    from_the_cursor: list[str]
+    selected: list[str]
+    behind_a_hyperlink: list[str]
+    file_link: list[str]
+    with_a_column: list[str]
+    at_another_line: list[str]
+    digits: list[str]
+    after_a_hash: list[str]
+    missing: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAFileNamedWithAColonAndDigits:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def colon_and_digits(cls, server: TmuxServer, screen: Screen) -> ColonAndDigits:
+        named = written(server.work, COLON_NAME)
+        for name in (COLON_STEM, DIGITS_NAME, HASH_LINE_NAME):
+            written(server.work, name)
+        return ColonAndDigits(
+            named=resolved(str(named)),
+            stem=resolved(str(server.work / COLON_STEM)),
+            work=resolved(str(server.work)),
+            from_the_cursor=edited_from_the_cursor(server, screen, f"see {COLON_NAME} here", COLON_STEM),
+            selected=edited_by_selecting(server, screen, COLON_NAME),
+            behind_a_hyperlink=edited_from_a_hyperlink(server, screen, COLON_NAME),
+            file_link=edited_by_link(server, screen, f"file://{named}"),
+            with_a_column=edited_by_selecting(server, screen, f"{COLON_NAME}:7"),
+            at_another_line=edited_by_selecting(server, screen, f"{COLON_STEM}:9"),
+            digits=edited_by_selecting(server, screen, f"{DIGITS_NAME}:34:5"),
+            after_a_hash=edited_by_selecting(server, screen, f"{HASH_LINE_NAME}#L7"),
+            missing=shown_after_following(server, screen, MISSING_AT_A_LINE, MISSING_AT_A_LINE),
+        )
+
+    def test_should_open_the_file_without_a_line_when_follow_selection_names_a_file_ending_in_a_colon_and_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.selected).is_equal_to([colon_and_digits.named])
+
+    def test_should_open_the_file_without_a_line_when_follow_cursor_is_on_a_file_ending_in_a_colon_and_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.from_the_cursor).is_equal_to([colon_and_digits.named])
+
+    def test_should_open_the_file_without_a_line_when_follow_cursor_is_on_a_hyperlink_to_a_file_ending_in_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.behind_a_hyperlink).is_equal_to([colon_and_digits.named])
+
+    def test_should_open_the_file_without_a_line_when_follow_link_names_a_file_link_ending_in_a_colon_and_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.file_link).is_equal_to([colon_and_digits.named])
+
+    def test_should_open_the_file_at_the_line_when_follow_selection_names_it_with_a_line_after_its_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.with_a_column).is_equal_to(["+7", colon_and_digits.named])
+
+    def test_should_open_the_shorter_name_at_the_line_when_follow_selection_names_no_file_with_those_digits(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.at_another_line).is_equal_to(["+9", colon_and_digits.stem])
+
+    def test_should_open_the_file_at_the_first_number_when_follow_selection_names_digits_a_line_and_a_column(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.digits).is_equal_to(["+34", f"{colon_and_digits.work}/{DIGITS_NAME}"])
+
+    def test_should_open_the_file_at_the_line_when_follow_selection_names_digits_with_a_line_after_a_hash(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.after_a_hash).is_equal_to(["+7", f"{colon_and_digits.work}/{HASH_LINE_NAME}"])
+
+    def test_should_name_the_text_as_written_when_follow_selection_names_no_file_at_a_line(
+        self, colon_and_digits: ColonAndDigits
+    ) -> None:
+        assert_that(colon_and_digits.missing).contains(f"{NOTHING_AT} {MISSING_AT_A_LINE}")
+
+
+@dataclass(frozen=True)
+class Semicolon:
+    named: str
+    from_the_cursor: list[str]
+    selected: list[str]
+    quoted: list[str]
+    missing: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAFileNamedWithASemicolonAtItsEnd:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def semicolon(cls, server: TmuxServer, screen: Screen) -> Semicolon:
+        named = written(server.work, SEMICOLON_NAME)
+        return Semicolon(
+            named=resolved(str(named)),
+            from_the_cursor=edited_from_the_cursor(server, screen, f"see {SEMICOLON_NAME} here", "semi"),
+            selected=edited_by_selecting(server, screen, SEMICOLON_NAME),
+            quoted=edited_by_selecting(server, screen, f"'{SEMICOLON_NAME}'"),
+            missing=shown_after_following(server, screen, "gone;", "gone"),
+        )
+
+    def test_should_open_the_file_when_follow_selection_names_a_file_ending_in_a_semicolon(
+        self, semicolon: Semicolon
+    ) -> None:
+        assert_that(semicolon.selected).is_equal_to([semicolon.named])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_a_file_ending_in_a_semicolon(
+        self, semicolon: Semicolon
+    ) -> None:
+        assert_that(semicolon.from_the_cursor).is_equal_to([semicolon.named])
+
+    def test_should_stop_at_the_name_of_the_file_when_follow_selection_names_it_in_quotes(
+        self, semicolon: Semicolon
+    ) -> None:
+        assert_that(semicolon.quoted).is_equal_to([semicolon.named])
+
+    def test_should_take_off_the_semicolon_when_follow_selection_names_no_file_ending_in_one(
+        self, semicolon: Semicolon
+    ) -> None:
+        assert_that(semicolon.missing).contains(f"{NOTHING_AT} gone")
+
+
+@dataclass(frozen=True)
 class Withheld:
     file: str
     opened: list[str]
@@ -1665,6 +1992,73 @@ class TestFollowNothing:
 
     def test_should_say_there_is_nothing_to_follow_when_follow_cursor_is_on_a_blank(self, shown: str) -> None:
         assert_that(shown).contains(NOTHING)
+
+
+def times_said(server: TmuxServer, message: str) -> int:
+    return server.tmux("show-messages").count(message)
+
+
+def said_again(server: TmuxServer, message: str, already: int) -> bool:
+    return server.wait_until(lambda: times_said(server, message) > already, WAIT_TIMEOUT)
+
+
+def nothing_to_follow_in_selecting(server: TmuxServer, screen: Screen, text: str) -> bool:
+    already = times_said(server, NOTHING)
+    follow_selection(server, screen, text)
+    return said_again(server, NOTHING, already)
+
+
+@dataclass(frozen=True)
+class PunctuationAlone:
+    on_the_dots: bool
+    two_dots: bool
+    one_dot: bool
+    punctuation: bool
+    parent: str
+    windows: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowPunctuationAlone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def alone(cls, server: TmuxServer, screen: Screen) -> PunctuationAlone:
+        already = times_said(server, NOTHING)
+        follow_from_the_cursor(server, screen, DOTS_LINE, "...")
+        on_the_dots = said_again(server, NOTHING, already)
+        two_dots = nothing_to_follow_in_selecting(server, screen, "..")
+        one_dot = nothing_to_follow_in_selecting(server, screen, ".")
+        punctuation = nothing_to_follow_in_selecting(server, screen, ".,;:!?")
+        follow_link(server, screen, "..")
+        server.wait_until(lambda: len(window_paths(server)) == 2, WAIT_TIMEOUT)
+        return PunctuationAlone(
+            on_the_dots, two_dots, one_dot, punctuation, resolved(str(server.work.parent)), window_paths(server)
+        )
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_cursor_is_on_dots_between_words(
+        self, alone: PunctuationAlone
+    ) -> None:
+        assert_that(alone.on_the_dots).is_true()
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_selection_is_two_dots(
+        self, alone: PunctuationAlone
+    ) -> None:
+        assert_that(alone.two_dots).is_true()
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_selection_is_one_dot(
+        self, alone: PunctuationAlone
+    ) -> None:
+        assert_that(alone.one_dot).is_true()
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_selection_is_only_punctuation(
+        self, alone: PunctuationAlone
+    ) -> None:
+        assert_that(alone.punctuation).is_true()
+
+    def test_should_open_a_window_in_the_folder_above_when_follow_link_names_two_dots(
+        self, alone: PunctuationAlone
+    ) -> None:
+        assert_that(alone.windows).contains(alone.parent)
 
 
 def shown_after_following(server: TmuxServer, screen: Screen, text: str, shown: str) -> str:
