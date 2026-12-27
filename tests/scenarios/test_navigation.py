@@ -43,6 +43,12 @@ WEB_TITLE = "Build"
 STAGING_SESSION = "customer-portal-staging"
 WIDE_SESSION = "a-session-whose-name-is-wider-than-the-client-" * 3
 WIDE_PREFIX_LENGTH = 20
+WIDE_CHARACTER_SESSION = "\u8a9e" * 26
+WIDER_CHARACTER_SESSION = "\u5b57" * 40
+ACCENTED_SESSION = "\u00e9" * 32
+ACCENTED_TITLE = "Fix"
+STYLE_MARKUP = "#[fg=red]"
+STYLED_SESSION = STYLE_MARKUP * 9
 ELLIPSIS = "…"
 MORE = ">"
 ATTACHED = "(attached)"
@@ -1338,6 +1344,36 @@ class TestSessionsMenuOnATinyClient:
 
     def test_should_open_the_sessions_menu_when_a_name_cannot_be_shortened_to_fit(self, menu: NarrowMenu) -> None:
         assert_that(menu.names).contains(CLOSE)
+
+
+class TestSessionsMenuWithWideCharacterNames:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        waiting_in_session(server, ACCENTED_SESSION, ACCENTED_TITLE)
+        server.tmux("new-session", "-d", "-s", WIDE_CHARACTER_SESSION)
+        server.tmux("new-session", "-d", "-s", WIDER_CHARACTER_SESSION)
+        server.tmux("new-session", "-d", "-s", STYLED_SESSION)
+        return narrow_menu(server, screen, shell, NARROW_WIDTH)
+
+    def test_should_keep_the_whole_name_when_a_name_of_wide_characters_fits_the_client(self, menu: NarrowMenu) -> None:
+        assert_that(row_starting(menu.rows, WIDE_CHARACTER_SESSION[0])).starts_with(WIDE_CHARACTER_SESSION)
+
+    def test_should_show_the_waiting_state_when_a_name_of_accented_letters_fits_the_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(ACCENTED_SESSION, "")).matches(r"^\(waiting \d+m\)")
+
+    def test_should_cut_the_end_of_a_name_of_wide_characters_when_it_is_wider_than_the_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(row_starting(menu.rows, WIDER_CHARACTER_SESSION[0])).ends_with(ELLIPSIS)
+
+    def test_should_cut_the_end_of_a_name_holding_style_markup_when_it_is_wider_than_the_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(row_starting(menu.rows, STYLE_MARKUP)).ends_with(ELLIPSIS)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
