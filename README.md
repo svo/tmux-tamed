@@ -150,7 +150,7 @@ set -g @tamed_trees off
 | `@tamed_notes_daily_key` | `N` | Prefix key for today's note; empty binds no key |
 | `@tamed_notes_find_key` | `J` | Prefix key for the notes finder; empty binds no key |
 | `@tamed_notes_clip_key` | `C` | Key in copy mode with vi keys that clips the selection, or the cursor's line, to today's note; empty binds no key |
-| `@tamed_notes_dir` | `~/Notes` | The folder of the notes; it may start with `~/` |
+| `@tamed_notes_dir` | `~/Notes` | The folder of the notes, one for every session: a path that does not start with `/` is taken from the home folder, with or without `~/` in front, so `Vault` and `~/Vault` are the same folder whatever folder a session started in. Empty is `~/Notes` |
 | `@tamed_notes_history` | `on` | `on` gives a notes folder that tamed creates a git repository and commits every note written through tamed to a repository marked for it; `off` creates no repository and commits nothing |
 | `@tamed_project_skip` | empty | Folders, separated by `:`, that the notes finder leaves out of the projects wherever they are, such as `vendor:third_party` |
 | `@tamed_follow` | `on` | `off` loads no link following |

@@ -24,6 +24,8 @@ WAIT_TIMEOUT = 10.0
 VI_KEYS = "set -g mode-keys vi"
 LONG_MESSAGES = "set -g display-time 10000"
 NOTES_DIR = "@tamed_notes_dir"
+RELATIVE_NOTES = "Vault"
+PROJECT = "project"
 LINK_OPTION = "#{@tamed_follow_link}"
 IN_MODE = "#{pane_in_mode}"
 URL = "https://example.com/page"
@@ -420,6 +422,45 @@ class TestFollowAWikilink:
 
     def test_should_commit_the_new_note_when_follow_cursor_has_opened_a_wikilink(self, wikilink: Wikilink) -> None:
         assert_that(wikilink.commits).is_equal_to([f"Add {WIKILINK_NOTE}.md"])
+
+
+@dataclass(frozen=True)
+class RelativeWikilink:
+    edit: list[str]
+    note: str
+    in_the_project: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAWikilinkInARelativeNotesFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def relative_wikilink(cls, server: TmuxServer, screen: Screen) -> RelativeWikilink:
+        server.tmux("set-option", "-g", NOTES_DIR, RELATIVE_NOTES)
+        project = server.work / PROJECT
+        project.mkdir()
+        server.tmux("new-session", "-d", "-s", PROJECT, "-c", str(project))
+        screen.show(PROJECT)
+        pane = screen.shown_pane
+        show_line(server, pane, project, f"see [[{WIKILINK_NOTE}]] today")
+        put_cursor_on(server, pane, WIKILINK_NOTE)
+        screen.send(FOLLOW_KEY)
+        edit = first_edit(server)
+        return RelativeWikilink(
+            edit[1:],
+            str(server.home / RELATIVE_NOTES / f"{WIKILINK_NOTE}.md"),
+            sorted(path.name for path in project.iterdir()),
+        )
+
+    def test_should_open_the_wikilinks_note_below_the_home_folder_when_tamed_notes_dir_is_relative(
+        self, relative_wikilink: RelativeWikilink
+    ) -> None:
+        assert_that(relative_wikilink.edit).is_equal_to([relative_wikilink.note])
+
+    def test_should_make_nothing_in_the_session_folder_when_a_wikilink_is_followed_and_tamed_notes_dir_is_relative(
+        self, relative_wikilink: RelativeWikilink
+    ) -> None:
+        assert_that(relative_wikilink.in_the_project).is_empty()
 
 
 @dataclass(frozen=True)
