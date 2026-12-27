@@ -57,6 +57,16 @@ listing() {
     cat "$listed"
 }
 
+switch_to() {
+    left=$(picker_pane "$client")
+    set -- switch-client -c "$client" -t "$1"
+    if [ -n "$left" ]; then
+        close_pickers "$left" "$@"
+    else
+        tmux "$@"
+    fi
+}
+
 create() {
     name=$(printf '%s\n' "$1" | sed -e 's/[.:#]/_/g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 0
@@ -69,7 +79,7 @@ create() {
         $2 == typed || $2 == listed { print $1; exit }
     ')
     [ -n "$target" ] || target=$(tmux new-session -d -P -F '#{session_id}' -s "$(format_value "$name")" -c "$(format_value "$2")") || return 0
-    tmux switch-client -c "$client" -t "$target"
+    switch_to "$target"
 }
 
 matching() {
@@ -114,7 +124,7 @@ choose)
     name=${rest#*"$tab"}
     case $choice in
     '') ;;
-    s"$tab"*) tmux switch-client -c "$client" -t "$target" ;;
+    s"$tab"*) switch_to "$target" ;;
     d"$tab"*) create "$name" "$target" ;;
     *) [ "$kind" != "$choice" ] || create "$choice" "$here" ;;
     esac

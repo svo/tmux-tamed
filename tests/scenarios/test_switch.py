@@ -68,6 +68,20 @@ IN_THE_TAB_ROOT = "inside"
 AFTER_THE_TAB_ROOT = "root-inside"
 EMOJI_PROJECT = "emoji\U0001f469\u200d\U0001f4bb"
 EMOJI_ROW_START = "+ emoji"
+SLEEPING = "sleep 600"
+SESSION_TREE_KEY = "s"
+WINDOW_TREE_KEY = "w"
+PICKERS_UNDER_THE_TREE = ("D", "=", "C", SESSION_TREE_KEY)
+COPIED_TEXT = "copied"
+TREE_MODE = "tree-mode"
+COPY_MODE = "copy-mode"
+NO_MODE = ""
+ZOOMED = "1"
+UNZOOMED = "0"
+TREE_TIMEOUT = 5.0
+TREE_PROJECT = "theta"
+CLOSING_SESSION = "fading"
+YONDER_SESSION = "yonder"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -123,6 +137,32 @@ def key_table(server: TmuxServer, screen: Screen) -> str:
 def last_popup_row(capture: str) -> str:
     rows = [row.split(POPUP_BORDER)[1] for row in capture.splitlines() if POPUP_BORDER in row]
     return rows[-1].strip() if rows else ""
+
+
+def mode_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{pane_mode}", pane)
+
+
+def zoom_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{window_zoomed_flag}", pane)
+
+
+def split_window(server: TmuxServer) -> str:
+    left = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", SLEEPING)
+    server.tmux("split-window", "-d", "-h", "-t", left, SLEEPING)
+    return left
+
+
+def open_picker(server: TmuxServer, screen: Screen, pane: str, key: str) -> None:
+    before = mode_of(server, pane)
+    press(screen, key)
+    server.wait_until(lambda: mode_of(server, pane) != before, TREE_TIMEOUT)
+
+
+def open_tree(server: TmuxServer, screen: Screen, pane: str, keys: tuple[str, ...]) -> None:
+    screen.show(pane)
+    for key in keys:
+        open_picker(server, screen, pane, key)
 
 
 @dataclass(frozen=True)
@@ -630,6 +670,207 @@ class TestSwitchDropsKeysSentWithTheKeyWhenItSwitches:
         self, dropped: DroppedOnASwitch
     ) -> None:
         assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class Departure:
+    shown: str
+    mode: str
+    zoomed: str
+
+
+@dataclass(frozen=True)
+class TreeDepartures:
+    to_a_session: Departure
+    to_a_project: Departure
+    as_typed: Departure
+    over_copy_mode: Departure
+    over_pickers: Departure
+    over_a_zoom: Departure
+    escaped: Departure
+    to_a_closed_session: Departure
+
+
+def departure(server: TmuxServer, screen: Screen, left: str) -> Departure:
+    return Departure(client_value(server, screen, "#{session_name}"), mode_of(server, left), zoom_of(server, left))
+
+
+def picked_over_a_tree(
+    server: TmuxServer, screen: Screen, left: str, name: str, keys: tuple[str, ...] = (SESSION_TREE_KEY,)
+) -> Departure:
+    open_tree(server, screen, left, keys)
+    opened(screen)
+    screen.send(name)
+    screen.wait_for_text(ONE_MATCH, WAIT_TIMEOUT)
+    screen.send("Enter")
+    switched_to(server, screen, name)
+    return departure(server, screen, left)
+
+
+def typed_over_a_tree(server: TmuxServer, screen: Screen, left: str) -> Departure:
+    open_tree(server, screen, left, (WINDOW_TREE_KEY,))
+    opened(screen)
+    screen.send(TYPED_NAME)
+    screen.wait_for_text(f"{PROMPT} {TYPED_NAME}", WAIT_TIMEOUT)
+    screen.send("M-Enter")
+    switched_to(server, screen, TYPED_NAME)
+    return departure(server, screen, left)
+
+
+def escaped_over_a_tree(server: TmuxServer, screen: Screen, left: str) -> Departure:
+    open_tree(server, screen, left, (SESSION_TREE_KEY,))
+    opened(screen)
+    closed(screen)
+    return departure(server, screen, left)
+
+
+def picked_closed_session_over_a_tree(server: TmuxServer, screen: Screen, left: str) -> Departure:
+    open_tree(server, screen, left, (SESSION_TREE_KEY,))
+    opened(screen)
+    screen.send(CLOSING_SESSION)
+    screen.wait_for_text(ONE_MATCH, WAIT_TIMEOUT)
+    server.tmux("kill-session", "-t", CLOSING_SESSION)
+    screen.send("Enter")
+    screen.wait_for_text_gone(TITLE, WAIT_TIMEOUT)
+    return departure(server, screen, left)
+
+
+class TestSwitchFromAnOpenTree:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def departures(cls, server: TmuxServer, screen: Screen) -> TreeDepartures:
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        server.tmux("new-session", "-d", "-s", CLOSING_SESSION)
+        projects = server.work / PROJECTS
+        make_project(projects / TREE_PROJECT)
+        server.tmux("set-option", "-g", "@tamed_project_roots", str(projects))
+        server.tmux("set-buffer", COPIED_TEXT)
+        in_copy_mode = split_window(server)
+        server.tmux("copy-mode", "-t", in_copy_mode)
+        zoomed = split_window(server)
+        server.tmux("resize-pane", "-Z", "-t", zoomed)
+        return TreeDepartures(
+            picked_over_a_tree(server, screen, split_window(server), OTHER_SESSION),
+            picked_over_a_tree(server, screen, split_window(server), TREE_PROJECT),
+            typed_over_a_tree(server, screen, split_window(server)),
+            picked_over_a_tree(server, screen, in_copy_mode, OTHER_SESSION),
+            picked_over_a_tree(server, screen, split_window(server), OTHER_SESSION, PICKERS_UNDER_THE_TREE),
+            picked_over_a_tree(server, screen, zoomed, OTHER_SESSION),
+            escaped_over_a_tree(server, screen, split_window(server)),
+            picked_closed_session_over_a_tree(server, screen, split_window(server)),
+        )
+
+    def test_should_close_the_tree_in_the_pane_left_when_switch_choose_switches_to_a_session(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_session.mode).is_equal_to(NO_MODE)
+
+    def test_should_remove_the_zoom_the_tree_added_when_switch_choose_switches_to_a_session(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_session.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_show_the_chosen_session_when_switch_choose_is_opened_over_a_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_session.shown).is_equal_to(OTHER_SESSION)
+
+    def test_should_close_the_tree_in_the_pane_left_when_switch_choose_creates_a_session_for_a_project(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_project.mode).is_equal_to(NO_MODE)
+
+    def test_should_close_the_window_tree_in_the_pane_left_when_switch_choose_creates_a_session_as_typed(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.as_typed.mode).is_equal_to(NO_MODE)
+
+    def test_should_leave_the_pane_left_in_copy_mode_when_switch_choose_closes_a_tree_opened_over_it(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_copy_mode.mode).is_equal_to(COPY_MODE)
+
+    def test_should_close_every_picker_stacked_in_the_pane_left_when_switch_choose_switches_to_a_session(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_pickers.mode).is_equal_to(NO_MODE)
+
+    def test_should_remove_the_zoom_the_first_picker_added_when_switch_choose_leaves_a_stack_of_pickers(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_pickers.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_close_the_tree_when_switch_choose_leaves_a_window_zoomed_before_the_tree_opened(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_a_zoom.mode).is_equal_to(NO_MODE)
+
+    def test_should_keep_the_zoom_set_before_the_tree_opened_when_switch_choose_switches_to_a_session(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_a_zoom.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_keep_the_tree_open_when_switch_choose_is_closed_with_escape(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.escaped.mode).is_equal_to(TREE_MODE)
+
+    def test_should_keep_the_zoom_of_the_tree_when_switch_choose_is_closed_with_escape(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.escaped.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_keep_the_tree_open_when_switch_choose_picks_a_session_that_has_closed(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_closed_session.mode).is_equal_to(TREE_MODE)
+
+    def test_should_stay_in_the_session_left_when_switch_choose_picks_a_session_that_has_closed(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_closed_session.shown).is_equal_to(SESSION)
+
+
+@dataclass(frozen=True)
+class TreesInTwoTerminals:
+    shown: str
+    target: str
+    left: str
+    theirs: str
+
+
+class TestSwitchFromAnOpenTreeWhileAnotherTerminalOpensOne:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def trees(cls, request: pytest.FixtureRequest, server: TmuxServer, screen: Screen) -> TreesInTwoTerminals:
+        target = server.tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", OTHER_SESSION)
+        theirs = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", YONDER_SESSION, SLEEPING)
+        other = Screen.attach(server, YONDER_SESSION)
+        request.addfinalizer(other.kill)
+        left = split_window(server)
+        open_tree(server, screen, left, (SESSION_TREE_KEY,))
+        opened(screen)
+        screen.send(OTHER_SESSION)
+        screen.wait_for_text(ONE_MATCH, WAIT_TIMEOUT)
+        open_picker(server, other, theirs, SESSION_TREE_KEY)
+        screen.send("Enter")
+        server.wait_until(lambda: screen.shown_session == target, WAIT_TIMEOUT)
+        return TreesInTwoTerminals(screen.shown_session, target, mode_of(server, left), mode_of(server, theirs))
+
+    def test_should_switch_the_terminal_that_opened_switch_choose_when_another_terminal_was_used_since(
+        self, trees: TreesInTwoTerminals
+    ) -> None:
+        assert_that(trees.shown).is_equal_to(trees.target)
+
+    def test_should_close_the_tree_in_the_pane_left_when_another_terminal_opened_a_tree_since_switch_choose_opened(
+        self, trees: TreesInTwoTerminals
+    ) -> None:
+        assert_that(trees.left).is_equal_to(NO_MODE)
+
+    def test_should_keep_the_tree_of_another_terminal_open_when_switch_choose_switches_the_terminal_that_opened_it(
+        self, trees: TreesInTwoTerminals
+    ) -> None:
+        assert_that(trees.theirs).is_equal_to(TREE_MODE)
 
 
 class TestSwitchFromTheKeyAnEarlierReleaseBound:
