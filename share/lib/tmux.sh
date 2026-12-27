@@ -43,7 +43,7 @@ switched_on() {
 }
 
 say() {
-    tmux display-message -c "$1" -l "$(format_text "$2")"
+    tmux display-message -C -c "$1" -d "${3:-5000}" -l "$(format_text "$2")"
 }
 
 needs() {

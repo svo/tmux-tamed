@@ -129,7 +129,9 @@ save() {
     done
     mkdir -p "${1%/*}" || return 1
     printf '#tmux-workspace\t1\t%s\t%s\n%s\n' "$(tmux display-message -p '#{start_time}')" "$(date +%s)" "$rows" >"$1.$$" &&
-        mv -f "$1.$$" "$1"
+        mv -f "$1.$$" "$1" && return 0
+    rm -f "$1.$$"
+    return 1
 }
 
 worth_keeping() {
@@ -569,10 +571,15 @@ save)
     tmux set-option -gu @tamed_workspaces_name
     [ -n "$name" ] || exit 0
     if ! valid "$name"; then
-        say "$client" 'Workspace names can use letters, digits, spaces, dots, dashes and underscores, and cannot start with a dot'
+        case $name in
+        .*) say "$client" 'Workspace names cannot start with a dot' ;;
+        *) say "$client" 'Workspace names can use letters, digits, spaces, dots, dashes and underscores' ;;
+        esac
     elif save "$saved/$name.tsv"; then
         tmux set-option -g @tamed_workspaces_current "$name"
         say "$client" "Saved the workspace $name"
+    else
+        say "$client" "Could not save the workspace $name"
     fi
     ;;
 open)

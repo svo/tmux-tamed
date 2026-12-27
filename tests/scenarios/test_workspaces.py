@@ -1,4 +1,5 @@
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -94,6 +95,23 @@ COPY_MODE_KEY = "["
 CLOSE_KEY = "q"
 COPY_MODE = "copy-mode"
 PROGRAM = "sleep"
+DOTTED_NAME = ".hidden"
+SLASHED_NAME = "a/b"
+REFUSAL_MARK = "Workspace names"
+DOTTED_REFUSAL = "Workspace names cannot start with a dot"
+CHARACTERS_REFUSAL = "Workspace names can use letters, digits, spaces, dots, dashes and underscores"
+EIGHTY_COLUMNS = "80"
+FAILING_MV = Path(__file__).resolve().parents[1] / "support" / "failing_mv"
+EARLIER_WORKSPACE = "earlier"
+BLOCKED_WORKSPACE = "blocked"
+NOT_SAVED = "Could not save the workspace"
+TOO_LONG_NAME = "W" * 300
+TICKER_WINDOW = "ticker"
+TICKER = "i=0; while :; do i=$((i+1)); echo tick $i; sleep 0.2; done"
+TICK = re.compile(r"tick (\d+)")
+TICKS_PAST_DISPLAY_TIME = 10
+DRAW_TIMEOUT = 4.0
+TICKING_WORKSPACE = "ticking"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -272,19 +290,144 @@ class TestSaveAWorkspaceFromTheMenu:
         assert_that(saved.name).is_empty()
 
 
+@dataclass(frozen=True)
+class Refused:
+    dotted: str
+    other: str
+
+
+def refusal_of(screen: Screen, name: str, refusal: str) -> str:
+    open_menu(screen)
+    screen.send("s")
+    screen.wait_for_text(SAVE_PROMPT, WAIT_TIMEOUT)
+    screen.send("-l", name)
+    screen.send("Enter")
+    return screen.wait_for_line(REFUSAL_MARK, refusal, WAIT_TIMEOUT)
+
+
 @pytest.mark.server_settings(LONG_MESSAGES)
 class TestSaveRefusesAName:
     @pytest.fixture(scope="class")
     @classmethod
-    def refused(cls, server: TmuxServer, screen: Screen) -> str:
-        open_menu(screen)
-        screen.send("s")
-        screen.wait_for_text(SAVE_PROMPT, WAIT_TIMEOUT)
-        screen.send(".hidden", "Enter")
-        return screen.wait_for_text("Workspace names can use", WAIT_TIMEOUT)
+    def refused(cls, server: TmuxServer, screen: Screen) -> Refused:
+        screen.resize(EIGHTY_COLUMNS)
+        dotted = refusal_of(screen, DOTTED_NAME, DOTTED_REFUSAL)
+        return Refused(dotted, refusal_of(screen, SLASHED_NAME, CHARACTERS_REFUSAL))
 
-    def test_should_say_which_names_it_takes_when_workspaces_save_is_given_a_dotted_name(self, refused: str) -> None:
-        assert_that(refused).contains("cannot start with a dot")
+    def test_should_say_names_cannot_start_with_a_dot_when_workspaces_save_is_given_a_dotted_name(
+        self, refused: Refused
+    ) -> None:
+        assert_that(refused.dotted).is_equal_to(DOTTED_REFUSAL)
+
+    def test_should_say_on_an_80_column_client_which_characters_names_can_use_when_workspaces_save_is_given_a_slash(
+        self, refused: Refused
+    ) -> None:
+        assert_that(refused.other).is_equal_to(CHARACTERS_REFUSAL)
+
+
+def save_through_the_tool(server: TmuxServer, screen: Screen, name: str) -> None:
+    server.tmux("set-option", "-g", "@tamed_workspaces_name", name)
+    run_tool(server, "save", screen.client)
+
+
+def left_in(path: Path) -> list[str]:
+    return sorted(entry.name for entry in path.iterdir()) if path.exists() else []
+
+
+@dataclass(frozen=True)
+class Unwritten:
+    message: str
+    left_by_save: list[str]
+    current: str
+    left_by_autosave: list[str]
+
+
+@pytest.mark.server_stubs(FAILING_MV)
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestSaveThatCannotBeWritten:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def unwritten(cls, server: TmuxServer, screen: Screen) -> Unwritten:
+        server.tmux("set-option", "-g", "@tamed_workspaces_current", EARLIER_WORKSPACE)
+        save_through_the_tool(server, screen, BLOCKED_WORKSPACE)
+        message = screen.wait_for_text(f"{NOT_SAVED} {BLOCKED_WORKSPACE}", WAIT_TIMEOUT)
+        left_by_save = left_in(saved_folder(server))
+        current = global_value(server, "@tamed_workspaces_current")
+        server.run("run-shell", shlex.join([str(plugin.tool_path("workspaces")), "autosave"]), check=False)
+        return Unwritten(message, left_by_save, current, left_in(state_folder(server)))
+
+    def test_should_say_the_workspace_could_not_be_saved_when_workspaces_save_cannot_write_its_file(
+        self, unwritten: Unwritten
+    ) -> None:
+        assert_that(unwritten.message).contains(f"{NOT_SAVED} {BLOCKED_WORKSPACE}")
+
+    def test_should_leave_no_part_written_file_when_workspaces_save_cannot_move_its_file_into_place(
+        self, unwritten: Unwritten
+    ) -> None:
+        assert_that(unwritten.left_by_save).is_empty()
+
+    def test_should_leave_no_part_written_file_when_workspaces_autosave_cannot_move_its_file_into_place(
+        self, unwritten: Unwritten
+    ) -> None:
+        assert_that(unwritten.left_by_autosave).is_empty()
+
+    def test_should_keep_tamed_workspaces_current_when_workspaces_save_cannot_write_its_file(
+        self, unwritten: Unwritten
+    ) -> None:
+        assert_that(unwritten.current).is_equal_to(EARLIER_WORKSPACE)
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestSaveUnderANameTooLongForAFileName:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def unwritten(cls, server: TmuxServer, screen: Screen) -> str:
+        save_through_the_tool(server, screen, TOO_LONG_NAME)
+        return screen.wait_for_text(NOT_SAVED, WAIT_TIMEOUT)
+
+    def test_should_say_the_workspace_could_not_be_saved_when_workspaces_save_is_given_a_name_too_long_for_a_file(
+        self, unwritten: str
+    ) -> None:
+        assert_that(unwritten).contains(f"{NOT_SAVED} {TOO_LONG_NAME[:40]}")
+
+
+@dataclass(frozen=True)
+class MessageOverWork:
+    first_tick: int
+    later_tick: int
+    later_screen: str
+
+
+def last_tick(text: str) -> int:
+    ticks = TICK.findall(text)
+    return int(ticks[-1]) if ticks else 0
+
+
+class TestWorkspaceMessageOverWorkOnScreen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def message_over_work(cls, server: TmuxServer, screen: Screen) -> MessageOverWork:
+        ticker = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", TICKER_WINDOW, TICKER)
+        server.wait_until(lambda: last_tick(shown(server, ticker)) > 0, WAIT_TIMEOUT)
+        screen.show(ticker)
+        save_through_the_tool(server, screen, TICKING_WORKSPACE)
+        first_tick = last_tick(screen.wait_for_text(f"Saved the workspace {TICKING_WORKSPACE}", WAIT_TIMEOUT))
+        later = screen.wait_for_capture(
+            lambda capture: last_tick(capture) > first_tick + TICKS_PAST_DISPLAY_TIME, DRAW_TIMEOUT
+        )
+        return MessageOverWork(first_tick, last_tick(later), later)
+
+    def test_should_keep_drawing_the_pane_on_screen_when_a_message_of_workspaces_save_shows(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.later_tick).is_greater_than(
+            message_over_work.first_tick + TICKS_PAST_DISPLAY_TIME
+        )
+
+    def test_should_still_show_the_message_when_tmuxs_display_time_has_passed_since_workspaces_save_said_it(
+        self, message_over_work: MessageOverWork
+    ) -> None:
+        assert_that(message_over_work.later_screen).contains(f"Saved the workspace {TICKING_WORKSPACE}")
 
 
 @dataclass(frozen=True)
