@@ -141,20 +141,22 @@ choose)
     trap 'rm -rf "$work"' EXIT
     trap 'exit 1' HUP INT TERM
     current=$(tmux display-message -p -c "$client" '#{pane_id}')
-    panes=$(tmux list-panes -a -F "#{window_activity}$tab#{pane_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}" |
+    label_format='#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}'
+    escaped_label_format='#{q/h:session_name} › #{window_index}:#{?automatic-rename,#{q/h:pane_current_command},#{q/h:window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}'
+    panes=$(tmux list-panes -a -F "#{window_activity}$tab#{pane_id}$tab#{w:$escaped_label_format}$tab$label_format" |
         awk -F "$tab" -v current="$current" '!seen[$2]++ { print ($2 == current) FS $0 }' |
         LC_ALL=C sort -r -t "$tab" -k1,1nr -k2,2nr)
     width=$(printf '%s\n' "$panes" | awk -F "$tab" '
-        { size = length($4) - 2 * gsub(/›/, "›", $4); if (size > widest) widest = size }
+        $4 + 0 > widest { widest = $4 + 0 }
         END { print (widest > 32 ? 32 : widest) }
     ')
-    choice=$(printf '%s\n' "$panes" | while IFS=$tab read -r _ _ pane label; do
+    choice=$(printf '%s\n' "$panes" | while IFS=$tab read -r _ _ pane cells label; do
         file=$work/${pane#%}
         tmux capture-pane -p -S - -E - -t "$pane" >"$file" 2>/dev/null || continue
-        label=$label awk -v pane="$pane" -v width="$width" '
+        label=$label awk -v pane="$pane" -v width="$width" -v cells="$cells" '
             BEGIN {
                 label = ENVIRON["label"]
-                pad = width - (length(label) - 2 * gsub(/›/, "›", label))
+                pad = width - cells
                 while (pad-- > 0)
                     label = label " "
             }

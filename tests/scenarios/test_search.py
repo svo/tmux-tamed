@@ -1,3 +1,4 @@
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -118,6 +119,15 @@ OTHER_LINES = "printf 'there line %05d\\n' $(seq 1 40); sleep 600"
 NEWEST_OTHER = "there line 00040"
 LABEL_MARK = " › "
 POPUP_BORDER = "│"
+ACCENTED_SESSION = "café"
+WIDE_SESSION = "日本語"
+STYLED_SESSION = "x#[dim]y"
+PLAIN_TEXT = "lined up beside a plain name"
+ACCENTED_TEXT = "lined up beside an accent"
+WIDE_TEXT = "lined up beside wide characters"
+STYLED_TEXT = "lined up beside style markup"
+LINED_UP_TEXTS = (PLAIN_TEXT, ACCENTED_TEXT, WIDE_TEXT, STYLED_TEXT)
+TWO_CELLS = ("W", "F")
 
 
 @dataclass(frozen=True)
@@ -131,6 +141,14 @@ class Jumped:
 class Cursor:
     line: str
     column: str
+
+
+@dataclass(frozen=True)
+class TextColumns:
+    plain: int
+    accented: int
+    wide: int
+    styled: int
 
 
 @dataclass(frozen=True)
@@ -211,6 +229,34 @@ def enter(screen: Screen) -> None:
 def listed_rows(capture: str) -> list[str]:
     inside = [row.split(POPUP_BORDER)[1] for row in capture.splitlines() if POPUP_BORDER in row]
     return [row for row in inside if LABEL_MARK in row]
+
+
+def cells(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(character) in TWO_CELLS else 1 for character in text)
+
+
+def every_text_listed(capture: str) -> bool:
+    rows = listed_rows(capture)
+    return all(any(text in row for row in rows) for text in LINED_UP_TEXTS)
+
+
+def text_column(rows: list[str], text: str) -> int:
+    for row in rows:
+        if text in row:
+            return cells(row[: row.index(text)])
+    raise LookupError(f"the search lists no row holding {text!r}")
+
+
+def printing_only(line: str) -> str:
+    return f"printf '%s\\n' '{line}'; sleep 600"
+
+
+def window_printing(server: TmuxServer, line: str) -> str:
+    return server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", printing_only(line))
+
+
+def session_printing(server: TmuxServer, session: str, line: str) -> str:
+    return server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, printing_only(line))
 
 
 def cursor_of(server: TmuxServer, pane: str) -> Cursor:
@@ -347,6 +393,40 @@ class TestSearchListsASessionWhoseNameHoldsABackslash:
         self, listed: str
     ) -> None:
         assert_that(listed).contains(f"{LISTED_BACKSLASHED_SESSION} › ")
+
+
+class TestSearchLinesUpTheRowsOfSessionsWithAccentedWideOrStyledNames:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def columns(cls, server: TmuxServer, screen: Screen) -> TextColumns:
+        panes = (
+            window_printing(server, PLAIN_TEXT),
+            session_printing(server, ACCENTED_SESSION, ACCENTED_TEXT),
+            session_printing(server, WIDE_SESSION, WIDE_TEXT),
+            session_printing(server, STYLED_SESSION, STYLED_TEXT),
+        )
+        for pane, text in zip(panes, LINED_UP_TEXTS, strict=True):
+            wait_for_row(server, pane, text)
+        screen.send(PREFIX, SEARCH_KEY)
+        rows = listed_rows(screen.wait_for_capture(every_text_listed, POPUP_TIMEOUT))
+        screen.send("Escape")
+        screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+        return TextColumns(*(text_column(rows, text) for text in LINED_UP_TEXTS))
+
+    def test_should_start_the_text_in_the_same_column_when_a_session_name_holds_an_accent(
+        self, columns: TextColumns
+    ) -> None:
+        assert_that(columns.accented).is_equal_to(columns.plain)
+
+    def test_should_start_the_text_in_the_same_column_when_a_session_name_holds_wide_characters(
+        self, columns: TextColumns
+    ) -> None:
+        assert_that(columns.wide).is_equal_to(columns.plain)
+
+    def test_should_start_the_text_in_the_same_column_when_a_session_name_holds_style_markup(
+        self, columns: TextColumns
+    ) -> None:
+        assert_that(columns.styled).is_equal_to(columns.plain)
 
 
 @pytest.mark.server_stubs(SLOW_CAPTURE)
