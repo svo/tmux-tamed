@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code, plugin, tmux
+from tests.support import agent, claude_code, plugin, processes, tmux
 from tests.support.agent import EPOCH, WINDOW, AgentState, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE, REQUEST
 from tests.support.screen import GRACE, REDRAW_TIMEOUT, Screen
@@ -30,6 +30,8 @@ WAITING_AWAY = f"waiting: {AWAY}"
 WAITING_RENAMED = f"waiting: {RENAMED}"
 WAITING_OTHER = f"waiting: {OTHER}"
 WAITING_AWAY_AND_OTHER = f"{WAITING_AWAY} {OTHER}"
+NEW_WINDOW = "new"
+WORKSPACES_OFF = "set -g @tamed_workspaces off"
 
 
 @dataclass(frozen=True)
@@ -277,12 +279,12 @@ class Resumption:
 
 
 @dataclass
-class WatcherSampler:
-    server: TmuxServer
+class Sampler:
+    counted: Callable[[], int]
     most: int = 0
 
     def count(self) -> int:
-        count = len(plugin.watcher_pids(self.server))
+        count = self.counted()
         self.most = max(self.most, count)
         return count
 
@@ -295,7 +297,7 @@ def back_in_front(fake: FakeAgent) -> bool:
     return fake.command == fake.option("@agent_command")
 
 
-def request_restored(fake: FakeAgent, sampler: WatcherSampler) -> bool:
+def request_restored(fake: FakeAgent, sampler: Sampler) -> bool:
     return sampler.count() > 0 and fake.option("@agent_suspended") == "" and fake.option("@agent_asking") != ""
 
 
@@ -321,7 +323,7 @@ def resume(fake: FakeAgent) -> tuple[AgentState, int, frozenset[str]]:
     server = fake.server
     held_by = holders(server, fake.window)
     before = plugin.observation_counts(server, held_by)
-    sampler = WatcherSampler(server)
+    sampler = Sampler(lambda: len(plugin.watcher_pids(server)))
     fake.foreground()
     server.wait_until(lambda: back_in_front(fake), REACTION_TIMEOUT, FRONT_POLL)
     plugin.run_together(server, len(held_by), "observe", "resumed", pane=fake.pane)
@@ -578,6 +580,85 @@ class TestUnlinkWindow:
         self, unlinked: Rearranged
     ) -> None:
         assert_that(unlinked.holders).is_equal_to(SESSIONS - {OTHER})
+
+
+@dataclass(frozen=True)
+class Burst:
+    holders: frozenset[str]
+    held: bool
+    fired: int
+    created: int
+    closed: int
+    by_hand: int
+
+
+def held_looks(server: TmuxServer) -> int:
+    return len(processes.pids_matching(processes.literal(f"cat {server.ps_gate_file}")))
+
+
+def looks_after(server: TmuxServer, sampler: Sampler, act: Callable[[], object], expected: int) -> int:
+    before = sampler.count()
+    act()
+    server.wait_until(lambda: sampler.count() >= before + expected, plugin.CHECK_DELAY + REACTION_TIMEOUT)
+    server.wait_until(sampler.keep_sampling, CHECK_MARGIN)
+    return sampler.most - before
+
+
+def gone_before_grouping(server: TmuxServer) -> tuple[FakeAgent, Sampler]:
+    fake = agent.start_in_shell(server, WINDOW)
+    mark(fake, lambda: claude_code.start_session(fake))
+    server.hold_ps()
+    fake.exit()
+    return fake, Sampler(lambda: held_looks(server))
+
+
+def burst_while_held(fake: FakeAgent, sampler: Sampler, held: bool) -> Burst:
+    server = fake.server
+    looks_after(server, sampler, lambda: share(server, fake.window, linked=False), len(GROUPED))
+    held_by = holders(server, fake.window)
+    linked = WINDOW_LINKED.fired(server)
+    create = ("new-window", "-d", "-t", in_main(""), "-n", NEW_WINDOW)
+    created = looks_after(server, sampler, lambda: server.tmux(*create), len(held_by))
+    fired = WINDOW_LINKED.fired(server) - linked
+    closed = looks_after(server, sampler, lambda: server.tmux("kill-window", "-t", in_main(NEW_WINDOW)), len(held_by))
+    by_hand = looks_after(server, sampler, lambda: plugin.run_together(server, 1, "check", tmux.SESSION), 1)
+    return Burst(held_by, held, fired, created, closed, by_hand)
+
+
+@pytest.mark.server_settings(WORKSPACES_OFF)
+class TestNewWindowInAGroupedSession:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def burst(cls, server: TmuxServer) -> Burst:
+        fake, sampler = gone_before_grouping(server)
+        with server.ps_held() as held:
+            return burst_while_held(fake, sampler, held)
+
+    def test_should_share_the_window_with_the_grouped_sessions_when_a_window_is_created_in_a_grouped_session(
+        self, burst: Burst
+    ) -> None:
+        assert_that(burst.holders).is_equal_to(SESSIONS - {OTHER})
+
+    def test_should_hold_the_look_at_the_gone_agent_when_a_window_is_created_in_a_grouped_session(
+        self, burst: Burst
+    ) -> None:
+        assert_that(burst.held).is_true()
+
+    def test_should_link_windows_more_often_than_there_are_sessions_when_a_window_is_created_in_a_grouped_session(
+        self, burst: Burst
+    ) -> None:
+        assert_that(burst.fired).is_greater_than(len(burst.holders))
+
+    def test_should_check_each_session_once_when_a_window_is_created_in_a_grouped_session(self, burst: Burst) -> None:
+        assert_that(burst.created).is_equal_to(len(burst.holders))
+
+    def test_should_check_each_session_once_again_when_a_window_is_closed_while_the_earlier_checks_still_run(
+        self, burst: Burst
+    ) -> None:
+        assert_that(burst.closed).is_equal_to(len(burst.holders))
+
+    def test_should_check_a_session_named_by_hand_when_its_hooks_have_just_checked_it(self, burst: Burst) -> None:
+        assert_that(burst.by_hand).is_equal_to(1)
 
 
 @dataclass(frozen=True)

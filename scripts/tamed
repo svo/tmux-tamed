@@ -258,13 +258,19 @@ watch)
     "$self" check
     ;;
 check)
-    if [ -n "$2" ]; then
-        set -- -s -t "$2"
+    if [ -z "$2" ]; then
+        set -- list-panes -a
+    elif [ "$TAMED_CHECK_DUE" = 1 ]; then
+        due=TAMED_CHECK_DUE_$2
+        set -- show-environment -g -h "$due" \; \
+            set-environment -g -h -u "$due" \; \
+            list-panes -s -t "$2"
     else
-        set -- -a
+        set -- list-panes -s -t "$2"
     fi
-    tmux list-panes "$@" -f "$marked" -F '#{pane_id}' | sort -u | {
+    tmux "$@" -f "$marked" -F '#{pane_id}' | sort -u | {
         while read -r pane; do
+            [ "${pane#%}" != "$pane" ] || continue
             TMUX_PANE=$pane "$self" observe check &
         done
         wait
