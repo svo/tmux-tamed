@@ -150,7 +150,7 @@ announce() {
     tmux list-clients -F '#{client_name} #{client_pid} #{window_id}' | while read -r client process shown; do
         tmux show-options -p -t "$TMUX_PANE" \; \
             display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
-            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting" || continue
+            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{n:@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting" || continue
         [ -c "$client" ] || continue
         if [ "$shown" = "$window" ] && [ "$covered" = 0 ]; then
             while [ "${process:-0}" -gt 1 ] && [ "$process" != "${front:-$process}" ]; do
