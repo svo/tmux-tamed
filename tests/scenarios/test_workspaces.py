@@ -60,6 +60,9 @@ WAITED_OUT = 8.0
 STYLED_SESSION = "s#[x]"
 STYLED_WINDOWS = ["#[fg=red]prod", "#[bold]logs"]
 STYLED_FOLDER = "#[reverse]evil"
+BACKSLASHED_SESSION = "back\\slash"
+BACKSLASHED_WINDOWS = ["win\\dow", "pair\\\\end\\", "\\#[bold]x"]
+BACKSLASHED_WORKSPACE = "backslashed"
 EARLIER_START = "1"
 RESTORED_MARK = "@tamed_workspaces_restored"
 RESTORED = "Restored "
@@ -582,6 +585,50 @@ class TestReopenAWorkspaceWhoseNamesHoldStyleMarkup:
         self, reopened: Reopened
     ) -> None:
         assert_that(reopened.paths).is_equal_to({reopened.folder})
+
+
+@dataclass(frozen=True)
+class Backslashed:
+    saved_sessions: list[str]
+    saved_windows: list[str]
+    sessions: list[str]
+    windows: list[str]
+    reopened: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestReopenAWorkspaceWhoseNamesHoldBackslashes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def backslashed(cls, server: TmuxServer, screen: Screen) -> Backslashed:
+        first, *others = BACKSLASHED_WINDOWS
+        session = server.tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", BACKSLASHED_SESSION, "-n", first)
+        for name in others:
+            server.tmux("new-window", "-d", "-t", f"{session}:", "-n", name)
+        saved_sessions = sorted(sessions(server))
+        saved_windows = outside_main(server, "list-windows", "#{window_name}")
+        save_through_the_tool(server, screen, BACKSLASHED_WORKSPACE)
+        server.tmux("kill-session", "-t", session)
+        run_tool(server, "open", screen.client, BACKSLASHED_WORKSPACE)
+        restored = sorted(sessions(server))
+        windows = outside_main(server, "list-windows", "#{window_name}")
+        run_tool(server, "open", screen.client, BACKSLASHED_WORKSPACE)
+        return Backslashed(saved_sessions, saved_windows, restored, windows, told_in_order(server, screen)[-1])
+
+    def test_should_keep_each_backslash_once_in_a_session_name_when_workspaces_open_restores_it(
+        self, backslashed: Backslashed
+    ) -> None:
+        assert_that(backslashed.sessions).is_equal_to(backslashed.saved_sessions)
+
+    def test_should_keep_each_backslash_once_in_window_names_when_workspaces_open_restores_them(
+        self, backslashed: Backslashed
+    ) -> None:
+        assert_that(backslashed.windows).is_equal_to(backslashed.saved_windows)
+
+    def test_should_count_a_session_named_with_a_backslash_as_open_when_workspaces_open_finds_it_restored(
+        self, backslashed: Backslashed
+    ) -> None:
+        assert_that(backslashed.reopened).is_equal_to(f"{RESTORED}0 sessions; 2 were already open")
 
 
 @dataclass(frozen=True)
