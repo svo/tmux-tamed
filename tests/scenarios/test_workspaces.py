@@ -2,7 +2,7 @@ import shlex
 import shutil
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -45,6 +45,9 @@ SPACED_SOCKET_WORKSPACE = "workspace-tamed_work.tsv"
 STYLED_SESSION = "s#[x]"
 STYLED_WINDOWS = ["#[fg=red]prod", "#[bold]logs"]
 STYLED_FOLDER = "#[reverse]evil"
+EARLIER_START = "1"
+RESTORED_MARK = "@tamed_workspaces_restored"
+RESTORED = "Restored "
 
 
 def press(screen: Screen, key: str) -> None:
@@ -78,6 +81,7 @@ class Row:
     bookmark: str = ""
     resume: str = ""
     remote: str | None = None
+    automatic_rename: str = "0"
 
     def line(self) -> str:
         fields = [
@@ -85,7 +89,7 @@ class Row:
             str(self.attached),
             str(self.window),
             self.name,
-            "0",
+            self.automatic_rename,
             "1",
             "0",
             "tiled",
@@ -633,6 +637,151 @@ class TestRestoreFromBeforeTmuxRestarted:
 
     def test_should_create_its_sessions_when_workspaces_restore_runs(self, restored: Restored) -> None:
         assert_that(restored.sessions).contains("vineyard")
+
+
+def shell_row(session: str, home: Path, window: int = 0, pane: int = 0) -> Row:
+    return Row(session, window, "sh", home, pane=pane, remote="", automatic_rename="1")
+
+
+def open_numbered(server: TmuxServer, numbers: range) -> None:
+    for number in numbers:
+        server.tmux("new-session", "-d", "-s", str(number), "-c", str(server.home))
+
+
+def restored_marks(server: TmuxServer) -> dict[str, str]:
+    lines = server.tmux("list-sessions", "-F", f"#{{session_name}}\t#{{{RESTORED_MARK}}}").splitlines()
+    return {name: mark for name, _, mark in (line.partition("\t") for line in lines) if mark}
+
+
+def windows_of(server: TmuxServer, session: str) -> list[str]:
+    only = f"#{{==:#{{session_name}},{session}}}"
+    return server.tmux("list-windows", "-a", "-f", only, "-F", "#{window_index} #{window_name}").splitlines()
+
+
+def restore_from_the_menu(screen: Screen) -> str:
+    open_menu(screen)
+    screen.send("r")
+    return screen.wait_for_line(RESTORED, timeout=WAIT_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class Renumbered:
+    message: str
+    windows: list[str]
+    marks: dict[str, str]
+    sessions: list[str]
+    sessions_again: list[str]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreNumberedSessionsAfterARestart:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def renumbered(cls, server: TmuxServer, screen: Screen) -> Renumbered:
+        field = folder(server, "field")
+        write_workspace(
+            kept_from_before_restart_by(server),
+            [Row("0", 0, "crops", field), Row("0", 1, "barn", field), shell_row("1", server.home)],
+            started=EARLIER_START,
+        )
+        open_numbered(server, range(2))
+        message = restore_from_the_menu(screen)
+        restored = sorted(sessions(server))
+        windows = windows_of(server, "2")
+        marks = restored_marks(server)
+        open_menu(screen)
+        screen.send("r")
+        screen.wait_for_text(f"{RESTORED}0 sessions", WAIT_TIMEOUT)
+        return Renumbered(message, windows, marks, restored, sorted(sessions(server)))
+
+    def test_should_bring_the_earlier_session_back_under_a_free_number_when_workspaces_restore_finds_its_number_open(
+        self, renumbered: Renumbered
+    ) -> None:
+        assert_that(renumbered.windows).is_equal_to(["0 crops", "1 barn"])
+
+    def test_should_name_the_new_number_when_workspaces_restore_says_what_it_restored(
+        self, renumbered: Renumbered
+    ) -> None:
+        assert_that(renumbered.message).contains("Restored 1 session (0 as 2); 1 was already open")
+
+    def test_should_mark_the_session_with_tamed_workspaces_restored_when_workspaces_restore_renumbers_it(
+        self, renumbered: Renumbered
+    ) -> None:
+        assert_that(renumbered.marks).is_equal_to({"2": f"{EARLIER_START}\t0"})
+
+    def test_should_skip_an_untouched_shell_when_workspaces_restore_finds_its_number_open(
+        self, renumbered: Renumbered
+    ) -> None:
+        assert_that(renumbered.sessions).is_equal_to(["0", "1", "2", "main"])
+
+    def test_should_restore_nothing_twice_when_workspaces_restore_runs_again(self, renumbered: Renumbered) -> None:
+        assert_that(renumbered.sessions_again).is_equal_to(renumbered.sessions)
+
+
+@dataclass(frozen=True)
+class Worked:
+    message: str
+    marks: set[str]
+
+
+def numbered_sessions_with_work(server: TmuxServer) -> list[Row]:
+    home = server.home
+    return [
+        shell_row("1", home),
+        replace(shell_row("2", home), bookmark=BOOKMARKED_AT),
+        replace(shell_row("3", home), resume=UNKNOWN_AGENT),
+        replace(shell_row("4", home), remote=UNKNOWN_AGENT),
+        replace(shell_row("5", home), automatic_rename="0"),
+        replace(shell_row("6", home), path=folder(server, "elsewhere")),
+        shell_row("7", home),
+        shell_row("7", home, pane=1),
+        shell_row("8", home),
+        shell_row("8", home, window=1),
+    ]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreNumberedSessionsThatHoldWorkAfterARestart:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def worked(cls, server: TmuxServer, screen: Screen) -> Worked:
+        write_workspace(kept_from_before_restart_by(server), numbered_sessions_with_work(server), started=EARLIER_START)
+        open_numbered(server, range(1, 9))
+        message = restore_from_the_menu(screen)
+        return Worked(message, set(restored_marks(server).values()))
+
+    @pytest.mark.parametrize(
+        "number",
+        ["2", "3", "4", "5", "6", "7", "8"],
+        ids=["bookmark", "conversation", "remote", "named_window", "other_folder", "second_pane", "second_window"],
+    )
+    def test_should_bring_a_numbered_session_back_when_workspaces_restore_finds_more_than_a_shell_in_it(
+        self, worked: Worked, number: str
+    ) -> None:
+        assert_that(worked.marks).contains(f"{EARLIER_START}\t{number}")
+
+    def test_should_count_the_renumbered_sessions_when_workspaces_restore_cannot_name_them_in_80_characters(
+        self, worked: Worked
+    ) -> None:
+        assert_that(worked.message).contains("Restored 7 sessions (7 renumbered); 1 was already open")
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestOpenAWorkspaceThisServerSaved:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def message(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", "0", "-n", "loft", "-c", str(server.home))
+        server.tmux("set-option", "-g", "@tamed_workspaces_name", "loft")
+        run_tool(server, "save", "")
+        open_menu(screen)
+        screen.send("1")
+        return screen.wait_for_line(RESTORED, timeout=WAIT_TIMEOUT)
+
+    def test_should_take_a_numbered_session_for_open_when_workspaces_open_finds_it_saved_by_the_running_server(
+        self, message: str
+    ) -> None:
+        assert_that(message).contains("Restored 0 sessions; 2 were already open")
 
 
 @pytest.mark.server_settings("set -g @tamed_workspaces off")

@@ -162,12 +162,71 @@ restart() {
     live=$live$2$nl
 }
 
+untouched_shells() {
+    awk -F "$tab" '
+        NR > 1 && $1 != "" {
+            rows[$1]++
+            plain[$1] = ($1 ~ /^[0123456789]+$/ && $5 == "1" && $11 == ENVIRON["HOME"] && $12 == "" && $13 == "" && $14 == "")
+        }
+        END {
+            for (name in rows)
+                if (rows[name] == 1 && plain[name])
+                    print name
+        }
+    ' "$1"
+}
+
+place() {
+    as=$1
+    mark=
+    case $1 in
+    *[!0123456789]*)
+        case $existing in
+        *"$nl$1$nl"*) return 1 ;;
+        esac
+        return 0
+        ;;
+    esac
+    mark=$origin$tab$1
+    case $existing in
+    *"$nl$mark$nl"*) return 1 ;;
+    esac
+    case $existing in
+    *"$nl$1$nl"*) ;;
+    *) return 0 ;;
+    esac
+    case $untouched in
+    *"$nl$1$nl"*) return 1 ;;
+    esac
+    while :; do
+        case $taken in
+        *"$nl$spare$nl"*) spare=$((spare + 1)) ;;
+        *) break ;;
+        esac
+    done
+    as=$spare
+    spare=$((spare + 1))
+}
+
+new_session() {
+    set -- new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' \
+        -s "$(format_value "$as")" -n "$(format_value "$wname")" -c "$(format_value "$path")"
+    [ -z "$mark" ] || set -- "$@" ';' set-option -t "=$as:" @tamed_workspaces_restored "$mark"
+    tmux "$@"
+}
+
 restore_from() {
     [ -f "$1" ] || {
         say "$client" 'There is no workspace to restore'
         return 1
     }
-    existing=$nl$(tmux list-sessions -F '#{session_name}')$nl
+    existing=$nl$(tmux list-sessions -F "#{session_name}$nl#{@tamed_workspaces_restored}$nl#{start_time}$tab#{session_name}")$nl
+    read -r _ _ origin _ <"$1"
+    taken=$existing$(awk -F "$tab" 'NR > 1 && !seen[$1]++ { print $1 }' "$1")$nl
+    untouched=$nl$(untouched_shells "$1")$nl
+    spare=0
+    renumbered=0
+    moved=
     live=$nl$(tmux list-panes -a -F "$agent$nl$remote_agent")$nl
     restored=0
     skipped=0
@@ -188,17 +247,19 @@ restore_from() {
             session=$name
             window=$unit
             sid=
-            case $existing in
-            *"$nl$name$nl"*)
+            place "$name" || {
                 skipped=$((skipped + 1))
                 continue
-                ;;
-            esac
+            }
             read -r sid wid created last <<EOF
-$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' -s "$(format_value "$name")" -n "$(format_value "$wname")" -c "$(format_value "$path")")
+$(new_session)
 EOF
             [ -n "$sid" ] || continue
             restored=$((restored + 1))
+            if [ "$as" != "$name" ]; then
+                renumbered=$((renumbered + 1))
+                moved="$moved, $name as $as"
+            fi
             if [ "${attached:-0}" -gt "$newest" ]; then
                 newest=${attached:-0}
                 best=$sid
@@ -234,17 +295,23 @@ EOF
     [ -z "$best" ] || tmux switch-client -c "$client" -t "$best"
     [ -z "$2" ] || tmux set-option -g @tamed_workspaces_current "$2"
     [ "$restored" = 1 ] && message="Restored 1 session" || message="Restored $restored sessions"
+    after=
     if [ "$agents" = 1 ]; then
-        message="$message and restarted 1 agent"
+        after=" and restarted 1 agent"
     elif [ "$agents" -gt 1 ]; then
-        message="$message and restarted $agents agents"
+        after=" and restarted $agents agents"
     fi
     if [ "$skipped" = 1 ]; then
-        message="$message; 1 was already open"
+        after="$after; 1 was already open"
     elif [ "$skipped" -gt 1 ]; then
-        message="$message; $skipped were already open"
+        after="$after; $skipped were already open"
     fi
-    say "$client" "$message"
+    if [ "$renumbered" -gt 0 ]; then
+        note=" (${moved#, })"
+        [ $((${#message} + ${#note} + ${#after})) -le 80 ] || note=" ($renumbered renumbered)"
+        message=$message$note
+    fi
+    say "$client" "$message$after"
 }
 
 saved_names() {
