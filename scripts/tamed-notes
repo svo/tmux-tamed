@@ -18,8 +18,8 @@ today() {
     [ -e "$note" ] && return 0
     prepare_notes "$notes" && mkdir -p "${note%/*}" || return 1
     template=$notes/Templates/Daily.md
-    if [ -f "$template" ]; then
-        sed -e "s/{{title}}/$title/g" -e "s/{{date}}/$title/g" -e "s/{{time}}/$time/g" "$template"
+    if [ -f "$template" ] && [ -r "$template" ]; then
+        LC_ALL=C sed -e "s/{{title}}/$title/g" -e "s/{{date}}/$title/g" -e "s/{{time}}/$time/g" "$template"
     else
         printf '# %s\n' "$title"
     fi | (set -C && cat >"$note")

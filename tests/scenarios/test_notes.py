@@ -67,6 +67,12 @@ CENTRED = ("-1", "0", "1")
 ACROSS = "#{e|-:#{pane_left},#{e|-:#{e|-:#{window_width},#{pane_left}},#{pane_width}}}"
 DOWN = "#{e|-:#{pane_top},#{e|-:#{e|-:#{window_height},#{pane_top}},#{pane_height}}}"
 GEOMETRY = "#{window_width} #{pane_floating_flag} #{pane_left} #{pane_top} #{pane_width} #{pane_height}"
+UTF_8_LINE = "\u2014 caf\u00e9 \u65e5\u672c\u8a9e \U0001f389 on {{date}}\n".encode("utf-8")
+NOT_UTF_8_TEMPLATE = b"# {{title}}\ncaf\xe9 on {{title}}\n" + UTF_8_LINE + b"\n## Log\nlast line r\xe9sum\xe9\n"
+UNREADABLE_TEMPLATE = b"# {{title}} from the template\n"
+READABLE = 0o644
+READABLE_BY_NOBODY = 0o000
+ROOTED = os.geteuid() == 0
 
 
 def press(screen: Screen, key: str) -> None:
@@ -725,6 +731,77 @@ class TestDailyNoteInAFolderThatExists:
 
     def test_should_fill_in_the_template_when_notes_daily_finds_one(self, existing: Existing) -> None:
         assert_that(existing.text).matches(r"^Day \d{4}-\d{2}-\d{2} at \d{2}:\d{2}\n$")
+
+
+@dataclass(frozen=True)
+class FromATemplate:
+    daily: str
+    clipped: str
+    day: str
+
+
+def bytes_of_the_daily_note(folder: Path) -> str:
+    notes = daily_notes(folder)
+    return notes[0].read_bytes().decode("latin-1") if notes else ""
+
+
+def with_template(folder: Path, template: bytes, mode: int) -> Path:
+    path = folder / "Templates" / "Daily.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(template)
+    path.chmod(mode)
+    return folder
+
+
+def from_a_template(server: TmuxServer, screen: Screen, template: bytes, mode: int) -> FromATemplate:
+    daily = use_notes(server, with_template(server.work / "daily", template, mode))
+    press(screen, DAILY_KEY)
+    first_edit(server)
+    wait_for_editors_to_close(server)
+    clipped = use_notes(server, with_template(server.work / "clipped", template, mode))
+    clip_in(server, screen, clipped, CLIPPED)
+    server.wait_until(lambda: CLIPPED in bytes_of_the_daily_note(clipped), WAIT_TIMEOUT)
+    made = daily_notes(daily)
+    return FromATemplate(bytes_of_the_daily_note(daily), bytes_of_the_daily_note(clipped), made[0].stem if made else "")
+
+
+def filled(template: bytes, day: str) -> str:
+    return template.decode("latin-1").replace("{{title}}", day).replace("{{date}}", day)
+
+
+class TestDailyNoteFromATemplateWithALatin1Byte:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def not_utf_8(cls, server: TmuxServer, screen: Screen) -> FromATemplate:
+        return from_a_template(server, screen, NOT_UTF_8_TEMPLATE, READABLE)
+
+    def test_should_copy_every_line_of_the_template_when_notes_daily_finds_a_byte_that_is_not_utf_8_in_it(
+        self, not_utf_8: FromATemplate
+    ) -> None:
+        assert_that(not_utf_8.daily).is_equal_to(filled(NOT_UTF_8_TEMPLATE, not_utf_8.day))
+
+    def test_should_copy_every_line_of_the_template_when_notes_clip_finds_a_byte_that_is_not_utf_8_in_it(
+        self, not_utf_8: FromATemplate
+    ) -> None:
+        assert_that(not_utf_8.clipped).starts_with(filled(NOT_UTF_8_TEMPLATE, not_utf_8.day))
+
+
+@pytest.mark.skipif(ROOTED, reason="root reads a file whatever its mode")
+class TestDailyNoteFromATemplateThatCannotBeRead:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def unreadable(cls, server: TmuxServer, screen: Screen) -> FromATemplate:
+        return from_a_template(server, screen, UNREADABLE_TEMPLATE, READABLE_BY_NOBODY)
+
+    def test_should_head_the_note_with_the_date_when_notes_daily_cannot_read_the_template(
+        self, unreadable: FromATemplate
+    ) -> None:
+        assert_that(unreadable.daily).is_equal_to(f"# {unreadable.day}\n")
+
+    def test_should_head_the_note_with_the_date_when_notes_clip_cannot_read_the_template(
+        self, unreadable: FromATemplate
+    ) -> None:
+        assert_that(unreadable.clipped).starts_with(f"# {unreadable.day}\n")
 
 
 class TestDailyNoteInAFolderTheHelperMarked:
