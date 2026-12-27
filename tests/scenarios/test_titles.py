@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -31,6 +32,18 @@ FULL_WINDOW = "full"
 STYLED_WINDOW = "styled"
 SUFFIX_END = "… waiting...)*"
 NAMES_LABEL = "waiting:"
+ZERO = "0"
+ZERO_TITLE = claude_code.titled(ZERO)
+ZERO_WINDOW = "zero"
+BUSY_WINDOW = "busy"
+UNTITLED_WINDOW = "untitled"
+LONE_WINDOW = "lone"
+TITLED_PROGRAM = "cat"
+BESIDE = f"exec {TITLED_PROGRAM}"
+TREE_FORMAT = "#{E:@agent_session_tree_format}"
+TREE_ROWS = (TITLED_PROGRAM, LONE_WINDOW)
+TREE_TIMEOUT = 10.0
+ONE_OTHER = plugin.OTHERS_WAITING.format(1)
 
 
 @dataclass(frozen=True)
@@ -64,6 +77,16 @@ class LongTitleSuffixes:
 class LongTitleWindowList:
     window_number: str
     line: str
+
+
+@dataclass(frozen=True)
+class ZeroTitles:
+    suffix: str
+    message: str
+    untitled_message: str
+    waiting_tree: str
+    working_tree: str
+    tree: str
 
 
 def pane_title(fake: FakeAgent) -> str:
@@ -234,3 +257,80 @@ class TestLongTitleInTheWindowList:
         self, window_list: LongTitleWindowList
     ) -> None:
         assert_that(window_list.line).contains(SUFFIX_END)
+
+
+def message_of(window: str) -> str:
+    return f"{claude_code.LABEL} {plugin.MESSAGE_MARK} {window}"
+
+
+def tree_row(capture: str, name: str) -> str:
+    found = (re.search(rf"(?<=\d: ){re.escape(name)}\b.*", line) for line in capture.splitlines())
+    return next((match.group(0).rstrip() for match in found if match), "")
+
+
+def titled_zero(server: TmuxServer, pane: str) -> None:
+    server.tmux("select-pane", "-t", pane, "-T", ZERO)
+    server.wait_until(lambda: server.display("#{pane_title}", pane) == ZERO)
+
+
+def opened_tree(server: TmuxServer, screen: Screen) -> str:
+    shell = screen.shown_pane
+    server.tmux("choose-tree", "-t", shell, "-F", TREE_FORMAT)
+    shown = screen.wait_for_capture(lambda capture: all(tree_row(capture, row) for row in TREE_ROWS), TREE_TIMEOUT)
+    screen.send("q")
+    server.wait_until(lambda: server.display("#{pane_mode}", shell) == "")
+    return shown
+
+
+class TestTitleThatIsZero:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def zero(cls, server: TmuxServer, screen: Screen) -> ZeroTitles:
+        working = agent.start_in_window(server, BUSY_WINDOW)
+        working.retitle(ZERO_TITLE)
+        claude_code.prompt(working)
+        waiting = agent.start_in_window(server, ZERO_WINDOW)
+        titled_zero(server, server.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", waiting.pane, BESIDE))
+        titled_zero(server, server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", LONE_WINDOW))
+        waiting.retitle(ZERO_TITLE)
+        claude_code.stop(waiting)
+        message = screen.wait_for_line(message_of(ZERO_WINDOW), f" › {ZERO}")
+        untitled = agent.start_in_window(server, UNTITLED_WINDOW)
+        server.tmux("split-window", "-d", "-t", untitled.pane)
+        claude_code.stop(untitled)
+        untitled_message = screen.wait_for_line(message_of(UNTITLED_WINDOW), ONE_OTHER)
+        return ZeroTitles(
+            waiting.expanded("@agent_window_suffix"),
+            message,
+            untitled_message,
+            waiting.expanded(WAITING_TREE),
+            working.expanded(WORKING_TREE),
+            opened_tree(server, screen),
+        )
+
+    def test_should_show_the_title_in_the_window_suffix_when_the_title_is_0(self, zero: ZeroTitles) -> None:
+        assert_that(zero.suffix).is_equal_to(f" ({ZERO} waiting...)")
+
+    def test_should_name_the_title_in_the_waiting_message_when_the_title_is_0(self, zero: ZeroTitles) -> None:
+        assert_that(zero.message).is_equal_to(f"{message_of(ZERO_WINDOW)} › {ZERO}")
+
+    def test_should_end_the_waiting_message_at_the_window_when_the_waiting_pane_of_two_has_no_title(
+        self, zero: ZeroTitles
+    ) -> None:
+        assert_that(zero.untitled_message).is_equal_to(f"{message_of(UNTITLED_WINDOW)}{ONE_OTHER}")
+
+    def test_should_show_the_title_in_the_tree_when_the_title_of_a_waiting_agent_is_0(self, zero: ZeroTitles) -> None:
+        assert_that(zero.waiting_tree).is_equal_to(f" ({ZERO} waiting 0m)")
+
+    def test_should_show_the_title_in_the_tree_when_the_title_of_a_working_agent_is_0(self, zero: ZeroTitles) -> None:
+        assert_that(zero.working_tree).is_equal_to(f" ({ZERO} working 0m)")
+
+    def test_should_show_the_pane_title_on_the_pane_row_of_the_tree_when_the_pane_title_is_0(
+        self, zero: ZeroTitles
+    ) -> None:
+        assert_that(tree_row(zero.tree, TITLED_PROGRAM)).is_equal_to(f'{TITLED_PROGRAM}: "{ZERO}"')
+
+    def test_should_show_the_pane_title_on_the_window_row_of_the_tree_when_the_title_of_its_only_pane_is_0(
+        self, zero: ZeroTitles
+    ) -> None:
+        assert_that(tree_row(zero.tree, LONE_WINDOW)).is_equal_to(f'{LONE_WINDOW}: "{ZERO}"')
