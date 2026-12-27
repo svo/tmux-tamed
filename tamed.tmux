@@ -4,6 +4,8 @@ root=$(cd "$(dirname "$0")" && pwd)
 
 tamed='#{q:@tamed_command}'
 tree='#{E:@agent_session_tree_format}'
+menu_held='tamed-sessions-held'
+menu_rest='tamed-sessions-rest'
 compact_below=100
 names_room=60
 waiting_names='#{S:#{?#{E:@agent_session_waiting},#{q/h:session_name} ,}}'
@@ -141,11 +143,19 @@ if enabled @tamed_trees; then
         \; bind-key -N 'Choose a window from a tree showing agent states' w choose-tree -Zw -F "$tree"
 fi
 
+if [ -n "$menu_key" ]; then
+    set -- "$@" \; bind-key -N 'Pass the first key typed before the sessions menu opened on to it' -T "$menu_held" Any \
+        switch-client -T "$menu_rest" '\;' send-keys -K \
+        \; bind-key -N 'Drop the other keys typed before the sessions menu opened' -T "$menu_rest" Any \
+        switch-client -T "$menu_rest"
+fi
+
 exit_status=0
 tmux "$@" \; run-shell -b "$tamed watch" || exit_status=1
 
 bind_chosen_key "$menu_key" 'Choose a session from a menu with waiting agents first' \
-    choose-tree -Zs -F "$tree" '\;' run-shell -b "TMUX_PANE=#{pane_id} $tamed sessions #{q:client_name}" || exit_status=1
+    choose-tree -Zs -F "$tree" '\;' switch-client -T "$menu_held" '\;' \
+    run-shell "TMUX_PANE=#{pane_id} $tamed sessions #{q:client_name}" '\;' run-shell -bC 'switch-client -T root' || exit_status=1
 
 bind_chosen_key "$next_key" 'Go to the next waiting agent' \
     run-shell -b "TMUX_PANE=#{pane_id} $tamed next #{q:client_name}" || exit_status=1

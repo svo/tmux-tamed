@@ -72,6 +72,13 @@ bind_tool_key() {
     tmux bind-key -N "$note" -T "$table" "$(literal "$key")" "$@" 2>&1
 }
 
+hold_keys() {
+    tmux bind-key -N "Pass the first key typed before the $2 opened on to it" -T "tamed-$1-held" Any \
+        switch-client -T "tamed-$1-rest" '\;' send-keys -K \; \
+        bind-key -N "Drop the other keys typed before the $2 opened" -T "tamed-$1-rest" Any \
+        switch-client -T "tamed-$1-rest"
+}
+
 tree_closer() {
     printf "if -F -t %s '##{==:##{pane_mode},tree-mode}' 'send-keys -t %s q'\n" "$1" "$1"
 }

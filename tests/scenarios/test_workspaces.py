@@ -12,7 +12,7 @@ from tests.support import plugin
 from tests.support.agent import start_in_window
 from tests.support.claude_code import resume_command, resumed_by, start_session
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import SESSION, TmuxServer
 
 PREFIX = "C-b"
 WORKSPACES_KEY = "W"
@@ -48,10 +48,20 @@ STYLED_FOLDER = "#[reverse]evil"
 EARLIER_START = "1"
 RESTORED_MARK = "@tamed_workspaces_restored"
 RESTORED = "Restored "
+SPARE_SESSION = "spare"
+ROOT_TABLE = "root"
 
 
 def press(screen: Screen, key: str) -> None:
     screen.send(PREFIX, key)
+
+
+def key_table_of(server: TmuxServer, screen: Screen) -> str:
+    return server.tmux("display-message", "-p", "-c", screen.client, "#{client_key_table}")
+
+
+def session_of(server: TmuxServer, screen: Screen) -> str:
+    return server.tmux("display-message", "-p", "-c", screen.client, "#{session_name}")
 
 
 def saved_folder(server: TmuxServer) -> Path:
@@ -845,6 +855,72 @@ class TestDeleteAWorkspace:
         self, removed: Removed
     ) -> None:
         assert_that(removed.message).contains("Deleted the workspace old")
+
+
+@dataclass(frozen=True)
+class TypedAhead:
+    sessions: list[str]
+    table: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestNumberTypedTogetherWithTheWorkspacesKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedAhead:
+        server.tmux("new-session", "-d", "-s", SPARE_SESSION)
+        write_workspace(saved_folder(server) / "fields.tsv", [Row("furrow", 0, "shell", server.work)])
+        screen.send(PREFIX, WORKSPACES_KEY, "1")
+        screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
+        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE, WAIT_TIMEOUT)
+        return TypedAhead(sessions(server), key_table_of(server, screen))
+
+    def test_should_restore_the_first_workspace_when_a_number_is_typed_together_with_the_workspaces_key(
+        self, typed: TypedAhead
+    ) -> None:
+        assert_that(typed.sessions).contains("furrow")
+
+    def test_should_go_back_to_the_root_table_when_a_key_typed_together_with_the_workspaces_key_has_reached_its_menu(
+        self, typed: TypedAhead
+    ) -> None:
+        assert_that(typed.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class RemovalTypedAhead:
+    removal_menu: str
+    session: str
+    table: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestNumberTypedTogetherWithTheDeleteKeyOfTheWorkspacesMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> RemovalTypedAhead:
+        server.tmux("new-session", "-d", "-s", SPARE_SESSION)
+        write_workspace(saved_folder(server) / "old.tsv", [Row("old", 0, "shell", server.work)])
+        open_menu(screen)
+        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE, WAIT_TIMEOUT)
+        screen.send("d", "1")
+        removal_menu = screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT)
+        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE, WAIT_TIMEOUT)
+        return RemovalTypedAhead(removal_menu, session_of(server, screen), key_table_of(server, screen))
+
+    def test_should_open_the_delete_menu_when_a_number_is_typed_together_with_the_delete_key_of_workspaces_menu(
+        self, typed: RemovalTypedAhead
+    ) -> None:
+        assert_that(typed.removal_menu).contains(REMOVAL_MENU)
+
+    def test_should_stay_in_the_session_when_a_number_is_typed_together_with_the_delete_key_of_workspaces_menu(
+        self, typed: RemovalTypedAhead
+    ) -> None:
+        assert_that(typed.session).is_equal_to(SESSION)
+
+    def test_should_go_back_to_the_root_table_when_workspaces_choose_removal_has_opened_the_delete_menu(
+        self, typed: RemovalTypedAhead
+    ) -> None:
+        assert_that(typed.table).is_equal_to(ROOT_TABLE)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_workspaces_key {CHOSEN_KEY}")

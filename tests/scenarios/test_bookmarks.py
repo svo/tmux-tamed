@@ -29,6 +29,8 @@ SESSION_FLAG = "#{E:@tamed_bookmark_session_flag}"
 USER_PREFIX = "<p>"
 IN_NO_MODE = "0"
 DASHED_SESSION = "-dash"
+LATER_STAMP = "1700000100"
+ROOT_TABLE = "root"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -112,6 +114,39 @@ class TestBookmarksMenuGoesToABookmarkedPane:
 
     def test_should_close_the_tree_under_the_menu_when_bookmarks_menu_goes_to_a_pane(self, chosen: Chosen) -> None:
         assert_that(chosen.pane_mode).is_equal_to(IN_NO_MODE)
+
+
+@dataclass(frozen=True)
+class ChosenAhead:
+    second: str
+    shown: str
+    table: str
+
+
+class TestNumberTypedTogetherWithTheBookmarksMenuKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> ChosenAhead:
+        first = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", OTHER_SESSION)
+        second = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{OTHER_SESSION}:")
+        server.tmux("set-option", "-p", "-t", first, "@tamed_bookmark", STAMP)
+        server.tmux("set-option", "-p", "-t", second, "@tamed_bookmark", LATER_STAMP)
+        screen.send(PREFIX, MENU_KEY, "2")
+        server.wait_until(lambda: client_format(server, screen, "#{pane_id}") == second, WAIT_TIMEOUT)
+        server.wait_until(lambda: client_format(server, screen, "#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+        return ChosenAhead(
+            second, client_format(server, screen, "#{pane_id}"), client_format(server, screen, "#{client_key_table}")
+        )
+
+    def test_should_go_to_the_second_bookmark_when_a_number_is_typed_together_with_the_bookmarks_menu_key(
+        self, chosen: ChosenAhead
+    ) -> None:
+        assert_that(chosen.shown).is_equal_to(chosen.second)
+
+    def test_should_go_back_to_the_root_table_when_a_key_typed_together_with_the_bookmarks_menu_key_has_reached_it(
+        self, chosen: ChosenAhead
+    ) -> None:
+        assert_that(chosen.table).is_equal_to(ROOT_TABLE)
 
 
 @dataclass(frozen=True)
