@@ -48,11 +48,18 @@ next_stamp() {
         '
 }
 
+own_session() {
+    tmux list-clients -F "#{client_name}$tab#{session_id}" | name=$client awk -F "$tab" '
+        ($1 "") == (ENVIRON["name"] "") { print $2; exit }
+    '
+}
+
 bookmarked() {
     height=$(tmux display-message -p -c "$client" '#{client_height}')
+    own=$(own_session)
     tmux list-panes -a -f '#{@tamed_bookmark}' \
-        -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},  #{pane_title},}" |
-        LC_ALL=C sort -t "$tab" -k1,1n -k2.2,2n |
+        -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{==:#{session_id},$own}$tab#{session_activity}$tab#{session_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},  #{pane_title},}" |
+        LC_ALL=C sort -t "$tab" -k1,1n -k2.2,2n -k3,3nr -k4,4nr -k5.2,5n |
         awk -F "$tab" -v OFS="$unit" -v room="$((height - 7))" '
             function esc(text, out, run, size) {
                 out = ""
@@ -73,7 +80,7 @@ bookmarked() {
                     hidden++
                     next
                 }
-                print $2, (listed < 10 ? listed : ""), ($3 ~ /^-/ ? "#[default]" : "") esc($3)
+                print $5 ":." $2, (listed < 10 ? listed : ""), ($6 ~ /^-/ ? "#[default]" : "") esc($6)
             }
             END {
                 if (hidden)
