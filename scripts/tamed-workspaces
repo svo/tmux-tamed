@@ -114,6 +114,17 @@ save() {
         mv -f "$1.$$" "$1"
 }
 
+set_aside() {
+    started=$(tmux display-message -p '#{start_time}')
+    if [ -f "$autosaved" ]; then
+        read -r _ _ server _ <"$autosaved"
+        lines=$(wc -l <"$autosaved")
+        if [ "$server" != "$started" ] && [ $((lines)) -gt 2 ]; then
+            mv -f "$autosaved" "$before"
+        fi
+    fi
+}
+
 describe() {
     awk -F "$tab" '
         NR == 1 { saved = $4; next }
@@ -435,19 +446,13 @@ autosave)
         [ $((now - ${since:-$now})) -ge 60 ] || exit 0
         tmux set-option -g @tamed_workspaces_saving "$now"
     fi
-    sleep 5
-    tmux set-option -gu @tamed_workspaces_saving
     workspace=$(server_workspace)
     autosaved=$workspace.tsv
     before=$workspace-before-restart.tsv
-    started=$(tmux display-message -p '#{start_time}')
-    if [ -f "$autosaved" ]; then
-        read -r _ _ server _ <"$autosaved"
-        lines=$(wc -l <"$autosaved")
-        if [ "$server" != "$started" ] && [ $((lines)) -gt 2 ]; then
-            mv -f "$autosaved" "$before"
-        fi
-    fi
+    set_aside
+    sleep 5
+    tmux set-option -gu @tamed_workspaces_saving
+    set_aside
     save "$autosaved"
     ;;
 menu)

@@ -19,6 +19,7 @@ WORKSPACES_KEY = "W"
 CHOSEN_KEY = "V"
 WAIT_TIMEOUT = 10.0
 AUTOSAVE_TIMEOUT = 20.0
+SET_ASIDE_TIMEOUT = 2.0
 LONG_MESSAGES = "set -g display-time 10000"
 NON_LOGIN_PANES = "set -g default-command /bin/sh"
 HEADER = "#tmux-workspace\t1"
@@ -29,6 +30,7 @@ REMOTE_ID = "remote-7c2d"
 OTHER_REMOTE_ID = "other-5e1a"
 UNKNOWN_AGENT = "quokka unread-42"
 MENU_MARK = "Save as"
+OFFER = "Restore from before tmux restarted"
 SAVE_PROMPT = "Save workspace as:"
 SAVE_COLUMNS = 14
 RESUME_COLUMN = 12
@@ -800,6 +802,64 @@ class TestRestoreFromBeforeTmuxRestarted:
 
     def test_should_create_its_sessions_when_workspaces_restore_runs(self, restored: Restored) -> None:
         assert_that(restored.sessions).contains("vineyard")
+
+
+@dataclass(frozen=True)
+class OfferedAtOnce:
+    menu: str
+    kept: bool
+    saved: bool
+
+
+def orchard(server: TmuxServer) -> list[Row]:
+    return [Row("orchard", 0, "trees", folder(server, "orchard")), Row("cellar", 0, "casks", server.work)]
+
+
+def open_menu_during_the_first_autosave(server: TmuxServer, screen: Screen) -> OfferedAtOnce:
+    autosave = autosaved_by(server)
+    write_workspace(autosave, vineyard(server), started=EARLIER_START)
+    written = text_of(autosave)
+    server.tmux("new-session", "-d", "-s", "harvest")
+    server.wait_until(lambda: not autosave.exists(), SET_ASIDE_TIMEOUT)
+    menu = open_menu(screen)
+    return OfferedAtOnce(menu, text_of(kept_from_before_restart_by(server)) == written, saved_with(autosave, "harvest"))
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreOfferedDuringTheFirstAutosave:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def offered(cls, server: TmuxServer, screen: Screen) -> OfferedAtOnce:
+        return open_menu_during_the_first_autosave(server, screen)
+
+    def test_should_offer_to_restore_it_when_workspaces_menu_opens_before_the_first_autosave_has_saved(
+        self, offered: OfferedAtOnce
+    ) -> None:
+        assert_that(offered.menu).contains(f"{OFFER} · 1 session,")
+
+    def test_should_save_only_after_its_five_seconds_when_workspaces_autosave_has_set_the_earlier_sessions_aside(
+        self, offered: OfferedAtOnce
+    ) -> None:
+        assert_that(offered.saved).is_false()
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestRestoreOfferedDuringTheFirstAutosaveAfterTwoRestarts:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def offered(cls, server: TmuxServer, screen: Screen) -> OfferedAtOnce:
+        write_workspace(kept_from_before_restart_by(server), orchard(server))
+        return open_menu_during_the_first_autosave(server, screen)
+
+    def test_should_offer_the_server_that_just_stopped_when_workspaces_menu_opens_before_the_first_autosave_has_saved(
+        self, offered: OfferedAtOnce
+    ) -> None:
+        assert_that(offered.menu).contains(f"{OFFER} · 1 session,")
+
+    def test_should_replace_the_older_servers_workspace_when_workspaces_autosave_sets_the_last_servers_aside(
+        self, offered: OfferedAtOnce
+    ) -> None:
+        assert_that(offered.kept).is_true()
 
 
 def shell_row(session: str, home: Path, window: int = 0, pane: int = 0) -> Row:
