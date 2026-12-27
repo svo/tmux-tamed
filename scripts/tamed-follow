@@ -31,8 +31,48 @@ unescape() {
     printf '%b' "$format"
 }
 
+reach=8
+most=7000
+
+line_motions() {
+    LC_ALL=C awk -v reach="$reach" -v most="$most" '
+        NR == 1 {
+            at = $1 - $2
+            top = -$2
+            bottom = top + $3 - 1
+            next
+        }
+        {
+            wrapped[$1] = $2 ~ /W/
+            size[$1] = length($0)
+        }
+        END {
+            first = at
+            while (wrapped[first - 1])
+                first--
+            last = at
+            while (wrapped[last])
+                last++
+            from = first < top - reach ? top - reach - 1 : first
+            to = last > bottom + reach ? bottom + reach + 1 : last
+            for (row = from; row <= to; row++)
+                held += size[row]
+            while (held > most && (from < at - 1 || to > at + 1))
+                if (to <= at + 1 || from < at - 1 && at - from > to - at)
+                    held -= size[from++]
+                else
+                    held -= size[to--]
+            print (from > first ? at - from " cursor-up" : "1 start-of-line"), (to < last ? to - from " cursor-down" : "1 end-of-line")
+        }
+    '
+}
+
+into_scratch() {
+    format_text "cat >$(shell_quoted "$scratch/$1.part") && mv $(shell_quoted "$scratch/$1.part") $(shell_quoted "$scratch/$1")"
+}
+
 under_cursor() {
-    printf '%s\n%s\n' "$1" "$2" | LC_ALL=C awk '
+    LC_ALL=C awk -v from="$3" -v to="$4" '
         function span(pattern, rest, offset) {
             rest = line
             offset = 0
@@ -46,9 +86,19 @@ under_cursor() {
             }
             return 0
         }
-        NR == 1 { line = $0 }
-        NR == 2 { at = length($0) + 1 }
+        BEGIN { RS = "\036" }
+        {
+            past_end[NR] = sub(/\n$/, "")
+            gsub(/\n/, " ")
+            text[NR] = $0
+        }
         END {
+            if (NR != 2)
+                exit
+            line = text[1]
+            at = length(text[2])
+            if (past_end[2] && at == length(line))
+                at++
             if (span("\\[\\[[^]]*\\]\\]") || span("\\[[^]]*\\]\\([^)]*\\)"))
                 exit
             if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/)
@@ -59,9 +109,40 @@ under_cursor() {
             stop = at
             while (stop < length(line) && substr(line, stop + 1, 1) !~ /[[:space:]]/)
                 stop++
+            if (from == "cursor-up" && start == 1 || to == "cursor-down" && stop == length(line))
+                exit 1
             print substr(line, start, stop - start + 1)
         }
-    '
+    ' "$1" "$2"
+}
+
+read_under_cursor() {
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/tamed-follow.XXXXXX") || {
+        tmux send-keys -t "$pane" -X cancel
+        return 0
+    }
+    read -r back from forth to <<EOF
+$(tmux display-message -p -t "$pane" '#{copy_cursor_y} #{scroll_position} #{pane_height}' \; \
+        capture-pane -M -p -L -N -F -t "$pane" -S "#{e|-:0,#{e|+:#{scroll_position},$((reach + 2))}}" \
+        -E "#{e|+:#{e|-:#{pane_height},#{scroll_position}},$reach}" | line_motions)
+EOF
+    status=0
+    if tmux send-keys -t "$pane" -X begin-selection \; \
+        send-keys -t "$pane" -X rectangle-off \; \
+        send-keys -t "$pane" -X -N "$back" "$from" \; \
+        send-keys -t "$pane" -X pipe-no-clear "$(into_scratch before)" \; \
+        send-keys -t "$pane" -X begin-selection \; \
+        send-keys -t "$pane" -X -N "$forth" "$to" \; \
+        send-keys -t "$pane" -X pipe-and-cancel "$(into_scratch line)"; then
+        tries=0
+        until [ -e "$scratch/line" ] && [ -e "$scratch/before" ] || [ "$tries" -ge 200 ]; do
+            tries=$((tries + 1))
+            sleep 0.01
+        done
+        under_cursor "$scratch/line" "$scratch/before" "$from" "$to" || status=$?
+    fi
+    rm -rf "$scratch"
+    return "$status"
 }
 
 edit() {
@@ -233,21 +314,19 @@ selection)
     ;;
 cursor)
     starts "$@"
-    unit=$(printf '\037')
-    IFS=$unit read -r x target line <<EOF
-$(tmux display-message -p -t "$pane" "#{copy_cursor_x}$unit#{copy_cursor_hyperlink}$unit#{copy_cursor_line}")
-EOF
-    exact=
+    target=$(tmux display-message -p -t "$pane" '#{copy_cursor_hyperlink}')
     if [ -n "$target" ]; then
-        exact=1
+        tmux send-keys -t "$pane" -X cancel
+        follow "$target" 1
     else
-        before=
-        [ "$((x))" -eq 0 ] || before=$(tmux set-option -p -t "$pane" @tamed_follow_line "($(printf '%s' "$line" | tr '#' _))" \; \
-            display-message -p -t "$pane" "#{=$((x + 1)):@tamed_follow_line}" \; set-option -pu -t "$pane" @tamed_follow_line)
-        target=$(under_cursor "$line" "${before#?}")
+        cut=0
+        target=$(read_under_cursor) || cut=$?
+        if [ "$cut" -eq 1 ]; then
+            say "$client" "Too long to follow from the cursor: select it and press $(setting @tamed_follow_key O)"
+        else
+            follow "$target"
+        fi
     fi
-    tmux send-keys -t "$pane" -X cancel
-    follow "$target" "$exact"
     ;;
 link)
     starts "$@"

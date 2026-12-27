@@ -24,8 +24,8 @@ WAIT_TIMEOUT = 10.0
 VI_KEYS = "set -g mode-keys vi"
 LONG_MESSAGES = "set -g display-time 10000"
 NOTES_DIR = "@tamed_notes_dir"
-LINE_OPTION = "#{@tamed_follow_line}"
 LINK_OPTION = "#{@tamed_follow_link}"
+IN_MODE = "#{pane_in_mode}"
 URL = "https://example.com/page"
 LINK = "https://example.org/linked"
 STOPPED_CLOCK = 1_000_000_000
@@ -57,6 +57,19 @@ LINE_BREAK_FOLDER = "new\nline"
 UNIT = "\x1f"
 SLOW_FOLLOW = Path(__file__).resolve().parents[1] / "support" / "slow_follow"
 SECOND_HELPER_WAIT = 3.0
+TRACKED_FILE = "tracked.txt"
+AFTER_A_TAB = f"\tmodified:   {TRACKED_FILE}"
+SKIN_TONED_THUMB = "\U0001f44d\U0001f3fd"
+AFTER_AN_EMOJI = f"{SKIN_TONED_THUMB} {URL} tail"
+WRAPPED_LINK = "https://example.com/" + "/".join(f"part{number:02d}" for number in range(10))
+WRAPPED_LINE = f"{'w' * 180} {WRAPPED_LINK} end"
+LAST_PART = "part09"
+TOO_LONG_LINE = (
+    "printf 'https://example.com/%s%s%s\\n' \"$(printf '%06000d' 0 | tr 0 a)\" middle "
+    "\"$(printf '%06000d' 0 | tr 0 b)\"; sleep 600"
+)
+TOO_LONG = "Too long to follow from the cursor: select it and press O"
+ODD_TEMPORARY = "t m'p #1; $(touch pwned)"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -64,8 +77,8 @@ def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown
     server.wait_until(lambda: shown in server.tmux("capture-pane", "-p", "-t", pane), WAIT_TIMEOUT)
 
 
-def show_line(server: TmuxServer, pane: str, folder: Path, line: str) -> None:
-    run_in_pane(server, pane, folder, f"printf '%s\\n' '{line}'; sleep 600", line)
+def show_line(server: TmuxServer, pane: str, folder: Path, line: str, shown: str = "") -> None:
+    run_in_pane(server, pane, folder, f"printf '%s\\n' '{line}'; sleep 600", shown or line)
     server.tmux("copy-mode", "-t", pane)
 
 
@@ -176,7 +189,8 @@ def follow_the_link_under_the_cursor(server: TmuxServer, screen: Screen) -> None
 class FollowedPath:
     edit: list[str]
     file: str
-    line_option: str
+    buffers: str
+    in_mode: str
 
 
 @pytest.mark.server_settings(VI_KEYS)
@@ -193,7 +207,7 @@ class TestFollowAPathUnderTheCursor:
         put_cursor_on(server, pane, "todo.md")
         screen.send(FOLLOW_KEY)
         edit = first_edit(server)
-        return FollowedPath(edit, str(target), server.display(LINE_OPTION, pane))
+        return FollowedPath(edit, str(target), server.tmux("list-buffers"), server.display(IN_MODE, pane))
 
     def test_should_open_the_file_at_its_line_when_follow_cursor_finds_a_path(self, followed: FollowedPath) -> None:
         assert_that([followed.edit[1], resolved(followed.edit[2])]).is_equal_to(
@@ -203,10 +217,137 @@ class TestFollowAPathUnderTheCursor:
     def test_should_start_the_editor_beside_the_file_when_follow_cursor_opens_it(self, followed: FollowedPath) -> None:
         assert_that(resolved(followed.edit[0])).is_equal_to(resolved(str(Path(followed.file).parent)))
 
-    def test_should_leave_no_tamed_follow_line_when_follow_cursor_has_read_the_line(
-        self, followed: FollowedPath
+    def test_should_make_no_paste_buffer_when_follow_cursor_has_read_the_line(self, followed: FollowedPath) -> None:
+        assert_that(followed.buffers).is_empty()
+
+    def test_should_leave_copy_mode_when_follow_cursor_has_read_the_line(self, followed: FollowedPath) -> None:
+        assert_that(followed.in_mode).is_equal_to("0")
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAPathAfterATab:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def edited(cls, server: TmuxServer, screen: Screen) -> Edited:
+        file = server.work / TRACKED_FILE
+        file.write_text("text\n", encoding="utf-8")
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, AFTER_A_TAB, TRACKED_FILE)
+        put_cursor_on(server, pane, TRACKED_FILE)
+        server.tmux("send-keys", "-t", pane, "-X", "-N", str(len(TRACKED_FILE) - 1), "cursor-right")
+        screen.send(FOLLOW_KEY)
+        return Edited([resolved(path) for path in first_edit(server)[1:]], resolved(str(file)))
+
+    def test_should_open_the_file_when_follow_cursor_is_on_the_last_character_of_a_path_after_a_tab(
+        self, edited: Edited
     ) -> None:
-        assert_that(followed.line_option).is_empty()
+        assert_that(edited.edit).is_equal_to([edited.file])
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowALinkAfterAnEmojiOfSeveralCodePoints:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> str:
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, AFTER_AN_EMOJI, f"{URL} tail")
+        put_cursor_on(server, pane, URL)
+        screen.send(FOLLOW_KEY)
+        return first_opened(server)
+
+    def test_should_open_the_link_when_follow_cursor_is_on_its_first_character_after_an_emoji_of_two_code_points(
+        self, opened: str
+    ) -> None:
+        assert_that(opened).is_equal_to(URL)
+
+
+@dataclass(frozen=True)
+class Wrapped:
+    from_first_row: str
+    from_second_row: str
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAWrappedLink:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def wrapped(cls, server: TmuxServer, screen: Screen) -> Wrapped:
+        pane = screen.shown_pane
+        show_line(server, pane, server.work, WRAPPED_LINE, f"{LAST_PART} end")
+        put_cursor_on(server, pane, LAST_PART)
+        screen.send(FOLLOW_KEY)
+        from_second_row = first_opened(server)
+        server.opened_file.unlink(missing_ok=True)
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, "https")
+        screen.send(FOLLOW_KEY)
+        return Wrapped(first_opened(server), from_second_row)
+
+    def test_should_open_the_whole_link_when_follow_cursor_is_on_the_first_row_of_a_link_that_wraps(
+        self, wrapped: Wrapped
+    ) -> None:
+        assert_that(wrapped.from_first_row).is_equal_to(WRAPPED_LINK)
+
+    def test_should_open_the_whole_link_when_follow_cursor_is_on_the_second_row_of_a_link_that_wraps(
+        self, wrapped: Wrapped
+    ) -> None:
+        assert_that(wrapped.from_second_row).is_equal_to(WRAPPED_LINK)
+
+
+@dataclass(frozen=True)
+class TooLong:
+    shown: str
+    opened: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowALinkTooLongToFollowFromTheCursor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def too_long(cls, server: TmuxServer, screen: Screen) -> TooLong:
+        pane = screen.shown_pane
+        run_in_pane(server, pane, server.work, TOO_LONG_LINE, "bbbb")
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, "middle")
+        screen.send(FOLLOW_KEY)
+        return TooLong(screen.wait_for_text(TOO_LONG, WAIT_TIMEOUT), server.opened())
+
+    def test_should_say_to_select_it_when_follow_cursor_is_on_a_link_longer_than_it_reads(
+        self, too_long: TooLong
+    ) -> None:
+        assert_that(too_long.shown).contains(TOO_LONG)
+
+    def test_should_open_nothing_when_follow_cursor_is_on_a_link_longer_than_it_reads(self, too_long: TooLong) -> None:
+        assert_that(too_long.opened).is_empty()
+
+
+@dataclass(frozen=True)
+class Scratch:
+    opened: str
+    left: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowTheCursorWithATemporaryFolderNamedWithQuotesAndAHash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scratch(cls, server: TmuxServer, screen: Screen) -> Scratch:
+        temporary = server.work / ODD_TEMPORARY
+        temporary.mkdir()
+        server.tmux("set-environment", "-g", "TMPDIR", str(temporary))
+        follow_the_link_under_the_cursor(server, screen)
+        opened = first_opened(server)
+        return Scratch(opened, sorted(path.name for path in temporary.iterdir()))
+
+    def test_should_open_the_link_when_follow_cursor_reads_through_a_temporary_folder_named_with_quotes_and_a_hash(
+        self, scratch: Scratch
+    ) -> None:
+        assert_that(scratch.opened).is_equal_to(URL)
+
+    def test_should_leave_nothing_in_the_temporary_folder_when_follow_cursor_has_read_the_line(
+        self, scratch: Scratch
+    ) -> None:
+        assert_that(scratch.left).is_empty()
 
 
 @pytest.mark.server_settings(VI_KEYS)
