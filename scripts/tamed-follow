@@ -154,6 +154,28 @@ binary() {
     [ -s "$1" ] && ! LC_ALL=C grep -qI '' "$1"
 }
 
+in_notes() {
+    [ ! -L "$1" ] &&
+        vault=$(cd -P -- "$notes" && pwd -P) &&
+        folder=$(cd -P -- "$(dirname "$1")" && pwd -P) || return 1
+    case $folder/ in
+    "$vault"/*) return 0 ;;
+    esac
+    return 1
+}
+
+media() {
+    case $(printf '%s\n' "${1##*/}" | LC_ALL=C tr '[:upper:]' '[:lower:]') in
+    *.png | *.jpg | *.jpeg | *.gif | *.webp | *.heic | *.heif | *.tif | *.tiff | *.bmp | *.pdf) ;;
+    *.mp3 | *.m4a | *.wav | *.aif | *.aiff | *.flac | *.mp4 | *.m4v | *.mov | *.mkv | *.webm) ;;
+    *) return 1 ;;
+    esac
+    case $(file -bL --mime-type "$1") in
+    image/* | audio/* | video/* | application/pdf) return 0 ;;
+    esac
+    return 1
+}
+
 wikilink() {
     name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 1
@@ -276,6 +298,8 @@ follow() {
     elif binary "$path"; then
         if [ -x "$path" ]; then
             say "$client" "Not opening the executable $(shortened "$path")"
+        elif [ -n "$exact" ] && ! in_notes "$path" && ! media "$path"; then
+            say "$client" "Not opening the hyperlinked file $(shortened "$path")"
         else
             open_elsewhere "$client" "$path"
         fi

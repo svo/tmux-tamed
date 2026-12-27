@@ -8,6 +8,11 @@
         pkg: procps
       become: true
 
+    - name: Install file for the media check of following a hyperlink
+      ansible.builtin.apt:
+        pkg: file
+      become: true
+
   roles:
     - git
     - python
