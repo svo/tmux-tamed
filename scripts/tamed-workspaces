@@ -126,12 +126,15 @@ save() {
         mv -f "$1.$$" "$1"
 }
 
+worth_keeping() {
+    awk -F "$tab" 'NR > 1 && (NR > 2 || $12 != "" || $13 != "" || $14 != "") { kept = 1; exit } END { exit !kept }' "$1"
+}
+
 set_aside() {
     started=$(tmux display-message -p '#{start_time}')
     if [ -f "$autosaved" ]; then
         read -r _ _ server _ <"$autosaved"
-        lines=$(wc -l <"$autosaved")
-        if [ "$server" != "$started" ] && [ $((lines)) -gt 2 ]; then
+        if [ "$server" != "$started" ] && worth_keeping "$autosaved"; then
             mv -f "$autosaved" "$before"
         fi
     fi
@@ -207,27 +210,58 @@ untouched_shells() {
     ' "$1"
 }
 
-place() {
-    as=$1
+pane_rows() {
+    tr '\t' '\037' <"$1" | awk -F "$unit" 'NR > 1 && (NF == 13 || NF == 14)'
+}
+
+open_sessions() {
+    existing=$nl$(tmux list-sessions -F "#{session_name}$nl#{@tamed_workspaces_restored}$nl#{start_time}$tab#{session_name}")$nl
+    read -r _ _ origin _ <"$1"
+    untouched=$nl$(untouched_shells "$1")$nl
+}
+
+already_open() {
     mark=
     case $1 in
     *[!0123456789]*)
         case $existing in
-        *"$nl$1$nl"*) return 1 ;;
+        *"$nl$1$nl"*) return 0 ;;
         esac
-        return 0
+        return 1
         ;;
     esac
     mark=$origin$tab$1
     case $existing in
-    *"$nl$mark$nl"*) return 1 ;;
+    *"$nl$mark$nl"*) return 0 ;;
     esac
     case $existing in
     *"$nl$1$nl"*) ;;
-    *) return 0 ;;
+    *) return 1 ;;
     esac
     case $untouched in
-    *"$nl$1$nl"*) return 1 ;;
+    *"$nl$1$nl"*) return 0 ;;
+    esac
+    return 1
+}
+
+restorable() {
+    [ -f "$1" ] || return 1
+    open_sessions "$1"
+    while IFS= read -r name; do
+        [ -z "$name" ] || already_open "$name" || return 0
+    done <<EOF
+$(pane_rows "$1" | awk -F "$unit" '!seen[$1]++ { print $1 }')
+EOF
+    return 1
+}
+
+place() {
+    as=$1
+    ! already_open "$1" || return 1
+    [ -n "$mark" ] || return 0
+    case $existing in
+    *"$nl$1$nl"*) ;;
+    *) return 0 ;;
     esac
     while :; do
         case $taken in
@@ -251,10 +285,8 @@ restore_from() {
         say "$client" 'There is no workspace to restore'
         return 1
     }
-    existing=$nl$(tmux list-sessions -F "#{session_name}$nl#{@tamed_workspaces_restored}$nl#{start_time}$tab#{session_name}")$nl
-    read -r _ _ origin _ <"$1"
+    open_sessions "$1"
     taken=$existing$(awk -F "$tab" 'NR > 1 && !seen[$1]++ { print $1 }' "$1")$nl
-    untouched=$nl$(untouched_shells "$1")$nl
     spare=0
     renumbered=0
     moved=
@@ -322,7 +354,7 @@ EOF
         fi
         [ "$pactive" != 1 ] || focus=$last
     done <<EOF
-$(tr '\t' '\037' <"$1" | awk -F "$unit" 'NR > 1 && (NF == 13 || NF == 14)')
+$(pane_rows "$1")
 EOF
     close_window
     close_session
@@ -486,7 +518,7 @@ menu)
     before=$(server_workspace)-before-restart.tsv
     entries=
     kept=4
-    if [ -f "$before" ]; then
+    if restorable "$before"; then
         entries="Restore from before tmux restarted${unit}r$unit$(describe "$before")$nl"
         kept=6
     fi
