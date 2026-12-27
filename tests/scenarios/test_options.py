@@ -14,7 +14,10 @@ from tests.support.tmux import TmuxServer
 EXPOSED_STATUS_PART = "#{E:@agent_status_right}"
 COMPACT_STATUS_PART = "#{E:@agent_status_right_compact}"
 COMPACT_BELOW = "100"
-STATUS_PART = f"#{{?#{{e|<:#{{client_width}},{COMPACT_BELOW}}},{COMPACT_STATUS_PART},{EXPOSED_STATUS_PART}}}"
+NAMES_ROOM = "60"
+WAITING_NAMES_FORMAT = "#{S:#{?#{E:@agent_session_waiting},#{q/h:session_name} ,}}"
+COMPACT_WHEN = f"#{{||:#{{e|<:#{{client_width}},{COMPACT_BELOW}}},#{{e|>:#{{w:{WAITING_NAMES_FORMAT}}},{NAMES_ROOM}}}}}"
+STATUS_PART = f"#{{?{COMPACT_WHEN},{COMPACT_STATUS_PART},{EXPOSED_STATUS_PART}}}"
 WAITING_COUNT_FORMAT = "#{E:@agent_waiting_count}"
 TREE_FORMAT = "#{E:@agent_session_tree_format}"
 NEXT_COMMAND = "#{q:@tamed_command} next "
@@ -76,6 +79,18 @@ WORKING = "working"
 WATCH_TIMEOUT = 10.0
 SHORT_QUIET = "3"
 QUIET_TIMEOUT = 15.0
+WIDE_SCREEN = tmux.WIDTH
+LONG_NAMED_SESSIONS = (
+    "customer-portal-dashboard",
+    "payment-settlement-worker",
+    "inventory-stock-scheduler",
+    "analytics-pipeline-runner",
+)
+FOUR_WAITING = " 4 waiting "
+NAMES_AT_THE_ROOM = ("customer-portal-dashboard", "zürich-payment-settlement-workers")
+NAME_PAST_THE_ROOM = "customer-portal-dashboards"
+TWO_WAITING = " 2 waiting "
+NAMES_LABEL = "waiting:"
 
 
 def quoted(value: str) -> str:
@@ -405,6 +420,88 @@ class TestStatusLineOnAWideAndANarrowClient:
         self, drawn: TwoClients
     ) -> None:
         assert_that(drawn.narrow).contains(THREE_WAITING)
+
+
+def listed(names: tuple[str, ...]) -> str:
+    return f"{NAMES_LABEL} {' '.join(names)} "
+
+
+def start_waiting_sessions(server: TmuxServer, names: tuple[str, ...]) -> None:
+    for name in names:
+        claude_code.start_session(agent.start_in_session(server, name))
+
+
+@dataclass(frozen=True)
+class LongNames:
+    shown: str
+    exposed: str
+
+
+class TestStatusLineWithLongNamedSessionsWaiting:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def drawn(cls, server: TmuxServer, screen: Screen) -> LongNames:
+        lay_out_the_main_session(server)
+        claude_code.prompt(agent.start_in_session(server, BUILD_SESSION))
+        start_waiting_sessions(server, LONG_NAMED_SESSIONS)
+        return LongNames(drawn_line(screen, WIDE_SCREEN, FOUR_WAITING), server.expand(EXPOSED_STATUS_PART))
+
+    def test_should_keep_the_clock_at_the_end_of_the_status_line_when_long_named_sessions_wait_on_a_wide_client(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.shown).matches(CLOCK.pattern)
+
+    def test_should_keep_the_whole_working_count_when_long_named_sessions_wait_on_a_wide_client(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.shown).contains(f" {WORKING_COUNT} ")
+
+    def test_should_show_the_number_of_waiting_agents_when_long_named_sessions_wait_on_a_wide_client(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.shown).contains(FOUR_WAITING)
+
+    def test_should_name_no_waiting_session_when_long_named_sessions_wait_on_a_wide_client(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.shown).does_not_contain(NAMES_LABEL)
+
+    def test_should_keep_the_whole_window_list_when_long_named_sessions_wait_on_a_wide_client(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.shown).contains(WINDOW_LIST)
+
+    def test_should_still_list_every_waiting_session_in_agent_status_right_when_long_named_sessions_wait(
+        self, drawn: LongNames
+    ) -> None:
+        assert_that(drawn.exposed).contains(listed(LONG_NAMED_SESSIONS))
+
+
+@dataclass(frozen=True)
+class NamesAtTheRoom:
+    filling: str
+    past: str
+
+
+class TestStatusLineWithWaitingNamesAtTheRoomForThem:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def drawn(cls, server: TmuxServer, screen: Screen) -> NamesAtTheRoom:
+        lay_out_the_main_session(server)
+        start_waiting_sessions(server, NAMES_AT_THE_ROOM)
+        filling = drawn_line(screen, WIDE_SCREEN, NAMES_AT_THE_ROOM[-1])
+        server.tmux("rename-session", "-t", NAMES_AT_THE_ROOM[0], NAME_PAST_THE_ROOM)
+        return NamesAtTheRoom(filling, drawn_line(screen, WIDE_SCREEN, TWO_WAITING))
+
+    def test_should_list_the_waiting_sessions_when_their_names_take_60_columns_on_a_wide_client(
+        self, drawn: NamesAtTheRoom
+    ) -> None:
+        assert_that(drawn.filling).contains(listed(NAMES_AT_THE_ROOM))
+
+    def test_should_show_the_number_of_waiting_agents_when_their_names_take_61_columns_on_a_wide_client(
+        self, drawn: NamesAtTheRoom
+    ) -> None:
+        assert_that(drawn.past).contains(TWO_WAITING)
 
 
 @dataclass(frozen=True)
