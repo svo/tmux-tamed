@@ -74,6 +74,8 @@ ACCENTED_TITLE = "é" * 16
 DASHED_TITLE = "Deploy the staging cluster"
 WIDE_SESSION = "語" * 10
 LONG_SESSION = "orchard-before-the-autumn-frost"
+MODE_NAME = "[tmux]"
+NAMED_WINDOW = "work"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -222,6 +224,48 @@ class TestBookmarkToggledByItsKey:
 
     def test_should_say_the_bookmark_is_removed_when_bookmarks_toggle_has_unmarked_it(self, toggled: Toggled) -> None:
         assert_that(toggled.unmarked_message).contains(REMOVED)
+
+
+@dataclass(frozen=True)
+class ToggledInCopyMode:
+    program: str
+    marked_message: str
+    unmarked_message: str
+    named_message: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestBookmarkToggledInCopyMode:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def toggled(cls, server: TmuxServer, screen: Screen) -> ToggledInCopyMode:
+        pane = screen.shown_pane
+        server.tmux("copy-mode", "-t", pane)
+        server.wait_until(lambda: server.display("#{window_name}", pane) == MODE_NAME, WAIT_TIMEOUT)
+        press(screen, TOGGLE_KEY)
+        marked_message = screen.wait_for_line(BOOKMARKED, timeout=WAIT_TIMEOUT)
+        press(screen, TOGGLE_KEY)
+        unmarked_message = screen.wait_for_line(REMOVED, timeout=WAIT_TIMEOUT)
+        server.tmux("rename-window", "-t", pane, NAMED_WINDOW)
+        press(screen, TOGGLE_KEY)
+        named_message = screen.wait_for_line(BOOKMARKED, timeout=WAIT_TIMEOUT)
+        program = server.display("#{pane_current_command}", pane)
+        return ToggledInCopyMode(program, marked_message, unmarked_message, named_message)
+
+    def test_should_name_the_window_by_its_program_when_bookmarks_toggle_runs_in_copy_mode(
+        self, toggled: ToggledInCopyMode
+    ) -> None:
+        assert_that(toggled.marked_message).is_equal_to(f"{BOOKMARKED}{SESSION} › {toggled.program}")
+
+    def test_should_name_the_window_by_its_program_when_bookmarks_toggle_removes_a_bookmark_in_copy_mode(
+        self, toggled: ToggledInCopyMode
+    ) -> None:
+        assert_that(toggled.unmarked_message).is_equal_to(f"{REMOVED}{SESSION} › {toggled.program}")
+
+    def test_should_name_the_window_as_it_was_named_when_bookmarks_toggle_runs_in_a_window_renamed_by_hand(
+        self, toggled: ToggledInCopyMode
+    ) -> None:
+        assert_that(toggled.named_message).is_equal_to(f"{BOOKMARKED}{SESSION} › {NAMED_WINDOW}")
 
 
 @dataclass(frozen=True)
