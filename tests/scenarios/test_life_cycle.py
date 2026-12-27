@@ -88,6 +88,15 @@ class LifeCycle:
     stopped: Stopped
 
 
+@dataclass(frozen=True)
+class InterruptedTurn:
+    waiting: str
+    working: str
+    label: str
+    screen: str
+    bells: int
+
+
 def start_session(screen: Screen, fake: FakeAgent) -> Started:
     waiting = claude_code.start_session(fake)
     bells = screen.settled_bells(0)
@@ -219,6 +228,43 @@ class TestLifeCycleOtherWindowWithoutLsappinfo(LifeCycleBehaviour):
         self, life_cycle: LifeCycle
     ) -> None:
         assert_that(life_cycle.stopped.bells).is_equal_to(1)
+
+
+def interrupt_turn(screen: Screen, fake: FakeAgent) -> InterruptedTurn:
+    claude_code.interrupt(fake)
+    waiting = fake.wait_for_option("@agent_waiting")
+    shown = screen.wait_for_text(MESSAGE)
+    bells = screen.settled_bells(0)
+    return InterruptedTurn(waiting, fake.option("@agent_working"), fake.option("@agent_label"), shown, bells)
+
+
+class TestTurnInterrupted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def interrupted(cls, server: TmuxServer, screen: Screen) -> InterruptedTurn:
+        server.set_front_pid(screen.terminal_pid)
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        claude_code.start_session(fake)
+        claude_code.prompt(fake)
+        return interrupt_turn(screen, fake)
+
+    def test_should_mark_the_pane_waiting_when_the_turn_is_interrupted(self, interrupted: InterruptedTurn) -> None:
+        assert_that(interrupted.waiting).matches(EPOCH)
+
+    def test_should_stop_working_when_the_turn_is_interrupted(self, interrupted: InterruptedTurn) -> None:
+        assert_that(interrupted.working).is_empty()
+
+    def test_should_label_the_pane_when_the_turn_is_interrupted(self, interrupted: InterruptedTurn) -> None:
+        assert_that(interrupted.label).is_equal_to(LABEL)
+
+    def test_should_show_the_waiting_message_when_the_turn_is_interrupted(self, interrupted: InterruptedTurn) -> None:
+        assert_that(interrupted.screen).contains(MESSAGE)
+
+    def test_should_ring_no_bell_when_the_turn_is_interrupted_on_screen_in_the_frontmost_application(
+        self, interrupted: InterruptedTurn
+    ) -> None:
+        assert_that(interrupted.bells).is_equal_to(0)
 
 
 def last_tick(text: str) -> int:

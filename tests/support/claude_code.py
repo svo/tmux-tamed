@@ -73,6 +73,10 @@ def stop(fake: FakeAgent, label: str = LABEL) -> str:
     return fake.wait_for_option("@agent_waiting")
 
 
+def interrupt(fake: FakeAgent) -> None:
+    fake.hook("Interrupt", "waiting", LABEL)
+
+
 def tool_batch(fake: FakeAgent, agent_id: str | None = None) -> None:
     fake.hook("PostToolBatch", "working", agent_id=agent_id)
 
