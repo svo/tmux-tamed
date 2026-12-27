@@ -87,6 +87,13 @@ QUIET_WINDOW = "quiet"
 FIRST_CONVERSATION = "quiet-1"
 SECOND_CONVERSATION = "quiet-2"
 CONVERSATION_NOTE = "@tamed_workspaces_resume"
+NAME_COLUMN = 3
+MODE_NAME = "[tmux]"
+TREE_KEY = "s"
+COPY_MODE_KEY = "["
+CLOSE_KEY = "q"
+COPY_MODE = "copy-mode"
+PROGRAM = "sleep"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -1139,6 +1146,130 @@ class TestAutosaveAfterAConversationStarts:
         self, conversations: Conversations
     ) -> None:
         assert_that(conversations.note).is_equal_to(resume_command(SECOND_CONVERSATION))
+
+
+def mode_and_name(server: TmuxServer, pane: str) -> list[str]:
+    return server.expand("#{pane_mode}\t#{window_name}", pane).split("\t")
+
+
+def left_its_mode(server: TmuxServer, pane: str) -> bool:
+    mode, name = mode_and_name(server, pane)
+    return mode == "" and name != MODE_NAME
+
+
+def enter_mode(server: TmuxServer, screen: Screen, pane: str, key: str, mode: str) -> None:
+    press(screen, key)
+    server.wait_until(lambda: mode_and_name(server, pane)[0] == mode, WAIT_TIMEOUT)
+
+
+def leave_mode(server: TmuxServer, screen: Screen, pane: str) -> None:
+    screen.send(CLOSE_KEY)
+    server.wait_until(lambda: left_its_mode(server, pane), WAIT_TIMEOUT)
+
+
+def autosave_started_since(server: TmuxServer, before: int) -> bool:
+    lock = lock_of(server)
+    return server.wait_until(lambda: lock.exists() or modified_at(autosaved_by(server)) != before, WAITED_OUT)
+
+
+def looked_at_and_left(server: TmuxServer, screen: Screen, pane: str, key: str, mode: str) -> bool:
+    before = modified_at(autosaved_by(server))
+    press(screen, key)
+    server.wait_until(lambda: mode_and_name(server, pane) == [mode, MODE_NAME], WAIT_TIMEOUT)
+    leave_mode(server, screen, pane)
+    started = autosave_started_since(server, before)
+    server.wait_until(lambda: not lock_of(server).exists(), AUTOSAVE_TIMEOUT)
+    return started
+
+
+def zooms_saved_after_another_event(server: TmuxServer, pane: str, session: str) -> set[str]:
+    server.tmux("new-session", "-d", "-s", session)
+    server.wait_until(lambda: saved_with(autosaved_by(server), session), AUTOSAVE_TIMEOUT)
+    place = server.display("#{session_name}\t#{window_index}", pane).split("\t")
+    return {row[ZOOM_COLUMN] for row in rows_of(autosaved_by(server)) if [row[0], row[2]] == place}
+
+
+def split_and_saved(server: TmuxServer, pane: str) -> None:
+    below = server.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
+    server.wait_until(lambda: saved_row(server, below) != [], AUTOSAVE_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class AroundATree:
+    started: bool
+    zoomed_by_the_tree: str
+    zooms: set[str]
+    named_after_its_program: bool
+    named_by_hand: bool
+
+
+@pytest.mark.loaded_through_link
+class TestAutosaveAroundATree:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def around(cls, server: TmuxServer, screen: Screen) -> AroundATree:
+        pane = screen.shown_pane
+        split_and_saved(server, pane)
+        started = looked_at_and_left(server, screen, pane, TREE_KEY, TREE_MODE)
+        enter_mode(server, screen, pane, TREE_KEY, TREE_MODE)
+        zoomed_by_the_tree = server.display("#{window_zoomed_flag}", pane)
+        zooms = zooms_saved_after_another_event(server, pane, "harvest")
+        leave_mode(server, screen, pane)
+        server.tmux("send-keys", "-t", pane, f"{PROGRAM} 600", "Enter")
+        named_after_its_program = saved_after(server, pane, NAME_COLUMN, PROGRAM)
+        server.tmux("rename-window", "-t", pane, MODE_NAME)
+        named_by_hand = saved_after(server, pane, NAME_COLUMN, MODE_NAME)
+        return AroundATree(started, zoomed_by_the_tree, zooms, named_after_its_program, named_by_hand)
+
+    def test_should_start_no_autosave_when_a_tree_opens_and_closes_in_an_automatically_named_window(
+        self, around: AroundATree
+    ) -> None:
+        assert_that(around.started).is_false()
+
+    def test_should_find_the_window_zoomed_when_a_tree_opens_in_a_split_window(self, around: AroundATree) -> None:
+        assert_that(around.zoomed_by_the_tree).is_equal_to("1")
+
+    def test_should_save_the_window_unzoomed_when_workspaces_autosave_runs_while_a_tree_is_open(
+        self, around: AroundATree
+    ) -> None:
+        assert_that(around.zooms).is_equal_to({"0"})
+
+    def test_should_start_an_autosave_when_tmux_names_a_window_after_its_program(self, around: AroundATree) -> None:
+        assert_that(around.named_after_its_program).is_true()
+
+    def test_should_start_an_autosave_when_a_window_is_renamed_tmux_by_hand(self, around: AroundATree) -> None:
+        assert_that(around.named_by_hand).is_true()
+
+
+@dataclass(frozen=True)
+class AroundCopyMode:
+    started: bool
+    zooms: set[str]
+
+
+class TestAutosaveAroundCopyMode:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def around(cls, server: TmuxServer, screen: Screen) -> AroundCopyMode:
+        pane = screen.shown_pane
+        split_and_saved(server, pane)
+        started = looked_at_and_left(server, screen, pane, COPY_MODE_KEY, COPY_MODE)
+        press(screen, ZOOM_KEY)
+        saved_after(server, pane, ZOOM_COLUMN, "1")
+        enter_mode(server, screen, pane, COPY_MODE_KEY, COPY_MODE)
+        zooms = zooms_saved_after_another_event(server, pane, "orchard")
+        leave_mode(server, screen, pane)
+        return AroundCopyMode(started, zooms)
+
+    def test_should_start_no_autosave_when_copy_mode_is_entered_and_left_in_an_automatically_named_window(
+        self, around: AroundCopyMode
+    ) -> None:
+        assert_that(around.started).is_false()
+
+    def test_should_save_the_window_zoomed_when_workspaces_autosave_runs_while_its_zoomed_pane_is_in_copy_mode(
+        self, around: AroundCopyMode
+    ) -> None:
+        assert_that(around.zooms).is_equal_to({"1"})
 
 
 @dataclass(frozen=True)
