@@ -18,6 +18,8 @@ NOTIFICATION_DELAY = 6
 SEMICOLON_PATTERN = f"{PATTERN};"
 SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 DIALOG_COMMAND_PATTERN = "build.sh"
+SPACE_ENDED_PATTERN = "busy "
+SPACE_LED_PATTERN = " busy"
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,11 @@ class Renotified(Approval):
 class Unmatched(Requested):
     marked_working: bool
     shown: AgentState
+
+
+@dataclass(frozen=True)
+class Spaced(Unmatched):
+    resolved: Resolved
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,17 @@ def resolve(fake: FakeAgent, timeout: float) -> Resolved:
         asking=fake.option("@agent_asking"),
         watchers_gone=watchers == 0,
     )
+
+
+def watch_spaced_pattern(server: TmuxServer, pattern: str, without_space: str, with_space: str) -> Spaced:
+    fake = start_busy_agent(server)
+    asked = open_dialog(fake, pattern)
+    fake.busy(text=without_space)
+    server.wait_until(lambda: fake.shows(without_space), HOOK_TIMEOUT)
+    marked_working = server.wait_until(lambda: fake.option("@agent_working") != "", DELIBERATION)
+    shown = fake.state()
+    fake.busy(text=with_space)
+    return Spaced(asked=asked, marked_working=marked_working, shown=shown, resolved=resolve(fake, APPROVAL_TIMEOUT))
 
 
 class AskedBehaviour:
@@ -299,6 +317,37 @@ class TestRequestWithAPatternEndingInASemicolon:
         self, scenario: Unmatched
     ) -> None:
         assert_that(scenario.shown.watchers).is_equal_to(1)
+
+
+class SpacedPatternBehaviour:
+    def test_should_not_mark_the_pane_working_when_the_pane_shows_the_pattern_without_its_space(
+        self, scenario: Spaced
+    ) -> None:
+        assert_that(scenario.marked_working).is_false()
+
+    def test_should_keep_the_pane_waiting_when_the_pane_shows_the_pattern_without_its_space(
+        self, scenario: Spaced
+    ) -> None:
+        assert_that(scenario.shown.waiting).is_equal_to(scenario.asked.waiting)
+
+    def test_should_mark_the_pane_working_in_time_when_the_pane_shows_the_pattern_with_its_space(
+        self, scenario: Spaced
+    ) -> None:
+        assert_that(scenario.resolved.in_time).is_true()
+
+
+class TestRequestWithAPatternEndingInASpace(SpacedPatternBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Spaced:
+        return watch_spaced_pattern(server, SPACE_ENDED_PATTERN, "busybody", "busy body")
+
+
+class TestRequestWithAPatternStartingWithASpace(SpacedPatternBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Spaced:
+        return watch_spaced_pattern(server, SPACE_LED_PATTERN, "notbusy", "not busy")
 
 
 @pytest.mark.server_environment(FAKE_FRONT_PID="1")
