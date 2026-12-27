@@ -15,8 +15,12 @@ EXPOSED_STATUS_PART = "#{E:@agent_status_right}"
 COMPACT_STATUS_PART = "#{E:@agent_status_right_compact}"
 COMPACT_BELOW = "100"
 NAMES_ROOM = "60"
+WHOLE_ROOM_FROM = "160"
 WAITING_NAMES_FORMAT = "#{S:#{?#{E:@agent_session_waiting},#{q/h:session_name} ,}}"
-COMPACT_WHEN = f"#{{||:#{{e|<:#{{client_width}},{COMPACT_BELOW}}},#{{e|>:#{{w:{WAITING_NAMES_FORMAT}}},{NAMES_ROOM}}}}}"
+ROOM_FOR_NAMES = (
+    f"#{{?#{{e|<:#{{client_width}},{WHOLE_ROOM_FROM}}},#{{e|-:#{{client_width}},{COMPACT_BELOW}}},{NAMES_ROOM}}}"
+)
+COMPACT_WHEN = f"#{{e|>:#{{w:{WAITING_NAMES_FORMAT}}},{ROOM_FOR_NAMES}}}"
 STATUS_PART = f"#{{?{COMPACT_WHEN},{COMPACT_STATUS_PART},{EXPOSED_STATUS_PART}}}"
 WAITING_COUNT_FORMAT = "#{E:@agent_waiting_count}"
 TREE_FORMAT = "#{E:@agent_session_tree_format}"
@@ -67,8 +71,9 @@ LOGS_WINDOW = "logs"
 WINDOW_LIST = "0:shell* 1:logs"
 PANE_TITLE = "notes"
 NARROW_CLIENT = "80"
-WIDE_CLIENT = "120"
+WIDE_CLIENT = "140"
 JUST_NARROWER = "99"
+WIDE_ENOUGH_FOR_THE_NAMES = "128"
 TWO_WORKING = "2 working"
 THREE_WAITING = " 3 waiting "
 COUNTS = " 3 waiting  2 working "
@@ -91,6 +96,11 @@ NAMES_AT_THE_ROOM = ("customer-portal-dashboard", "zürich-payment-settlement-wo
 NAME_PAST_THE_ROOM = "customer-portal-dashboards"
 TWO_WAITING = " 2 waiting "
 NAMES_LABEL = "waiting:"
+LONG_PANE_TITLE = "Fix the status layout"
+CROWDED_CLIENT = "120"
+ROOM_BESIDE_THE_NAMES = "160"
+JUST_SHORT_OF_THE_ROOM = "159"
+UNHURRIED_QUIET = "600"
 
 
 def quoted(value: str) -> str:
@@ -312,7 +322,7 @@ class NarrowStatus:
     compact: str
     waiting_count: str
     just_narrower: str
-    at_threshold: str
+    beside_the_names: str
 
 
 class TestStatusLineOnANarrowClient:
@@ -333,7 +343,7 @@ class TestStatusLineOnANarrowClient:
             server.expand(COMPACT_STATUS_PART),
             server.display(WAITING_COUNT_FORMAT),
             status_line_at(screen, JUST_NARROWER),
-            status_line_at(screen, COMPACT_BELOW),
+            status_line_at(screen, WIDE_ENOUGH_FOR_THE_NAMES),
         )
 
     def test_should_show_nothing_of_tamed_when_no_agent_waits_or_works_on_a_narrow_client(
@@ -371,8 +381,10 @@ class TestStatusLineOnANarrowClient:
     ) -> None:
         assert_that(narrowed.just_narrower).contains(THREE_WAITING)
 
-    def test_should_list_the_waiting_sessions_when_the_client_is_100_columns_wide(self, narrowed: NarrowStatus) -> None:
-        assert_that(narrowed.at_threshold).contains(WAITING_NAMES)
+    def test_should_list_the_waiting_sessions_when_the_client_is_100_columns_wider_than_their_names(
+        self, narrowed: NarrowStatus
+    ) -> None:
+        assert_that(narrowed.beside_the_names).contains(WAITING_NAMES)
 
     def test_should_still_list_every_waiting_session_in_agent_status_right_when_the_client_is_narrow(
         self, narrowed: NarrowStatus
@@ -502,6 +514,59 @@ class TestStatusLineWithWaitingNamesAtTheRoomForThem:
         self, drawn: NamesAtTheRoom
     ) -> None:
         assert_that(drawn.past).contains(TWO_WAITING)
+
+
+@dataclass(frozen=True)
+class CrowdedNames:
+    roomy: str
+    crowded: str
+    just_short: str
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestStatusLineWithWaitingNamesOnAClientShortOfRoomForThem:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def drawn(cls, server: TmuxServer, screen: Screen) -> CrowdedNames:
+        lay_out_the_main_session(server)
+        server.tmux("select-pane", "-t", in_main("0"), "-T", LONG_PANE_TITLE)
+        claude_code.prompt(agent.start_in_session(server, BUILD_SESSION))
+        start_waiting_sessions(server, NAMES_AT_THE_ROOM)
+        return CrowdedNames(
+            status_line_at(screen, ROOM_BESIDE_THE_NAMES, NAMES_AT_THE_ROOM[-1]),
+            status_line_at(screen, CROWDED_CLIENT, TWO_WAITING),
+            status_line_at(screen, JUST_SHORT_OF_THE_ROOM, TWO_WAITING),
+        )
+
+    def test_should_show_the_number_of_waiting_agents_when_their_names_leave_less_than_100_columns_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.crowded).contains(TWO_WAITING)
+
+    def test_should_keep_the_whole_window_list_when_the_waiting_names_leave_less_than_100_columns_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.crowded).contains(WINDOW_LIST)
+
+    def test_should_keep_the_whole_working_count_when_the_waiting_names_leave_less_than_100_columns_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.crowded).contains(f" {WORKING_COUNT} ")
+
+    def test_should_keep_the_clock_at_the_end_when_the_waiting_names_leave_less_than_100_columns_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.crowded).matches(CLOCK.pattern)
+
+    def test_should_list_the_waiting_sessions_when_their_names_leave_100_columns_of_the_client_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.roomy).contains(listed(NAMES_AT_THE_ROOM))
+
+    def test_should_show_the_number_of_waiting_agents_when_their_names_leave_99_columns_of_the_client_beside_them(
+        self, drawn: CrowdedNames
+    ) -> None:
+        assert_that(drawn.just_short).contains(TWO_WAITING)
 
 
 @dataclass(frozen=True)
