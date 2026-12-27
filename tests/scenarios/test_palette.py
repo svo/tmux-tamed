@@ -51,14 +51,16 @@ TOO_SHORT = "The terminal is too short to list the key bindings"
 PREFIX_NOTE = f"Name the window {PREFIX_NAME}"
 LETTERS_IN_ORDER = "qka"
 PART_OF_A_WORD = "okka"
+SESSION_PREFIX = "C-a"
+SESSION_PREFIX_ROW = f"{PREFIX_NOTE}  {SESSION_PREFIX} Y"
 
 
 def window_name(server: TmuxServer) -> str:
     return server.display("#{window_name}")
 
 
-def opened(screen: Screen, key: str = PALETTE_KEY) -> None:
-    screen.send(PREFIX, key)
+def opened(screen: Screen, key: str = PALETTE_KEY, prefix: str = PREFIX) -> None:
+    screen.send(prefix, key)
     screen.wait_for_capture(lambda capture: PROMPT in capture and ALL_LOADED.search(capture) is not None, POPUP_TIMEOUT)
 
 
@@ -329,6 +331,20 @@ class TestPaletteMatchesWordsAsTyped:
 
     def test_should_list_the_row_when_the_typed_word_is_part_of_a_word_of_its_note(self, matched: Matched) -> None:
         assert_that(matched.part_of_a_word).contains(PREFIX_NOTE)
+
+
+@pytest.mark.server_settings(f"bind-key -N '{PREFIX_NOTE}' Y rename-window {PREFIX_NAME}")
+class TestPaletteInASessionWithItsOwnPrefix:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("set-option", "-t", SESSION, "prefix", SESSION_PREFIX)
+        opened(screen, prefix=SESSION_PREFIX)
+        screen.send(PREFIX_NAME)
+        return screen.wait_for_capture(lambda capture: ONE_MATCH in capture and PREFIX_NOTE in capture, POPUP_TIMEOUT)
+
+    def test_should_show_the_sessions_own_prefix_beside_a_prefix_key_when_the_session_has_one(self, shown: str) -> None:
+        assert_that(shown).contains(SESSION_PREFIX_ROW)
 
 
 @pytest.mark.server_settings(f"bind-key -N '{LONG_NOTE}' {LONG_KEY} rename-window bilby")
