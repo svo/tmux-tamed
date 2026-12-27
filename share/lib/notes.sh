@@ -3,6 +3,11 @@
 notes_folder() {
     folder=$(expanded "$(setting @tamed_notes_dir "$HOME/Notes")")
     case $folder in
+    '') folder=$HOME/Notes ;;
+    /*) ;;
+    *) folder=$HOME/$folder ;;
+    esac
+    case $folder in
     ?*/) folder=${folder%/} ;;
     esac
     printf '%s\n' "$folder"

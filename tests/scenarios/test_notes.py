@@ -51,6 +51,9 @@ OLDEST_NOTE = "alpha"
 MISSING_EDITOR = "no-such-editor"
 NO_EDITOR = f"{MISSING_EDITOR} is not installed"
 STYLED_NOTES = "#[x]notes"
+RELATIVE_NOTES = "Vault"
+DEFAULT_NOTES = "Notes"
+PROJECT = "project"
 SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
 REMAIN_ON_EXIT = "set -g remain-on-exit on"
@@ -512,6 +515,119 @@ class TestDailyNoteInAFolderNamedWithStyleMarkup:
         self, styled: StyledFolder
     ) -> None:
         assert_that(styled.edited_in).is_equal_to(styled.notes)
+
+
+def clip_in(server: TmuxServer, screen: Screen, folder: Path, text: str) -> None:
+    printed = shlex.join(["printf", "%s\\n", text])
+    clip = shlex.join([str(plugin.tool_path("notes")), "clip", screen.client, screen.shown_pane])
+    server.run("run-shell", "-c", str(folder), f"{printed} | {clip}", check=False)
+
+
+def text_of(note: Path) -> str:
+    return note.read_text(encoding="utf-8") if note.is_file() else ""
+
+
+@dataclass(frozen=True)
+class RelativeFolder:
+    notes: list[str]
+    edit: list[str]
+    edited_in: str
+    note: str
+    vault: str
+    text: str
+    message: str
+    in_the_project: list[str]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestDailyNoteInARelativeFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def relative(cls, server: TmuxServer, screen: Screen) -> RelativeFolder:
+        server.tmux("set-option", "-g", NOTES_DIR, RELATIVE_NOTES)
+        project = server.work / PROJECT
+        project.mkdir()
+        server.tmux("new-session", "-d", "-s", PROJECT, "-c", str(project))
+        screen.show(PROJECT)
+        press(screen, DAILY_KEY)
+        edit = first_edit(server)
+        wait_for_editors_to_close(server)
+        clip_in(server, screen, project, CLIPPED)
+        message = screen.wait_for_text("Clipped 1 line to", WAIT_TIMEOUT)
+        vault = server.home / RELATIVE_NOTES
+        note = vault / "Daily" / Path(edit[-1] if edit else "").name
+        return RelativeFolder(
+            [path.name for path in daily_notes(vault)],
+            edit[1:],
+            edited_folder(server),
+            str(note),
+            str(vault.resolve()),
+            text_of(note),
+            message,
+            sorted(path.name for path in project.iterdir()),
+        )
+
+    def test_should_make_the_daily_note_below_the_home_folder_when_tamed_notes_dir_is_relative(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.notes).is_length(1)
+
+    def test_should_open_the_daily_note_by_its_full_path_when_tamed_notes_dir_is_relative(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.edit).is_equal_to(["+", relative.note])
+
+    def test_should_start_the_editor_in_the_notes_folder_below_the_home_folder_when_tamed_notes_dir_is_relative(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.edited_in).is_equal_to(relative.vault)
+
+    def test_should_clip_to_the_daily_note_below_the_home_folder_when_tamed_notes_dir_is_relative(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.text).contains(f"```\n{CLIPPED}\n```\n")
+
+    def test_should_name_the_daily_note_below_the_home_folder_when_notes_clip_runs_with_a_relative_tamed_notes_dir(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.message).contains(f"Clipped 1 line to ~/{RELATIVE_NOTES}/Daily/{Path(relative.note).name}")
+
+    def test_should_make_nothing_in_the_folder_the_session_started_in_when_tamed_notes_dir_is_relative(
+        self, relative: RelativeFolder
+    ) -> None:
+        assert_that(relative.in_the_project).is_empty()
+
+
+@dataclass(frozen=True)
+class EmptyFolder:
+    notes: list[str]
+    opened_in: str
+    daily: str
+
+
+@pytest.mark.server_settings(f"set -g {NOTES_DIR} ''")
+class TestDailyNoteWithAnEmptyNotesFolder:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def emptied(cls, server: TmuxServer, screen: Screen) -> EmptyFolder:
+        daily = server.home / DEFAULT_NOTES / "Daily"
+        press(screen, DAILY_KEY)
+        edit = first_edit(server)
+        return EmptyFolder(
+            [path.name for path in daily_notes(daily.parent)],
+            str(Path(edit[-1] if edit else "").parent),
+            str(daily),
+        )
+
+    def test_should_make_the_daily_note_in_the_default_notes_folder_when_tamed_notes_dir_is_empty(
+        self, emptied: EmptyFolder
+    ) -> None:
+        assert_that(emptied.notes).is_length(1)
+
+    def test_should_open_the_daily_note_in_the_default_notes_folder_when_tamed_notes_dir_is_empty(
+        self, emptied: EmptyFolder
+    ) -> None:
+        assert_that(emptied.opened_in).is_equal_to(emptied.daily)
 
 
 @pytest.mark.server_settings("set -g @tamed_notes_history off")
