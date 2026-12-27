@@ -4,7 +4,8 @@ import pytest
 from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin
-from tests.support.agent import WINDOW, FakeAgent
+from tests.support.agent import EPOCH, WINDOW, FakeAgent
+from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
 RESUME_OPTION = "@agent_resume"
@@ -14,6 +15,8 @@ PROMPTED_SESSION = "22222222-2222-4222-8222-222222222222"
 STOPPED_SESSION = "33333333-3333-4333-8333-333333333333"
 DELEGATED_SESSION = "44444444-4444-4444-8444-444444444444"
 REMOTE_SESSION = "55555555-5555-4555-8555-555555555555"
+HOLDING_SESSION = "66666666-6666-4666-8666-666666666666"
+NESTED_SESSION = "77777777-7777-4777-8777-777777777777"
 SUBAGENT = "a36cc70365f936121"
 
 
@@ -45,8 +48,15 @@ def prompt(fake: FakeAgent, session: str, agent_id: str | None = None) -> str:
 
 def stop(fake: FakeAgent, session: str) -> str:
     fake.session(session)
-    claude_code.stop(fake)
+    claude_code.end_turn(fake)
+    fake.print_and_wait()
     return fake.option(RESUME_OPTION)
+
+
+def end(fake: FakeAgent, session: str) -> None:
+    fake.session(session)
+    fake.hook("SessionEnd", "clear")
+    fake.server.wait_until(lambda: fake.marks() == {}, agent.WAIT_TIMEOUT)
 
 
 class TestResume:
@@ -57,6 +67,7 @@ class TestResume:
         after_start = start(fake, STARTED_SESSION)
         after_prompt = prompt(fake, PROMPTED_SESSION)
         after_stop = stop(fake, STOPPED_SESSION)
+        end(fake, PROMPTED_SESSION)
         return Resume(after_start, after_prompt, after_stop, prompt(fake, DELEGATED_SESSION, SUBAGENT))
 
     def test_should_record_the_session_when_the_session_starts(self, resume: Resume) -> None:
@@ -150,3 +161,85 @@ class TestHostAgentAfterARemoteOne:
 
     def test_should_drop_the_remote_conversation_when_a_host_prompt_is_submitted(self, returned: Returned) -> None:
         assert_that(returned.after_prompt).is_empty()
+
+
+@dataclass(frozen=True)
+class Nested:
+    prompted: str
+    resume: str
+    working: str
+    bells: int
+    own_stop: str
+
+
+def run_another_conversation(fake: FakeAgent) -> None:
+    fake.session(NESTED_SESSION)
+    fake.hook("SessionStart", "ready", claude_code.LABEL)
+    fake.hook("UserPromptSubmit", "working")
+    claude_code.end_turn(fake)
+    fake.hook("SessionEnd", "clear")
+    fake.print_and_wait()
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestAnotherConversationInAWorkingPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def nested(cls, server: TmuxServer, screen: Screen) -> Nested:
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        start(fake, HOLDING_SESSION)
+        prompted = claude_code.prompt(fake)
+        run_another_conversation(fake)
+        bells = screen.settled_bells(0)
+        resume, working = fake.option(RESUME_OPTION), fake.option("@agent_working")
+        fake.session(HOLDING_SESSION)
+        return Nested(prompted, resume, working, bells, claude_code.stop(fake))
+
+    def test_should_keep_the_resume_command_when_another_conversation_starts_in_a_working_pane(
+        self, nested: Nested
+    ) -> None:
+        assert_that(nested.resume).is_equal_to(claude_code.resume_command(HOLDING_SESSION))
+
+    def test_should_keep_the_pane_working_since_the_prompt_when_another_conversation_ends_in_it(
+        self, nested: Nested
+    ) -> None:
+        assert_that(nested.working).is_equal_to(nested.prompted)
+
+    def test_should_ring_no_bell_when_another_conversation_stops_in_a_working_pane(self, nested: Nested) -> None:
+        assert_that(nested.bells).is_equal_to(0)
+
+    def test_should_mark_the_pane_waiting_when_its_own_conversation_stops_after_another_one_has_ended(
+        self, nested: Nested
+    ) -> None:
+        assert_that(nested.own_stop).matches(EPOCH)
+
+
+@dataclass(frozen=True)
+class Left:
+    taken_over: str
+    waiting: str
+
+
+class TestAnotherConversationInAWaitingPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def left(cls, server: TmuxServer) -> Left:
+        fake = agent.start_in_window(server, WINDOW)
+        start(fake, HOLDING_SESSION)
+        fake.session(NESTED_SESSION)
+        fake.hook("SessionStart", "ready", claude_code.LABEL)
+        fake.print_and_wait()
+        taken_over = fake.option(RESUME_OPTION)
+        fake.session(HOLDING_SESSION)
+        fake.hook("SessionEnd", "clear")
+        fake.print_and_wait(2)
+        return Left(taken_over, fake.option("@agent_waiting"))
+
+    def test_should_record_the_other_conversation_when_it_starts_in_a_waiting_pane(self, left: Left) -> None:
+        assert_that(left.taken_over).is_equal_to(claude_code.resume_command(NESTED_SESSION))
+
+    def test_should_keep_the_pane_waiting_when_the_conversation_it_left_ends_after_another_has_started(
+        self, left: Left
+    ) -> None:
+        assert_that(left.waiting).matches(EPOCH)

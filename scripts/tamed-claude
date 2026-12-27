@@ -120,6 +120,17 @@ remember_askers() {
     fi
 }
 
+held_by_another_conversation() {
+    [ -n "$session" ] && [ -n "$mark" ] && [ -n "$conversation" ] && [ "$conversation" != "claude $session" ]
+}
+
+taking_the_pane_over() {
+    case $event in
+    SessionStart | UserPromptSubmit) [ -z "$subagent" ] && [ "$mark" != working ] ;;
+    *) return 1 ;;
+    esac
+}
+
 resume() {
     case $1 in
     '' | [!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]* | *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-]*) exit 1 ;;
@@ -151,6 +162,16 @@ exec >/dev/null 2>&1
 $(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow"))')
 EOF
 
+set -f
+tab=$(printf '\t')
+pane=$(tmux display-message -p -t "$TMUX_PANE" "#{?@agent_working,working,#{?@agent_waiting,waiting,}}$tab#{@tamed_claude_askers}$tab#{@agent_resume}")
+mark=${pane%%"$tab"*}
+pane=${pane#*"$tab"}
+askers=${pane%%"$tab"*}
+conversation=${pane#*"$tab"}
+
+! held_by_another_conversation || taking_the_pane_over || exit 0
+
 case $event in
 SessionStart | UserPromptSubmit)
     [ -z "$session" ] || [ -n "$subagent" ] ||
@@ -159,8 +180,6 @@ SessionStart | UserPromptSubmit)
     ;;
 esac
 
-set -f
-askers=$(tmux display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}')
 asker=${subagent:-main}
 case $event in
 SessionStart | SessionEnd | UserPromptSubmit) open= ;;
