@@ -400,7 +400,7 @@ EOF
                     name = short
             }
             function age(minutes) {
-                minutes = int((now - since) / 60)
+                minutes = now > since ? int((now - since) / 60) : 0
                 return minutes < 60 ? minutes "m" : sprintf("%dh%02dm", minutes / 60, minutes % 60)
             }
             function more(field, others) {
