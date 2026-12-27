@@ -57,6 +57,8 @@ AUTOSAVE_EVENTS = (
     "client-detached",
 )
 AUTOSAVE = "tamed-workspaces autosave"
+EDITOR_EVENTS = ("window-resized", "window-unzoomed")
+EDITOR_FIT = "-P centre"
 CHOSEN_KEY = "K"
 USER_BINDING = "display-message mine"
 HELPER_BINDING = "run-shell -b '~/.local/bin/tmux-search open #{q:client_name}'"
@@ -196,6 +198,26 @@ class TestToolsLoaded:
     def test_should_hook_the_autosave_at_index_43_when_workspaces_load_runs(self, loaded: Loaded, event: str) -> None:
         assert_that(hooks_at(loaded.hooks, event, 43)).contains(AUTOSAVE)
 
+    @pytest.mark.parametrize("event", EDITOR_EVENTS)
+    def test_should_hook_the_fit_of_the_editors_at_index_44_when_notes_load_runs(
+        self, loaded: Loaded, event: str
+    ) -> None:
+        assert_that(hooks_at(loaded.hooks, event, 44)).contains(EDITOR_FIT)
+
+
+@pytest.mark.server_settings("set -g @tamed_notes off")
+class TestEditorsFittedWithTheNotesOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def hooks(cls, server: TmuxServer) -> str:
+        return every_hook(server)
+
+    @pytest.mark.parametrize("event", EDITOR_EVENTS)
+    def test_should_hook_the_fit_of_the_editors_when_follow_load_runs_with_tamed_notes_off(
+        self, hooks: str, event: str
+    ) -> None:
+        assert_that(hooks_at(hooks, event, 44)).contains(EDITOR_FIT)
+
 
 @pytest.mark.server_settings(
     "set -g @tamed_palette off",
@@ -232,6 +254,12 @@ class TestToolsTurnedOff:
 
     def test_should_bind_no_workspaces_key_and_set_no_hook_when_tamed_workspaces_is_off(self, every_key: str) -> None:
         assert_that(every_key).does_not_contain(f"tamed-{WORKSPACES.tool}")
+
+    @pytest.mark.parametrize("event", EDITOR_EVENTS)
+    def test_should_hook_no_fit_of_the_editors_when_tamed_notes_and_tamed_follow_are_off(
+        self, every_key: str, event: str
+    ) -> None:
+        assert_that(hooks_at(every_key, event, 44)).is_empty()
 
 
 @dataclass(frozen=True)

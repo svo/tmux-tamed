@@ -27,6 +27,7 @@ WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
+TYPED_FILE_VARIABLE = "FAKE_TYPED_FILE"
 VAGRANT_FILE_VARIABLE = "FAKE_VAGRANT_FILE"
 AGENT_FILE_VARIABLE = "FAKE_AGENT_FILE"
 MACOS_FILE_VARIABLE = "FAKE_MACOS_FILE"
@@ -163,6 +164,7 @@ class TmuxServer:
         self.clock_file = work / "clock"
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
+        self.typed_file = work / "typed"
         self.vagrant_file = work / "vagrant"
         self.agent_file = work / "agent_calls"
         self.macos_file = work / "macos"
@@ -191,6 +193,7 @@ class TmuxServer:
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
+        environment[TYPED_FILE_VARIABLE] = str(self.typed_file)
         environment[VAGRANT_FILE_VARIABLE] = str(self.vagrant_file)
         environment[AGENT_FILE_VARIABLE] = str(self.agent_file)
         environment[MACOS_FILE_VARIABLE] = str(self.macos_file)
@@ -308,7 +311,18 @@ class TmuxServer:
         return self.opened_file.read_text(encoding="utf-8").splitlines()
 
     def edited(self) -> list[list[str]]:
-        return recorded_calls(self.edited_file)
+        return [call[1:] for call in recorded_calls(self.edited_file)]
+
+    def editor_panes(self) -> list[str]:
+        return [call[0] for call in recorded_calls(self.edited_file)]
+
+    def hold_editor(self) -> None:
+        self.typed_file.touch()
+
+    def typed(self) -> list[str]:
+        if not self.typed_file.exists():
+            return []
+        return self.typed_file.read_text(encoding="utf-8").splitlines()
 
     def vagrant_calls(self) -> list[list[str]]:
         return recorded_calls(self.vagrant_file)
