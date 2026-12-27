@@ -1,3 +1,4 @@
+import os
 import shlex
 import shutil
 import subprocess
@@ -44,6 +45,14 @@ AUTOSAVE = "tamed-workspaces autosave"
 DEFAULT_SOCKET = "default"
 SPACED_SOCKET = "tamed work"
 SPACED_SOCKET_WORKSPACE = "workspace-tamed_work.tsv"
+SPACED_SOCKET_LOCK = "workspace-tamed_work.lock"
+SAVING = "@tamed_workspaces_saving"
+VI_KEYS = "set -g mode-keys vi"
+FIRST_SELECTED = "first selected line"
+LAST_SELECTED = "last selected line"
+SPARE_WINDOW = "spare"
+LOCK_TIMEOUT = 60
+WAITED_OUT = 8.0
 STYLED_SESSION = "s#[x]"
 STYLED_WINDOWS = ["#[fg=red]prod", "#[bold]logs"]
 STYLED_FOLDER = "#[reverse]evil"
@@ -92,6 +101,10 @@ def autosaved_by(server: TmuxServer) -> Path:
 
 def kept_from_before_restart_by(server: TmuxServer) -> Path:
     return state_folder(server) / f"workspace-{server.name}-before-restart.tsv"
+
+
+def lock_of(server: TmuxServer) -> Path:
+    return state_folder(server) / f"workspace-{server.name}.lock"
 
 
 @dataclass(frozen=True)
@@ -673,7 +686,9 @@ class TestSaveRecordsTheAgents:
 class Autosaved:
     header: str
     sessions: set[str]
+    held: bool
     saving: str
+    released: bool
     started: str
     others_kept: bool
     others_moved: bool
@@ -697,16 +712,22 @@ class TestAutosave:
     @classmethod
     def autosaved(cls, server: TmuxServer) -> Autosaved:
         autosave = state_folder(server) / SPACED_SOCKET_WORKSPACE
+        lock = state_folder(server) / SPACED_SOCKET_LOCK
         others = state_folder(server) / "workspace.tsv"
         write_workspace(others, vineyard(server), started="1")
         written = text_of(others)
         server.tmux("new-session", "-d", "-s", "harvest")
+        server.wait_until(lambda: lock.is_dir() or global_value(server, SAVING) != "", WAIT_TIMEOUT)
+        held = lock.is_dir()
+        saving = global_value(server, SAVING)
         server.wait_until(lambda: saved_with(autosave, "harvest"), AUTOSAVE_TIMEOUT)
-        server.wait_until(lambda: global_value(server, "@tamed_workspaces_saving") == "", WAIT_TIMEOUT)
+        released = server.wait_until(lambda: not lock.exists(), WAIT_TIMEOUT)
         return Autosaved(
             header_of(autosave),
             sessions_in(autosave),
-            global_value(server, "@tamed_workspaces_saving"),
+            held,
+            saving,
+            released,
             server.display("#{start_time}"),
             text_of(others) == written,
             (state_folder(server) / "workspace-before-restart.tsv").exists(),
@@ -722,8 +743,16 @@ class TestAutosave:
     ) -> None:
         assert_that(autosaved.header).starts_with(f"{HEADER}\t{autosaved.started}\t")
 
-    def test_should_leave_no_tamed_workspaces_saving_when_the_autosave_has_finished(self, autosaved: Autosaved) -> None:
+    def test_should_hold_a_lock_folder_beside_its_file_when_workspaces_autosave_waits(
+        self, autosaved: Autosaved
+    ) -> None:
+        assert_that(autosaved.held).is_true()
+
+    def test_should_set_no_tamed_workspaces_saving_when_workspaces_autosave_waits(self, autosaved: Autosaved) -> None:
         assert_that(autosaved.saving).is_empty()
+
+    def test_should_remove_its_lock_folder_when_workspaces_autosave_has_finished(self, autosaved: Autosaved) -> None:
+        assert_that(autosaved.released).is_true()
 
     def test_should_leave_the_default_servers_workspace_when_workspaces_autosave_runs_on_another_socket(
         self, autosaved: Autosaved
@@ -764,6 +793,93 @@ class TestAutosaveOfTheDefaultServer:
         self, rotated: Rotated
     ) -> None:
         assert_that(rotated.kept).is_true()
+
+
+def select_two_lines(server: TmuxServer, pane: str) -> None:
+    server.tmux("copy-mode", "-t", pane)
+    for command in (("search-backward-text", FIRST_SELECTED), ("select-line",), ("cursor-down",), ("start-of-line",)):
+        server.tmux("send-keys", "-t", pane, "-X", *command)
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestLinesSelectedDuringAnAutosave:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def copied(cls, server: TmuxServer, screen: Screen) -> str:
+        autosave = autosaved_by(server)
+        pane = screen.shown_pane
+        server.tmux("respawn-pane", "-k", "-t", pane, f"printf '%s\\n' '{FIRST_SELECTED}' '{LAST_SELECTED}'; sleep 600")
+        server.wait_until(lambda: LAST_SELECTED in shown(server, pane), WAIT_TIMEOUT)
+        select_two_lines(server, pane)
+        server.tmux("new-window", "-d", "-n", SPARE_WINDOW)
+        server.wait_until(lambda: saved_with(autosave, SPARE_WINDOW), AUTOSAVE_TIMEOUT)
+        server.tmux("send-keys", "-t", pane, "-X", "copy-selection-and-cancel")
+        return server.run("show-buffer").stdout
+
+    def test_should_copy_the_whole_last_line_when_an_autosave_ends_during_a_line_selection(self, copied: str) -> None:
+        assert_that(copied).is_equal_to(f"{FIRST_SELECTED}\n{LAST_SELECTED}\n")
+
+
+@dataclass(frozen=True)
+class TakenOver:
+    sessions: set[str]
+    released: bool
+
+
+class TestAutosaveAfterAStoppedServer:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def taken_over(cls, server: TmuxServer) -> TakenOver:
+        autosave = autosaved_by(server)
+        lock = lock_of(server)
+        left = int(server.display("#{start_time}")) - 1
+        lock.mkdir(parents=True)
+        os.utime(lock, (left, left))
+        server.tmux("new-session", "-d", "-s", "harvest")
+        server.wait_until(lambda: saved_with(autosave, "harvest"), AUTOSAVE_TIMEOUT)
+        released = server.wait_until(lambda: not lock.exists(), WAIT_TIMEOUT)
+        return TakenOver(sessions_in(autosave), released)
+
+    def test_should_save_at_once_when_workspaces_autosave_finds_a_lock_older_than_the_server(
+        self, taken_over: TakenOver
+    ) -> None:
+        assert_that(taken_over.sessions).contains("main", "harvest")
+
+    def test_should_remove_the_lock_when_workspaces_autosave_has_taken_it_over_from_a_stopped_server(
+        self, taken_over: TakenOver
+    ) -> None:
+        assert_that(taken_over.released).is_true()
+
+
+@dataclass(frozen=True)
+class Held:
+    saved_while_held: bool
+    saved_a_minute_later: set[str]
+
+
+class TestAutosaveWhileAnotherHoldsTheLock:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def held(cls, server: TmuxServer) -> Held:
+        autosave = autosaved_by(server)
+        lock = lock_of(server)
+        lock.mkdir(parents=True)
+        taken = int(lock.stat().st_mtime)
+        server.tmux("new-session", "-d", "-s", "harvest")
+        time.sleep(WAITED_OUT)
+        saved_while_held = autosave.exists()
+        server.set_clock(taken + LOCK_TIMEOUT)
+        server.tmux("new-session", "-d", "-s", "orchard")
+        server.wait_until(lambda: saved_with(autosave, "orchard"), AUTOSAVE_TIMEOUT)
+        return Held(saved_while_held, sessions_in(autosave))
+
+    def test_should_save_nothing_when_workspaces_autosave_finds_a_lock_taken_since_the_server_started(
+        self, held: Held
+    ) -> None:
+        assert_that(held.saved_while_held).is_false()
+
+    def test_should_take_the_lock_over_when_workspaces_autosave_finds_it_a_minute_old(self, held: Held) -> None:
+        assert_that(held.saved_a_minute_later).contains("harvest", "orchard")
 
 
 @dataclass(frozen=True)
