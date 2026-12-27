@@ -1,6 +1,7 @@
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import time
 from dataclasses import dataclass, replace
@@ -9,8 +10,8 @@ from pathlib import Path
 import pytest
 from assertpy import assert_that
 
-from tests.support import plugin
-from tests.support.agent import start_in_window
+from tests.support import plugin, processes
+from tests.support.agent import FakeAgent, shows_prompt, start_in_shell, start_in_window
 from tests.support.claude_code import resume_command, resumed_by, start_session
 from tests.support.screen import Screen
 from tests.support.tmux import SESSION, TmuxServer
@@ -21,12 +22,14 @@ CHOSEN_KEY = "V"
 WAIT_TIMEOUT = 10.0
 AUTOSAVE_TIMEOUT = 20.0
 SET_ASIDE_TIMEOUT = 2.0
+FIRST_SAMPLE_DELAY = 1.5
 LONG_MESSAGES = "set -g display-time 10000"
 NON_LOGIN_PANES = "set -g default-command /bin/sh"
 HEADER = "#tmux-workspace\t1"
 SAVED_AT = 1_700_000_000
 BOOKMARKED_AT = "1700000123"
 HOST_ID = "4f8a2c1e-9b7d-4e3a-8c6f-2d1b0a9e8f7c"
+KILLED_ID = "killed-3e9a"
 REMOTE_ID = "remote-7c2d"
 OTHER_REMOTE_ID = "other-5e1a"
 UNKNOWN_AGENT = "quokka unread-42"
@@ -61,6 +64,7 @@ RESTORED_MARK = "@tamed_workspaces_restored"
 RESTORED = "Restored "
 SPARE_SESSION = "spare"
 ROOT_TABLE = "root"
+PANE_COLUMN = 8
 FOLDER_COLUMN = 10
 TABBED_FOLDER = "with\ttab"
 SPLIT_FOLDER = "a\nb"
@@ -680,6 +684,124 @@ class TestSaveRecordsTheAgents:
         self, recorded: Recorded
     ) -> None:
         assert_that(recorded.elsewhere[REMOTE_COLUMN]).is_empty()
+
+
+def shell_beside(server: TmuxServer) -> str:
+    pane = server.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:")
+    server.wait_until(lambda: shows_prompt(server, pane), WAIT_TIMEOUT)
+    return pane
+
+
+def let_the_subscription_take_its_first_sample() -> None:
+    time.sleep(FIRST_SAMPLE_DELAY)
+
+
+def suspended_agent(server: TmuxServer, name: str, conversation: str) -> FakeAgent:
+    fake = start_in_shell(server, name, pane=shell_beside(server))
+    fake.session(conversation)
+    start_session(fake)
+    let_the_subscription_take_its_first_sample()
+    fake.suspend_until_parked()
+    return fake
+
+
+def has_died(pid: int) -> bool:
+    state = processes.state_of(pid)
+    return state == "" or state.startswith("Z")
+
+
+def wait_for_the_check_of_the_load(server: TmuxServer) -> None:
+    server.wait_until(lambda: plugin.pids_running(server, "watch") == [], WAIT_TIMEOUT)
+
+
+def killed_while_suspended(server: TmuxServer, name: str, conversation: str) -> FakeAgent:
+    fake = suspended_agent(server, name, conversation)
+    wait_for_the_check_of_the_load(server)
+    os.kill(fake.pid, signal.SIGKILL)
+    server.wait_until(lambda: has_died(fake.pid), WAIT_TIMEOUT)
+    return fake
+
+
+def row_of(rows: list[list[str]], fake: FakeAgent) -> list[str]:
+    place = [SESSION, fake.option("pane_index")]
+    return next((row for row in rows if [row[0], row[PANE_COLUMN]] == place), [])
+
+
+@dataclass(frozen=True)
+class SavedSuspended:
+    suspended: list[str]
+    killed: list[str]
+    killed_mark: str
+
+
+class TestSaveRecordsASuspendedAgent:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def saved(cls, server: TmuxServer) -> SavedSuspended:
+        suspended = suspended_agent(server, "suspended", HOST_ID)
+        killed = killed_while_suspended(server, "killed", KILLED_ID)
+        server.tmux("set-option", "-g", "@tamed_workspaces_name", "parked")
+        run_tool(server, "save", "")
+        rows = rows_of(saved_folder(server) / "parked.tsv")
+        return SavedSuspended(row_of(rows, suspended), row_of(rows, killed), killed.option("@agent_suspended"))
+
+    def test_should_record_the_conversation_when_workspaces_save_finds_a_suspended_agent(
+        self, saved: SavedSuspended
+    ) -> None:
+        assert_that(saved.suspended[RESUME_COLUMN]).is_equal_to(resume_command(HOST_ID))
+
+    def test_should_find_the_killed_agent_still_marked_suspended_when_workspaces_save_runs(
+        self, saved: SavedSuspended
+    ) -> None:
+        assert_that(saved.killed_mark).is_not_empty()
+
+    def test_should_leave_out_the_conversation_when_workspaces_save_finds_a_suspended_agent_whose_process_has_gone(
+        self, saved: SavedSuspended
+    ) -> None:
+        assert_that(saved.killed[RESUME_COLUMN]).is_empty()
+
+
+@dataclass(frozen=True)
+class LeftAlone:
+    message: str
+    calls: list[list[str]]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES, NON_LOGIN_PANES)
+class TestRestoreLeavesASuspendedConversationAlone:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def left_alone(cls, server: TmuxServer, screen: Screen) -> LeftAlone:
+        place = folder(server, "parked")
+        write_workspace(
+            saved_folder(server) / "parked.tsv",
+            [
+                Row("parked", 0, "agents", place, resume=resume_command(HOST_ID)),
+                Row("parked", 0, "agents", place, pane=1, resume=resume_command(KILLED_ID)),
+            ],
+        )
+        suspended_agent(server, "suspended", HOST_ID)
+        killed_while_suspended(server, "killed", KILLED_ID)
+        open_menu(screen)
+        screen.send("1")
+        message = screen.wait_for_line(RESTORED, timeout=WAIT_TIMEOUT)
+        server.wait_until(lambda: resumed_by(KILLED_ID).split(" ") in server.agent_calls(), WAIT_TIMEOUT)
+        return LeftAlone(message, server.agent_calls())
+
+    def test_should_type_nothing_when_workspaces_open_finds_the_conversation_suspended_in_an_open_pane(
+        self, left_alone: LeftAlone
+    ) -> None:
+        assert_that(left_alone.calls).does_not_contain(resumed_by(HOST_ID).split(" "))
+
+    def test_should_resume_the_conversation_when_workspaces_open_finds_its_suspended_agent_killed(
+        self, left_alone: LeftAlone
+    ) -> None:
+        assert_that(left_alone.calls).contains(resumed_by(KILLED_ID).split(" "))
+
+    def test_should_count_only_the_resumed_agent_when_workspaces_open_leaves_a_suspended_conversation_alone(
+        self, left_alone: LeftAlone
+    ) -> None:
+        assert_that(left_alone.message).contains("Restored 1 session and restarted 1 agent")
 
 
 @dataclass(frozen=True)
