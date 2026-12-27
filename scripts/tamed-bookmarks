@@ -76,14 +76,18 @@ bookmarked() {
             seen[$2]++ { next }
             {
                 listed++
-                if (listed > room) {
-                    hidden++
+                if (listed > room && hidden++)
                     next
-                }
-                print $5 ":." $2, (listed < 10 ? listed : ""), ($6 ~ /^-/ ? "#[default]" : "") esc($6)
+                row = $5 ":." $2 OFS (listed < 10 ? listed : "") OFS ($6 ~ /^-/ ? "#[default]" : "") esc($6)
+                if (hidden)
+                    held = row
+                else
+                    print row
             }
             END {
-                if (hidden)
+                if (hidden == 1)
+                    print held
+                else if (hidden)
                     print "", "", "-and " hidden " more"
             }
         '
