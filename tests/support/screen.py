@@ -11,6 +11,7 @@ GRACE = 2.0
 STATUS_TIMEOUT = 10.0
 REDRAW_TIMEOUT = 3.0
 WIDTH_TIMEOUT = 5.0
+CLICK_GAP = "0.2"
 
 
 def attach_command(inner: TmuxServer, session: str) -> str:
@@ -25,6 +26,10 @@ def settings_for(bells_file: Path) -> list[str]:
         "set -g bell-action any",
         f"set-hook -g alert-bell 'run-shell \"echo {BELL} >> {bells_file}\"'",
     ]
+
+
+def mouse_click(column: int, row: int) -> str:
+    return f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m"
 
 
 class Screen:
@@ -122,6 +127,19 @@ class Screen:
 
     def send(self, *keys: str) -> None:
         self.outer.tmux("send-keys", "-t", self.pane, *keys)
+
+    def position_of(self, text: str, timeout: float = 10.0) -> tuple[int, int]:
+        lines = self.wait_for_text(text, timeout).splitlines()
+        found = [(line.index(text) + 1, row + 1) for row, line in enumerate(lines) if text in line]
+        return found[0] if found else (0, 0)
+
+    def click(self, text: str, clicks: int = 1) -> None:
+        column, row = self.position_of(text)
+        keys = ("send-keys", "-t", self.pane, "-l", mouse_click(column + 1, row))
+        arguments = list(keys)
+        for _ in range(clicks - 1):
+            arguments += [";", "run-shell", "-d", CLICK_GAP, ";", *keys]
+        self.outer.tmux(*arguments)
 
     def kill(self) -> None:
         self.outer.kill()

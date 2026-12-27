@@ -1,3 +1,4 @@
+import re
 import shlex
 import shutil
 import subprocess
@@ -34,12 +35,38 @@ NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
 NO_OPENER = "xdg-open is not installed"
 STYLED_FOLDER = "#[x]src"
 GIT = shutil.which("git") or "git"
+MOUSE = "set -g mouse on"
+REMAIN = "set -g remain-on-exit on"
+HYPERLINK = "see \\033]8;;%s\\033\\\\%s\\033]8;;\\033\\\\ here\\n"
+LINKED = "linked"
+CLICKED = "clicked"
+BACKSLASHED_FILE = "back\\slash.txt"
+BACKSLASHED_LINK = "https://example.com/back\\slash"
+TWO_BACKSLASHES_FILE = "two\\\\slashes.txt"
+ZERO_FILE = "0001-change.patch"
+TILDE_FILE = "~root/notes.txt"
+LINE_BREAK_FOLDER = "new\nline"
+UNIT = "\x1f"
+SLOW_FOLLOW = Path(__file__).resolve().parents[1] / "support" / "slow_follow"
+SECOND_HELPER_WAIT = 3.0
+
+
+def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
+    server.tmux("respawn-pane", "-k", "-t", pane, "-c", str(folder), command)
+    server.wait_until(lambda: shown in server.tmux("capture-pane", "-p", "-t", pane), WAIT_TIMEOUT)
 
 
 def show_line(server: TmuxServer, pane: str, folder: Path, line: str) -> None:
-    server.tmux("respawn-pane", "-k", "-t", pane, "-c", str(folder), f"printf '%s\\n' '{line}'; sleep 600")
-    server.wait_until(lambda: line in server.tmux("capture-pane", "-p", "-t", pane), WAIT_TIMEOUT)
+    run_in_pane(server, pane, folder, f"printf '%s\\n' '{line}'; sleep 600", line)
     server.tmux("copy-mode", "-t", pane)
+
+
+def printed_hyperlink(target: str, text: str) -> str:
+    return shlex.join(["printf", HYPERLINK, target, text])
+
+
+def show_hyperlink(server: TmuxServer, pane: str, folder: Path, target: str, text: str = LINKED) -> None:
+    run_in_pane(server, pane, folder, f"{printed_hyperlink(target, text)}; sleep 600", f"see {text} here")
 
 
 def put_cursor_on(server: TmuxServer, pane: str, text: str) -> None:
@@ -56,6 +83,14 @@ def first_opened(server: TmuxServer) -> str:
     server.wait_until(lambda: server.opened() != [], WAIT_TIMEOUT)
     opened = server.opened()
     return opened[0] if opened else ""
+
+
+def edit_record(server: TmuxServer) -> str:
+    def recorded() -> str:
+        return server.edited_file.read_text(encoding="utf-8") if server.edited_file.exists() else ""
+
+    server.wait_until(lambda: recorded().endswith("\n"), WAIT_TIMEOUT)
+    return recorded()
 
 
 def resolved(path: str) -> str:
@@ -75,11 +110,25 @@ def window_paths(server: TmuxServer) -> list[str]:
 
 
 def follow_selection(server: TmuxServer, screen: Screen, text: str) -> int:
-    selection = shlex.join(
-        [str(plugin.tool_path("follow")), "selection", screen.client, screen.shown_pane, str(server.work)]
-    )
+    selection = shlex.join([str(plugin.tool_path("follow")), "selection", screen.client, screen.shown_pane])
     command = f"{shlex.join(['printf', '%s', text])} | {selection}"
     return server.run("run-shell", command, check=False).returncode
+
+
+@dataclass(frozen=True)
+class Edited:
+    edit: list[str]
+    file: str
+
+
+def click_a_link_to_a_file(server: TmuxServer, screen: Screen, name: str) -> Edited:
+    folder = server.work / "project"
+    file = folder / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("text\n", encoding="utf-8")
+    show_hyperlink(server, screen.shown_pane, folder, name)
+    screen.click(LINKED)
+    return Edited([resolved(path) for path in first_edit(server)[1:]], resolved(str(file)))
 
 
 def follow_the_link_under_the_cursor(server: TmuxServer, screen: Screen) -> None:
@@ -340,7 +389,7 @@ class Clicked:
     remembered: str
 
 
-class TestFollowAClickedLink:
+class TestFollowALinkHandedOverWithTheFolderByABindingFromBeforeTheUpgrade:
     @pytest.fixture(scope="class")
     @classmethod
     def clicked(cls, server: TmuxServer, screen: Screen) -> Clicked:
@@ -358,6 +407,177 @@ class TestFollowAClickedLink:
 
     def test_should_remember_the_link_and_its_second_when_follow_link_opens_it(self, clicked: Clicked) -> None:
         assert_that(clicked.remembered).is_equal_to(f"{STOPPED_CLOCK} {LINK}")
+
+
+@dataclass(frozen=True)
+class Backslashed:
+    edit: list[str]
+    file: str
+    opened: str
+
+
+@pytest.mark.server_settings(VI_KEYS, MOUSE)
+class TestFollowAHyperlinkHoldingABackslash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def backslashed(cls, server: TmuxServer, screen: Screen) -> Backslashed:
+        file = server.work / BACKSLASHED_FILE
+        file.write_text("text\n", encoding="utf-8")
+        pane = screen.shown_pane
+        show_hyperlink(server, pane, server.work, BACKSLASHED_LINK, CLICKED)
+        screen.click(CLICKED)
+        opened = first_opened(server)
+        show_hyperlink(server, pane, server.work, BACKSLASHED_FILE)
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, LINKED)
+        screen.send(FOLLOW_KEY)
+        return Backslashed([resolved(path) for path in first_edit(server)[1:]], resolved(str(file)), opened)
+
+    def test_should_open_the_file_named_with_one_backslash_when_follow_cursor_is_on_a_hyperlink_holding_one(
+        self, backslashed: Backslashed
+    ) -> None:
+        assert_that(backslashed.edit).is_equal_to([backslashed.file])
+
+    def test_should_open_the_link_with_one_backslash_when_follow_link_is_clicked_on_a_hyperlink_holding_one(
+        self, backslashed: Backslashed
+    ) -> None:
+        assert_that(backslashed.opened).is_equal_to(BACKSLASHED_LINK)
+
+
+class TestFollowASelectionHoldingTwoBackslashes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def edited(cls, server: TmuxServer, screen: Screen) -> Edited:
+        file = server.work / TWO_BACKSLASHES_FILE
+        file.write_text("text\n", encoding="utf-8")
+        follow_selection(server, screen, str(file))
+        return Edited(first_edit(server)[1:], str(file))
+
+    def test_should_open_the_file_named_with_both_backslashes_when_follow_selection_names_it(
+        self, edited: Edited
+    ) -> None:
+        assert_that(edited.edit).is_equal_to([edited.file])
+
+
+@dataclass(frozen=True)
+class Exited:
+    current_folder: str
+    opened: str
+    edit: list[str]
+    file: str
+
+
+@pytest.mark.server_settings(VI_KEYS, MOUSE, REMAIN)
+class TestFollowInAPaneWhoseProgramHasExited:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def exited(cls, server: TmuxServer, screen: Screen) -> Exited:
+        folder = server.work / "project"
+        target = folder / "docs" / "todo.md"
+        target.parent.mkdir(parents=True)
+        target.write_text("one\n", encoding="utf-8")
+        pane = screen.shown_pane
+        lines = f"printf '%s\\n' 'open docs/todo.md now'; {printed_hyperlink(URL, LINKED)}"
+        run_in_pane(server, pane, folder, lines, f"see {LINKED} here")
+        server.wait_until(lambda: server.display("#{pane_dead}", pane) == "1", WAIT_TIMEOUT)
+        current_folder = server.display("#{pane_current_path}", pane)
+        screen.click(LINKED)
+        opened = first_opened(server)
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, "todo.md")
+        screen.send(FOLLOW_KEY)
+        edit = [resolved(path) for path in first_edit(server)[1:]]
+        return Exited(current_folder, opened, edit, resolved(str(target)))
+
+    def test_should_report_no_current_folder_when_the_program_of_the_pane_has_exited(self, exited: Exited) -> None:
+        assert_that(exited.current_folder).is_empty()
+
+    def test_should_open_the_link_when_follow_link_is_clicked_in_a_pane_whose_program_has_exited(
+        self, exited: Exited
+    ) -> None:
+        assert_that(exited.opened).is_equal_to(URL)
+
+    def test_should_open_a_relative_path_from_the_start_folder_when_follow_cursor_is_in_a_pane_whose_program_has_exited(
+        self, exited: Exited
+    ) -> None:
+        assert_that(exited.edit).is_equal_to([exited.file])
+
+
+@pytest.mark.server_settings(MOUSE)
+class TestFollowAClickedLinkStartingWithAZero:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def edited(cls, server: TmuxServer, screen: Screen) -> Edited:
+        return click_a_link_to_a_file(server, screen, ZERO_FILE)
+
+    def test_should_open_the_file_when_follow_link_is_clicked_on_a_target_starting_with_a_zero(
+        self, edited: Edited
+    ) -> None:
+        assert_that(edited.edit).is_equal_to([edited.file])
+
+
+@pytest.mark.server_settings(MOUSE)
+class TestFollowAClickedLinkStartingWithATildeAndAName:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def edited(cls, server: TmuxServer, screen: Screen) -> Edited:
+        return click_a_link_to_a_file(server, screen, TILDE_FILE)
+
+    def test_should_open_the_file_in_the_pane_folder_when_follow_link_is_clicked_on_a_target_starting_with_a_tilde(
+        self, edited: Edited
+    ) -> None:
+        assert_that(edited.edit).is_equal_to([edited.file])
+
+
+@dataclass(frozen=True)
+class DoubleClicked:
+    opened: list[str]
+    remembered: str
+
+
+@pytest.mark.server_stubs(SLOW_FOLLOW)
+@pytest.mark.server_settings(MOUSE)
+class TestFollowADoubleClickedLinkWhileTmuxAnswersSlowly:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def double_clicked(cls, server: TmuxServer, screen: Screen) -> DoubleClicked:
+        pane = screen.shown_pane
+        show_hyperlink(server, pane, server.work, LINK)
+        screen.click(LINKED, clicks=2)
+        first_opened(server)
+        server.wait_until(lambda: len(server.opened()) > 1, SECOND_HELPER_WAIT)
+        return DoubleClicked(server.opened(), server.display(LINK_OPTION, pane))
+
+    def test_should_open_the_link_once_when_follow_link_is_double_clicked_while_tmux_answers_slowly(
+        self, double_clicked: DoubleClicked
+    ) -> None:
+        assert_that(double_clicked.opened).is_equal_to([LINK])
+
+    def test_should_keep_the_second_and_the_link_in_tamed_follow_link_when_follow_link_is_double_clicked(
+        self, double_clicked: DoubleClicked
+    ) -> None:
+        assert_that(double_clicked.remembered).matches(rf"^\d+ {re.escape(LINK)}$")
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAPathInAFolderNamedWithALineBreak:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def edited(cls, server: TmuxServer, screen: Screen) -> Edited:
+        folder = server.work / LINE_BREAK_FOLDER
+        file = folder / "inside.txt"
+        folder.mkdir()
+        file.write_text("text\n", encoding="utf-8")
+        pane = screen.shown_pane
+        show_line(server, pane, folder, "see inside.txt here")
+        put_cursor_on(server, pane, "inside")
+        screen.send(FOLLOW_KEY)
+        return Edited([edit_record(server)], resolved(str(file)))
+
+    def test_should_open_the_file_when_follow_cursor_finds_a_relative_path_in_a_folder_named_with_a_line_break(
+        self, edited: Edited
+    ) -> None:
+        assert_that(edited.edit[0]).ends_with(f"{UNIT}{edited.file}\n")
 
 
 @dataclass(frozen=True)
