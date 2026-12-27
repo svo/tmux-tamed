@@ -33,6 +33,8 @@ unescape() {
 
 reach=8
 most=7000
+newline='
+'
 
 line_motions() {
     LC_ALL=C awk -v reach="$reach" -v most="$most" '
@@ -176,24 +178,73 @@ media() {
     return 1
 }
 
+open_path() {
+    path=$1
+    line=$2
+    if [ -d "$path" ]; then
+        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_value "$path")"
+    elif [ ! -f "$path" ]; then
+        say "$client" "Nothing to follow at $target"
+    elif binary "$path"; then
+        if [ -x "$path" ]; then
+            say "$client" "Not opening the executable $(shortened "$path")"
+        elif [ -n "$exact" ] && ! in_notes "$path" && ! media "$path"; then
+            say "$client" "Not opening the hyperlinked file $(shortened "$path")"
+        else
+            open_elsewhere "$client" "$path"
+        fi
+    else
+        edit "$path" "$line"
+    fi
+}
+
+lookup() {
+    (cd "$notes" 2>/dev/null && LC_ALL=C find . \( -name '.?*' -o -name "*$newline*" \) -prune -o -type f -print) | file=$1 note=$2 LC_ALL=C awk '
+        function ends(path, name) {
+            return name != "" && substr(path, length(path) - length(name)) == "/" name
+        }
+        {
+            path = substr($0, 2)
+            if (ends(path, ENVIRON["file"]))
+                rank = 0
+            else if (ends(tolower(path), tolower(ENVIRON["file"])))
+                rank = 1
+            else if (ends(path, ENVIRON["note"]))
+                rank = 2
+            else if (ends(tolower(path), tolower(ENVIRON["note"])))
+                rank = 3
+            else
+                next
+            depth = gsub(/\//, "/", path)
+            if (found == "" || rank < best || rank == best && (depth < shallowest || depth == shallowest && path < found)) {
+                found = path
+                best = rank
+                shallowest = depth
+            }
+        }
+        END { print substr(found, 2) }
+    '
+}
+
 wikilink() {
     name=$(printf '%s\n' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 1
-    found=$(cd "$notes" 2>/dev/null && find . -name '.?*' -prune -o -type f -name '*.md' -print | ending=/${name%.md}.md LC_ALL=C awk '
-        substr($0, length($0) - length(ENVIRON["ending"]) + 1) != ENVIRON["ending"] { next }
-        { depth = gsub(/\//, "/") }
-        found == "" || depth < shallowest { found = $0; shallowest = depth }
-        END { print substr(found, 3) }
-    ')
-    if [ -n "$found" ]; then
-        found=$notes/$found
-    else
+    case ${name##*/} in
+    *.[Mm][Dd]) found=$(lookup "$name") ;;
+    ?*.*) found=$(lookup "$name" "$name.md") ;;
+    *) found=$(lookup "$name.md") ;;
+    esac
+    case $found in
+    '')
         name=$(note_name "$client" "$name") || return 0
         editor_ready "$client" || return 0
         found=$notes/$name.md
         prepare_notes "$notes" && mkdir -p "${found%/*}" && : >>"$found" || return 1
-    fi
-    edit "$found"
+        edit "$found"
+        ;;
+    *.[Mm][Dd]) edit "$notes/$found" ;;
+    *) open_path "$notes/$found" ;;
+    esac
 }
 
 follow() {
@@ -291,21 +342,7 @@ follow() {
         ;;
     esac
 
-    if [ -d "$path" ]; then
-        tmux new-window -a -t "$(tmux display-message -p -t "$pane" '#{window_id}')" -c "$(format_value "$path")"
-    elif [ ! -f "$path" ]; then
-        say "$client" "Nothing to follow at $target"
-    elif binary "$path"; then
-        if [ -x "$path" ]; then
-            say "$client" "Not opening the executable $(shortened "$path")"
-        elif [ -n "$exact" ] && ! in_notes "$path" && ! media "$path"; then
-            say "$client" "Not opening the hyperlinked file $(shortened "$path")"
-        else
-            open_elsewhere "$client" "$path"
-        fi
-    else
-        edit "$path" "$line"
-    fi
+    open_path "$path" "$line"
 }
 
 starts() {
