@@ -1,0 +1,7 @@
+#!/bin/sh
+
+case $* in
+*@tamed_follow_link*) sleep 1 ;;
+esac
+PATH=${PATH#"${0%/*}:"}
+exec tmux "$@"
