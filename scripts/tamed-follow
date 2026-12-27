@@ -52,6 +52,26 @@ reach=8
 most=7000
 newline='
 '
+bracket_kind='
+    function bracket_kind(lead, inner) {
+        sub(/.*[[:space:]]/, "", lead)
+        if (tolower(lead) ~ /:\/\/|www\.|mailto:/ || inner ~ /^:(.*:)?$/)
+            return "text"
+        if (inner ~ /^[ \t](.*[ \t])?$/)
+            return "spaced"
+        return "wikilink"
+    }
+'
+
+brackets() {
+    printf '%s\n' "$1" | LC_ALL=C awk "$bracket_kind"'
+        {
+            lead = substr($0, 1, index($0, "[[") - 1)
+            inner = substr($0, length(lead) + 3)
+            print bracket_kind(lead, substr(inner, 1, index(inner, "]]") - 1))
+        }
+    '
+}
 
 line_motions() {
     LC_ALL=C awk -v reach="$reach" -v most="$most" '
@@ -91,13 +111,14 @@ into_scratch() {
 }
 
 under_cursor() {
-    LC_ALL=C awk -v from="$3" -v to="$4" '
+    LC_ALL=C awk -v from="$3" -v to="$4" "$bracket_kind"'
         function span(pattern, rest, offset) {
             rest = line
             offset = 0
             while (match(rest, pattern)) {
                 if (at >= offset + RSTART && at < offset + RSTART + RLENGTH) {
-                    print substr(rest, RSTART, RLENGTH)
+                    found = substr(rest, RSTART, RLENGTH)
+                    lead = substr(line, 1, offset + RSTART - 1)
                     return 1
                 }
                 offset += RSTART + RLENGTH - 1
@@ -118,10 +139,20 @@ under_cursor() {
             at = length(text[2])
             if (past_end[2] && at == length(line))
                 at++
-            if (span("\\[\\[[^]]*\\]\\]") || span("\\[[^]]*\\]\\(([^()]|\\([^()]*\\))*\\)") || span("\\[[^]]*\\]\\([^)]*\\)"))
+            if (span("\\[\\[[^]]*\\]\\]")) {
+                kind = bracket_kind(lead, substr(found, 3, length(found) - 4))
+                if (kind == "spaced")
+                    spaced = found
+            }
+            if (kind == "wikilink" || span("\\[[^]]*\\]\\(([^()]|\\([^()]*\\))*\\)") || span("\\[[^]]*\\]\\([^)]*\\)")) {
+                print found
                 exit
-            if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/)
+            }
+            if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/) {
+                if (spaced != "")
+                    print "\n" spaced
                 exit
+            }
             start = at
             while (start > 1 && substr(line, start - 1, 1) !~ /[[:space:]]/)
                 start--
@@ -131,6 +162,8 @@ under_cursor() {
             if (from == "cursor-up" && start == 1 || to == "cursor-down" && stop == length(line))
                 exit 1
             print substr(line, start, stop - start + 1)
+            if (spaced != "")
+                print spaced
         }
     ' "$1" "$2"
 }
@@ -253,6 +286,7 @@ wikilink() {
     esac
     case $found in
     '')
+        [ -z "$2" ] || return 1
         name=$(note_name "$client" "$name") || return 0
         editor_ready "$client" || return 0
         found=$notes/$name.md
@@ -270,20 +304,34 @@ follow() {
     markdown=
     [ -z "$exact" ] || target=$(printf '%s' "$target" | sed 's/\\\\/\\/g')
     target=$(printf '%s' "$target" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    [ -n "$target" ] || {
-        say "$client" 'Nothing to follow under the cursor'
-        return 0
-    }
 
-    case $target in
+    [ -n "$exact" ] || case $target in
     *'[['*']]'*)
         name=${target#*\[\[}
         name=${name%%\]\]*}
         name=${name%%|*}
         name=${name%%#*}
-        wikilink "$name" || say "$client" "No note to open in $target"
-        return 0
+        case $(brackets "$target") in
+        wikilink)
+            wikilink "$name" || say "$client" "No note to open in $target"
+            return 0
+            ;;
+        spaced)
+            found=
+            wikilink "$name" existing
+            [ -z "$found" ] || return 0
+            [ "$#" -lt 3 ] || target=$3
+            ;;
+        esac
         ;;
+    esac
+
+    [ -n "$target" ] || {
+        say "$client" 'Nothing to follow under the cursor'
+        return 0
+    }
+
+    [ -n "$exact" ] || case $target in
     *']('*')'*)
         target=$(markdown_target "${target#*\]\(}")
         markdown=1
@@ -404,7 +452,10 @@ cursor)
         if [ "$cut" -eq 1 ]; then
             say "$client" "Too long to follow from the cursor: select it and press $(setting @tamed_follow_key O)"
         else
-            follow "$target"
+            case $target in
+            *"$newline"*) follow "${target#*"$newline"}" '' "${target%%"$newline"*}" ;;
+            *) follow "$target" ;;
+            esac
         fi
     fi
     ;;

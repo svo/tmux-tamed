@@ -105,6 +105,19 @@ DOUBLY_ESCAPED_NAME = "100%20.txt"
 ESCAPED_ADDRESS = "https://example.com/a%20b"
 ESCAPED_FOREIGN = "FTP://HOST/a%20b"
 NOT_FOLLOWING_FOREIGN = f"Not following FTP links: {ESCAPED_FOREIGN}"
+SHELL_TEST = "if [[ -f docs/todo.md ]]; then"
+SED_CLASS = "s/[[:space:]]*$//"
+SED_LINE = f"sed {SED_CLASS} notes.txt"
+SELECTED_CLASSES = 'grep "[[:alpha:][:digit:]]" list'
+BRACKETED_ADDRESS = "https://example.com/a?b=[[c]]&d=1"
+BRACKETED_ROUND = "https://example.com/a?b=[[c]]"
+BRACKETED_MAIL = "mailto:someone@example.com?subject=[[c]]"
+BRACKETED_CAPITALS = "WWW.EXAMPLE.COM/?q=[[c]]"
+BRACKETED_AFTER_A_KEY = "DOCS_URL=https://example.com/?q=[[c]]"
+BRACKETED_SEARCH = "https://example.com/search?q=[[1,2]]"
+MARKDOWN_SHAPED = "[the site](https://example.com)"
+SPACED_NOTE = "Projects/Plan.md"
+SPACED_MISSING = "see [[ Gone ]] here"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -207,7 +220,7 @@ def behind_a_picture() -> bytes:
     return held.getvalue()
 
 
-def opened_by_link(server: TmuxServer, screen: Screen, target: Path) -> list[str]:
+def opened_by_link(server: TmuxServer, screen: Screen, target: Path | str) -> list[str]:
     already = len(server.opened())
     link = shlex.join([str(plugin.tool_path("follow")), "link", screen.client, screen.shown_pane, str(target)])
     server.run("run-shell", link, check=False)
@@ -493,6 +506,11 @@ def opened_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown:
     follow_from_the_cursor(server, screen, line, shown)
     server.wait_until(lambda: len(server.opened()) > already, WAIT_TIMEOUT)
     return server.opened()[already:]
+
+
+def said_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str, message: str) -> str:
+    follow_from_the_cursor(server, screen, line, shown)
+    return screen.wait_for_text(message, WAIT_TIMEOUT)
 
 
 def edited_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> list[str]:
@@ -1134,6 +1152,287 @@ class TestFollowAWikilinkOutOfTheNotes:
         self, escaping: Escaping
     ) -> None:
         assert_that(escaping.message).contains(NOT_A_NOTE)
+
+
+@dataclass(frozen=True)
+class ShellTest:
+    path: str
+    from_the_cursor: list[str]
+    made_from_the_cursor: list[str]
+    on_the_flag: str
+    selected: str
+    made: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAPathInAShellTest:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shell_test(cls, server: TmuxServer, screen: Screen) -> ShellTest:
+        notes = server.work / "notes"
+        notes.mkdir()
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        path = written(server.work, "docs/todo.md")
+        from_the_cursor = edited_from_the_cursor(server, screen, SHELL_TEST, "todo")
+        made_from_the_cursor = files_below(notes)
+        on_the_flag = said_from_the_cursor(server, screen, SHELL_TEST, "f docs", f"{NOTHING_AT} -f")
+        return ShellTest(
+            path=resolved(str(path)),
+            from_the_cursor=from_the_cursor,
+            made_from_the_cursor=made_from_the_cursor,
+            on_the_flag=on_the_flag,
+            selected=shown_after_following(server, screen, SHELL_TEST, SHELL_TEST),
+            made=files_below(notes),
+        )
+
+    def test_should_open_the_path_when_follow_cursor_is_on_a_path_inside_a_shell_test(
+        self, shell_test: ShellTest
+    ) -> None:
+        assert_that(shell_test.from_the_cursor).is_equal_to([shell_test.path])
+
+    def test_should_make_no_note_when_follow_cursor_is_on_a_path_inside_a_shell_test(
+        self, shell_test: ShellTest
+    ) -> None:
+        assert_that(shell_test.made_from_the_cursor).is_empty()
+
+    def test_should_say_there_is_nothing_to_follow_at_the_flag_when_follow_cursor_is_on_it_inside_a_shell_test(
+        self, shell_test: ShellTest
+    ) -> None:
+        assert_that(shell_test.on_the_flag).contains(f"{NOTHING_AT} -f")
+
+    def test_should_follow_the_text_as_written_when_follow_selection_is_on_a_shell_test(
+        self, shell_test: ShellTest
+    ) -> None:
+        assert_that(shell_test.selected).contains(f"{NOTHING_AT} {SHELL_TEST}")
+
+    def test_should_make_no_note_when_follow_selection_is_on_a_shell_test(self, shell_test: ShellTest) -> None:
+        assert_that(shell_test.made).is_empty()
+
+
+@dataclass(frozen=True)
+class CharacterClasses:
+    from_the_cursor: str
+    selected: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowACharacterClass:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def character_classes(cls, server: TmuxServer, screen: Screen) -> CharacterClasses:
+        server.tmux("set-option", "-g", NOTES_DIR, str(server.work / "notes"))
+        return CharacterClasses(
+            from_the_cursor=said_from_the_cursor(server, screen, SED_LINE, "space", f"{NOTHING_AT} {SED_CLASS}"),
+            selected=shown_after_following(server, screen, SELECTED_CLASSES, SELECTED_CLASSES),
+        )
+
+    def test_should_follow_the_word_when_follow_cursor_is_inside_a_character_class(
+        self, character_classes: CharacterClasses
+    ) -> None:
+        assert_that(character_classes.from_the_cursor).contains(f"{NOTHING_AT} {SED_CLASS}")
+
+    def test_should_follow_the_text_as_written_when_follow_selection_holds_character_classes(
+        self, character_classes: CharacterClasses
+    ) -> None:
+        assert_that(character_classes.selected).contains(f"{NOTHING_AT} {SELECTED_CLASSES}")
+
+
+@dataclass(frozen=True)
+class BracketedAddresses:
+    inside_the_brackets: list[str]
+    elsewhere: list[str]
+    selected: list[str]
+    in_round_brackets: list[str]
+    mail: list[str]
+    made_in_capitals: list[str]
+    made_after_a_key: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAWebAddressHoldingDoubleBrackets:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def addresses(cls, server: TmuxServer, screen: Screen) -> BracketedAddresses:
+        notes = server.work / "notes"
+        notes.mkdir()
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        line = f"see {BRACKETED_ADDRESS} now"
+        inside_the_brackets = opened_from_the_cursor(server, screen, line, "c]]")
+        elsewhere = opened_from_the_cursor(server, screen, line, "https")
+        selected = opened_by_following(server, screen, BRACKETED_ADDRESS)
+        in_round_brackets = opened_from_the_cursor(server, screen, f"see ({BRACKETED_ROUND}) now", "c]]")
+        mail = opened_by_following(server, screen, BRACKETED_MAIL)
+        follow_selection(server, screen, BRACKETED_CAPITALS)
+        made_in_capitals = files_below(notes)
+        follow_selection(server, screen, BRACKETED_AFTER_A_KEY)
+        return BracketedAddresses(
+            inside_the_brackets, elsewhere, selected, in_round_brackets, mail, made_in_capitals, files_below(notes)
+        )
+
+    def test_should_open_the_whole_address_when_follow_cursor_is_inside_double_brackets_of_a_web_address(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.inside_the_brackets).is_equal_to([BRACKETED_ADDRESS])
+
+    def test_should_open_the_whole_address_when_follow_cursor_is_on_a_web_address_holding_double_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.elsewhere).is_equal_to([BRACKETED_ADDRESS])
+
+    def test_should_open_the_address_when_follow_selection_is_on_a_web_address_holding_double_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.selected).is_equal_to([BRACKETED_ADDRESS])
+
+    def test_should_open_the_address_when_follow_cursor_is_on_double_brackets_of_an_address_in_round_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.in_round_brackets).is_equal_to([BRACKETED_ROUND])
+
+    def test_should_open_the_mail_link_when_follow_selection_is_on_one_holding_double_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.mail).is_equal_to([BRACKETED_MAIL])
+
+    def test_should_make_no_note_when_follow_selection_is_on_an_address_in_capitals_holding_double_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.made_in_capitals).is_empty()
+
+    def test_should_make_no_note_when_follow_selection_is_on_an_address_after_a_key_holding_double_brackets(
+        self, addresses: BracketedAddresses
+    ) -> None:
+        assert_that(addresses.made_after_a_key).is_empty()
+
+
+@dataclass(frozen=True)
+class BracketedHyperlinks:
+    from_the_cursor: str
+    named: list[str]
+    wikilink: str
+    edits: list[list[str]]
+    markdown: str
+    made: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAHyperlinkHoldingDoubleBrackets:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def hyperlinks(cls, server: TmuxServer, screen: Screen) -> BracketedHyperlinks:
+        notes = server.work / "notes"
+        written(notes, f"{WIKILINK_NOTE}.md")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        pane = screen.shown_pane
+        show_hyperlink(server, pane, server.work, BRACKETED_SEARCH)
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, LINKED)
+        screen.send(FOLLOW_KEY)
+        from_the_cursor = first_opened(server)
+        named = opened_by_link(server, screen, BRACKETED_SEARCH)
+        opened_by_link(server, screen, f"[[{WIKILINK_NOTE}]]")
+        wikilink = screen.wait_for_text(f"{NOTHING_AT} [[{WIKILINK_NOTE}]]", WAIT_TIMEOUT)
+        edits = server.edited()
+        opened_by_link(server, screen, MARKDOWN_SHAPED)
+        markdown = screen.wait_for_text(f"{NOTHING_AT} {MARKDOWN_SHAPED}", WAIT_TIMEOUT)
+        return BracketedHyperlinks(from_the_cursor, named, wikilink, edits, markdown, files_below(notes))
+
+    def test_should_open_the_address_when_follow_cursor_is_on_a_hyperlink_whose_target_holds_double_brackets(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.from_the_cursor).is_equal_to(BRACKETED_SEARCH)
+
+    def test_should_open_the_address_when_follow_link_names_an_address_holding_double_brackets(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.named).is_equal_to([BRACKETED_SEARCH])
+
+    def test_should_say_there_is_nothing_to_follow_when_follow_link_names_only_a_wikilink(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.wikilink).contains(f"{NOTHING_AT} [[{WIKILINK_NOTE}]]")
+
+    def test_should_open_no_note_when_follow_link_names_only_a_wikilink_to_a_note_that_exists(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.edits).is_empty()
+
+    def test_should_read_no_markdown_link_when_follow_link_names_a_target_shaped_like_one(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.markdown).contains(f"{NOTHING_AT} {MARKDOWN_SHAPED}")
+
+    def test_should_make_no_note_when_follow_link_names_targets_holding_double_brackets(
+        self, hyperlinks: BracketedHyperlinks
+    ) -> None:
+        assert_that(hyperlinks.made).is_equal_to([f"{WIKILINK_NOTE}.md"])
+
+
+@dataclass(frozen=True)
+class SpacedNames:
+    note: str
+    selected: list[str]
+    from_the_cursor: list[str]
+    missing_selected: str
+    missing_from_the_cursor: str
+    notes: str
+    one_sided: list[str]
+    glued: list[str]
+    made: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowANoteNamedBetweenSpacedDoubleBrackets:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def spaced(cls, server: TmuxServer, screen: Screen) -> SpacedNames:
+        notes = server.work / "notes"
+        note = written(notes, SPACED_NOTE)
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        return SpacedNames(
+            note=str(note),
+            selected=edited_by_following(server, screen, "see [[ Plan ]] here"),
+            from_the_cursor=edited_from_the_cursor(server, screen, "see [[ plan ]] here", "plan"),
+            missing_selected=shown_after_following(server, screen, SPACED_MISSING, SPACED_MISSING),
+            missing_from_the_cursor=said_from_the_cursor(server, screen, SPACED_MISSING, "Gone", f"{NOTHING_AT} Gone"),
+            notes=resolved(str(notes)),
+            one_sided=edited_from_the_cursor(server, screen, "see [[ One]] here", "One"),
+            glued=edited_from_the_cursor(server, screen, "see:[[Glued]]. now", "Glued"),
+            made=files_below(notes),
+        )
+
+    def test_should_open_the_note_it_names_when_follow_selection_is_on_a_name_between_spaced_double_brackets(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.selected).is_equal_to([spaced.note])
+
+    def test_should_open_the_note_it_names_in_another_case_when_follow_cursor_is_between_spaced_double_brackets(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.from_the_cursor).is_equal_to([resolved(spaced.note)])
+
+    def test_should_follow_the_text_as_written_when_follow_selection_is_on_spaced_double_brackets_naming_no_note(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.missing_selected).contains(f"{NOTHING_AT} {SPACED_MISSING}")
+
+    def test_should_follow_the_word_when_follow_cursor_is_between_spaced_double_brackets_naming_no_note(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.missing_from_the_cursor).contains(f"{NOTHING_AT} Gone")
+
+    def test_should_make_the_note_when_follow_cursor_is_on_a_wikilink_with_a_space_on_one_side_of_its_name(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.one_sided).is_equal_to([f"{spaced.notes}/One.md"])
+
+    def test_should_make_the_note_when_follow_cursor_is_on_a_wikilink_glued_to_text(self, spaced: SpacedNames) -> None:
+        assert_that(spaced.glued).is_equal_to([f"{spaced.notes}/Glued.md"])
+
+    def test_should_make_no_note_when_follow_is_on_spaced_double_brackets_naming_no_note(
+        self, spaced: SpacedNames
+    ) -> None:
+        assert_that(spaced.made).is_equal_to(["Glued.md", "One.md", SPACED_NOTE])
 
 
 @pytest.mark.server_settings(VI_KEYS)
