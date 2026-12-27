@@ -7,6 +7,15 @@ takes_line() {
     return 1
 }
 
+editor_ready() {
+    client=$1
+    editor=${VISUAL:-${EDITOR:-vi}}
+    set -f
+    eval "set -- $editor"
+    set +f
+    needs "$client" "$1"
+}
+
 edit_in_popup() {
     editing=$2
     at=$3
@@ -17,7 +26,6 @@ edit_in_popup() {
     set -f
     eval "set -- $editor"
     set +f
-    needs "$client" "$1" || return 1
     if [ -n "$at" ] && takes_line "$1"; then
         set -- "$@" "$at"
     fi

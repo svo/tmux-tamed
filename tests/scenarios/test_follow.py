@@ -33,6 +33,8 @@ NO_NOTE = "No note to open"
 OUTSIDE = "../outside"
 NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
 NO_OPENER = "xdg-open is not installed"
+NO_EDITOR = "vi is not installed"
+LOOSE_NOTE = "Loose.md"
 STYLED_FOLDER = "#[x]src"
 GIT = shutil.which("git") or "git"
 MOUSE = "set -g mouse on"
@@ -95,6 +97,10 @@ def edit_record(server: TmuxServer) -> str:
 
 def resolved(path: str) -> str:
     return str(Path(path).resolve())
+
+
+def git_run(folder: Path, *arguments: str) -> None:
+    subprocess.run([GIT, "-C", str(folder), *arguments], check=True, capture_output=True)
 
 
 def git_subjects(folder: Path) -> list[str]:
@@ -279,6 +285,59 @@ class TestFollowANoteLeftUnchanged:
         self, unchanged: Unchanged
     ) -> None:
         assert_that(unchanged.edits).is_equal_to([[unchanged.note]] * 3)
+
+
+@dataclass(frozen=True)
+class Uneditable:
+    messages: str
+    note: bool
+    folder: bool
+
+
+@pytest.mark.server_without("vi")
+class TestFollowAWikilinkWithoutTheEditor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def uneditable(cls, server: TmuxServer, screen: Screen) -> Uneditable:
+        notes = server.work / "notes"
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
+        return Uneditable(server.tmux("show-messages"), (notes / f"{WIKILINK_NOTE}.md").exists(), notes.exists())
+
+    def test_should_make_no_note_when_follow_selection_is_on_a_wikilink_and_the_editor_is_missing(
+        self, uneditable: Uneditable
+    ) -> None:
+        assert_that(uneditable.note).is_false()
+
+    def test_should_make_no_notes_folder_when_follow_selection_is_on_a_wikilink_and_the_editor_is_missing(
+        self, uneditable: Uneditable
+    ) -> None:
+        assert_that(uneditable.folder).is_false()
+
+    def test_should_say_that_the_editor_is_missing_when_follow_selection_is_on_a_wikilink_without_it(
+        self, uneditable: Uneditable
+    ) -> None:
+        assert_that(uneditable.messages).contains(NO_EDITOR)
+
+
+@pytest.mark.server_without("vi")
+class TestFollowAPathToANoteWithoutTheEditor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def commits(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        notes = server.work / "notes"
+        notes.mkdir()
+        git_run(notes, "init", "-q")
+        git_run(notes, "config", "tamed-notes.commit", "true")
+        (notes / LOOSE_NOTE).write_text("# Loose\n", encoding="utf-8")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, str(notes / LOOSE_NOTE))
+        return git_subjects(notes)
+
+    def test_should_commit_nothing_when_follow_selection_names_a_note_and_the_editor_is_missing(
+        self, commits: list[str]
+    ) -> None:
+        assert_that(commits).is_empty()
 
 
 @dataclass(frozen=True)
