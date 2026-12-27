@@ -76,9 +76,10 @@ brackets() {
 line_motions() {
     LC_ALL=C awk -v reach="$reach" -v most="$most" '
         NR == 1 {
-            at = $1 - $2
-            top = -$2
-            bottom = top + $3 - 1
+            left = $1 != 1
+            at = $2 - $3
+            top = -$3
+            bottom = top + $4 - 1
             next
         }
         {
@@ -86,6 +87,8 @@ line_motions() {
             size[$1] = length($0)
         }
         END {
+            if (left)
+                exit
             first = at
             while (wrapped[first - 1])
                 first--
@@ -145,12 +148,12 @@ under_cursor() {
                     spaced = found
             }
             if (kind == "wikilink" || span("\\[[^]]*\\]\\(([^()]|\\([^()]*\\))*\\)") || span("\\[[^]]*\\]\\([^)]*\\)")) {
-                print found
+                print "\n" found
                 exit
             }
             if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/) {
                 if (spaced != "")
-                    print "\n" spaced
+                    print "\n\n" spaced
                 exit
             }
             start = at
@@ -161,6 +164,19 @@ under_cursor() {
                 stop++
             if (from == "cursor-up" && start == 1 || to == "cursor-down" && stop == length(line))
                 exit 1
+            first = start
+            for (place = at - 1; place >= start; place--)
+                if (index("=(\"\047`", substr(line, place, 1))) {
+                    first = place + 1
+                    break
+                }
+            last = stop
+            for (place = at; place <= stop; place++)
+                if (index("\"\047`", substr(line, place, 1))) {
+                    last = place - 1
+                    break
+                }
+            print (first > start || last < stop ? substr(line, first, last - first + 1) : "")
             print substr(line, start, stop - start + 1)
             if (spaced != "")
                 print spaced
@@ -174,18 +190,19 @@ read_under_cursor() {
         return 0
     }
     read -r back from forth to <<EOF
-$(tmux display-message -p -t "$pane" '#{copy_cursor_y} #{scroll_position} #{pane_height}' \; \
+$(tmux display-message -p -t "$pane" '#{pane_in_mode} #{copy_cursor_y} #{scroll_position} #{pane_height}' \; \
         capture-pane -M -p -L -N -F -t "$pane" -S "#{e|-:0,#{e|+:#{scroll_position},$((reach + 2))}}" \
         -E "#{e|+:#{e|-:#{pane_height},#{scroll_position}},$reach}" | line_motions)
 EOF
-    status=0
-    if tmux send-keys -t "$pane" -X begin-selection \; \
+    status=2
+    if [ -n "$back" ] && tmux send-keys -t "$pane" -X begin-selection \; \
         send-keys -t "$pane" -X rectangle-off \; \
         send-keys -t "$pane" -X -N "$back" "$from" \; \
         send-keys -t "$pane" -X pipe-no-clear "$(into_scratch before)" \; \
         send-keys -t "$pane" -X begin-selection \; \
         send-keys -t "$pane" -X -N "$forth" "$to" \; \
         send-keys -t "$pane" -X pipe-and-cancel "$(into_scratch line)"; then
+        status=0
         tries=0
         until [ -e "$scratch/line" ] && [ -e "$scratch/before" ] || [ "$tries" -ge 200 ]; do
             tries=$((tries + 1))
@@ -373,10 +390,35 @@ reading() {
 
 named_as_written() {
     case $1 in
-    . | .. | *://* | mailto:* | www.*) return 1 ;;
+    . | .. | *://* | [Mm][Aa][Ii][Ll][Tt][Oo]:* | [Ww][Ww][Ww].*) return 1 ;;
     *%*) [ -z "$markdown" ] || has_scheme "$1" || set -- "$(unescape "$1")" ;;
     esac
     reading "$1"
+}
+
+trim_target() {
+    while [ -z "$exact" ]; do
+        case $target in
+        [\(\[\<\{\"\'\`]*) trimmed=${target#?} ;;
+        *[.,\;:!?\>\}\"\'\`]) trimmed=${target%?} ;;
+        *\)) [ "$(count "$target" '(')" -lt "$(count "$target" ')')" ] && trimmed=${target%?} || break ;;
+        *\]) [ "$(count "$target" '[')" -lt "$(count "$target" ']')" ] && trimmed=${target%?} || break ;;
+        *) break ;;
+        esac
+        named_as_written "$target" && break
+        target=$trimmed
+    done
+}
+
+link_kind() {
+    case $1 in
+    [Hh][Tt][Tt][Pp]://* | [Hh][Tt][Tt][Pp][Ss]://* | [Mm][Aa][Ii][Ll][Tt][Oo]:*) kind=web ;;
+    [Ww][Ww][Ww].*) kind=bare ;;
+    [Ff][Ii][Ll][Ee]://*) kind=local ;;
+    *://*) has_scheme "$1" && kind=foreign || kind= ;;
+    *) kind= ;;
+    esac
+    [ -n "$kind" ]
 }
 
 follow() {
@@ -420,17 +462,7 @@ follow() {
         ;;
     esac
 
-    while [ -z "$exact" ]; do
-        case $target in
-        [\(\[\<\{\"\'\`]*) trimmed=${target#?} ;;
-        *[.,\;:!?\>\}\"\'\`]) trimmed=${target%?} ;;
-        *\)) [ "$(count "$target" '(')" -lt "$(count "$target" ')')" ] && trimmed=${target%?} || break ;;
-        *\]) [ "$(count "$target" '[')" -lt "$(count "$target" ']')" ] && trimmed=${target%?} || break ;;
-        *) break ;;
-        esac
-        named_as_written "$target" && break
-        target=$trimmed
-    done
+    trim_target
 
     [ -n "$target" ] || {
         say "$client" 'Nothing to follow under the cursor'
@@ -438,24 +470,32 @@ follow() {
     }
     [ -z "$markdown" ] || has_scheme "$target" || target=$(unescape "$target")
 
-    case $target in
-    http://* | https://* | mailto:*)
+    link_kind "$target" || [ -z "$4" ] || reading "$target" || {
+        whole=$target
+        target=$4
+        markdown=
+        trim_target
+        [ -n "$target" ] && { link_kind "$target" || reading "$target"; } || target=$whole
+    }
+
+    case $kind in
+    web)
         open_elsewhere "$client" "$target"
         return 0
         ;;
-    www.*)
+    bare)
         open_elsewhere "$client" "https://$target"
         return 0
         ;;
-    file://*)
-        target=${target#file://}
+    local)
+        target=${target#*://}
         case $target in
         /*) ;;
         */*) target=/${target#*/} ;;
         esac
         target=$(unescape "$target")
         ;;
-    [A-Za-z]*://*)
+    foreign)
         say "$client" "Not following ${target%%:*} links: $target"
         return 0
         ;;
@@ -502,14 +542,19 @@ cursor)
     else
         cut=0
         target=$(read_under_cursor) || cut=$?
-        if [ "$cut" -eq 1 ]; then
-            say "$client" "Too long to follow from the cursor: select it and press $(setting @tamed_follow_key O)"
-        else
+        case $cut in
+        0)
+            piece=${target%%"$newline"*}
+            target=${target#*"$newline"}
             case $target in
-            *"$newline"*) follow "${target#*"$newline"}" '' "${target%%"$newline"*}" ;;
-            *) follow "$target" ;;
+            *"$newline"*) follow "${target#*"$newline"}" '' "${target%%"$newline"*}" "$piece" ;;
+            *) follow "$target" '' "$target" "$piece" ;;
             esac
-        fi
+            ;;
+        1)
+            say "$client" "Too long to follow from the cursor: select it and press $(setting @tamed_follow_key O)"
+            ;;
+        esac
     fi
     ;;
 link)
