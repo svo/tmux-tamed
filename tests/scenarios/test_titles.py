@@ -6,6 +6,7 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin
 from tests.support.agent import WINDOW, FakeAgent
+from tests.support.screen import STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 THINKING = "Thinking"
@@ -17,6 +18,19 @@ CHANGED_TITLE = claude_code.titled(BUILDING)
 PLAIN_TITLE = "sh"
 WAITING_TREE = "@agent_tree_waiting"
 WORKING_TREE = "@agent_tree_working"
+LONG_TITLE = (
+    "Rework the status line formats so that a long agent title can never push"
+    " the window number, its name and the waiting mark out of the tmux window list."
+)
+SHORTENED_TITLE = "Rework the status line formats s…"
+FULL_TITLE = "Keep the window list in its room"
+STYLED_TITLE = "#[fg=red]Fix the parser in the status line formats"
+SHORTENED_STYLED_TITLE = "##[fg=red]Fix the parser in the s…"
+LONG_WINDOW = "long"
+FULL_WINDOW = "full"
+STYLED_WINDOW = "styled"
+SUFFIX_END = "… waiting...)*"
+NAMES_LABEL = "waiting:"
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,19 @@ class EarlyTitle:
     pane_title: str
     unmarked: str
     marked: str
+
+
+@dataclass(frozen=True)
+class LongTitleSuffixes:
+    long: str
+    full: str
+    styled: str
+
+
+@dataclass(frozen=True)
+class LongTitleWindowList:
+    window_number: str
+    line: str
 
 
 def pane_title(fake: FakeAgent) -> str:
@@ -144,3 +171,66 @@ class TestTitlesBeforeMarking:
 
     def test_should_record_the_existing_title_when_the_pane_is_marked(self, early_title: EarlyTitle) -> None:
         assert_that(early_title.marked).is_equal_to(THINKING)
+
+
+def waiting_under(server: TmuxServer, window: str, title: str) -> FakeAgent:
+    fake = agent.start_in_window(server, window)
+    fake.retitle(claude_code.titled(title))
+    claude_code.start_session(fake)
+    return fake
+
+
+def suffix_under(server: TmuxServer, window: str, title: str) -> str:
+    return waiting_under(server, window, title).expanded("@agent_window_suffix")
+
+
+def status_line_of(capture: str) -> str:
+    return capture.rsplit("\n", 1)[-1]
+
+
+class TestLongTitleInTheWindowName:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def suffixes(cls, server: TmuxServer) -> LongTitleSuffixes:
+        return LongTitleSuffixes(
+            suffix_under(server, LONG_WINDOW, LONG_TITLE),
+            suffix_under(server, FULL_WINDOW, FULL_TITLE),
+            suffix_under(server, STYLED_WINDOW, STYLED_TITLE),
+        )
+
+    def test_should_shorten_the_title_in_the_window_suffix_when_the_title_is_long(
+        self, suffixes: LongTitleSuffixes
+    ) -> None:
+        assert_that(suffixes.long).is_equal_to(f" ({SHORTENED_TITLE} waiting...)")
+
+    def test_should_keep_the_whole_title_in_the_window_suffix_when_the_title_takes_32_columns(
+        self, suffixes: LongTitleSuffixes
+    ) -> None:
+        assert_that(suffixes.full).is_equal_to(f" ({FULL_TITLE} waiting...)")
+
+    def test_should_count_style_markup_as_the_text_it_shows_when_a_long_title_is_shortened_in_the_window_suffix(
+        self, suffixes: LongTitleSuffixes
+    ) -> None:
+        assert_that(suffixes.styled).is_equal_to(f" ({SHORTENED_STYLED_TITLE} waiting...)")
+
+
+class TestLongTitleInTheWindowList:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def window_list(cls, request: pytest.FixtureRequest, server: TmuxServer) -> LongTitleWindowList:
+        fake = waiting_under(server, WINDOW, LONG_TITLE)
+        server.tmux("select-window", "-t", fake.window)
+        screen = Screen.attach(server)
+        request.addfinalizer(screen.kill)
+        drawn = screen.wait_for_capture(lambda capture: NAMES_LABEL in status_line_of(capture), STATUS_TIMEOUT)
+        return LongTitleWindowList(fake.option("window_index"), status_line_of(drawn))
+
+    def test_should_show_the_window_number_and_name_in_the_window_list_when_the_title_is_long(
+        self, window_list: LongTitleWindowList
+    ) -> None:
+        assert_that(window_list.line).contains(f"{window_list.window_number}:{WINDOW} (")
+
+    def test_should_show_the_end_of_the_window_suffix_in_the_window_list_when_the_title_is_long(
+        self, window_list: LongTitleWindowList
+    ) -> None:
+        assert_that(window_list.line).contains(SUFFIX_END)
