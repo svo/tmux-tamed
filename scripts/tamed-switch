@@ -7,6 +7,9 @@
 . "${0%/*}/../share/lib/projects.sh"
 
 tab=$(printf '\t')
+newline='
+'
+type_ahead=tamed-switch-type-ahead
 
 sessions() {
     tmux list-sessions -F "#{session_last_attached}${tab}s$tab#{session_id}$tab#{session_name}$tab#{session_path}$tab#{session_windows}$tab#{?#{E:@agent_session_waiting},waiting,#{?#{E:@agent_session_working},working,}}" |
@@ -47,6 +50,11 @@ choices() {
     '
 }
 
+listing() {
+    choices >"$listed"
+    cat "$listed"
+}
+
 create() {
     name=$(printf '%s\n' "$1" | sed -e 's/[.:#]/_/g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$name" ] || return 0
@@ -62,26 +70,42 @@ create() {
     tmux switch-client -c "$client" -t "$target"
 }
 
+matching() {
+    fzf --ansi --delimiter "$tab" --with-nth 4.. --nth 1 --tiebreak index "$@"
+}
+
 case $1 in
 load)
     switched_on @tamed_switch || exit 0
+    tmux bind-key -N 'Drop the keys typed before the switcher opened' -T "$type_ahead" Any switch-client -T "$type_ahead"
     bind_tool_key prefix "$(setting @tamed_switch_key O)" 'Switch to a session, or create one for a project folder' switch tmux-switch \
-        run-shell -b "$(tool_command switch) open #{q:client_name} #{q:pane_current_path}"
+        run-shell -C "display-popup -E -w 70% -h 60% -d '##{pane_current_path}' -T ' Switch session ' -- $(tool_command switch) choose #{q:client_name}" \
+        '\;' switch-client -T "$type_ahead" '\;' run-shell -bC 'switch-client -T root'
     ;;
 open)
     exec >/dev/null 2>&1
-    needs "$2" fzf || exit 0
-    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_value "$3")" -T ' Switch session ' -- "$0" choose "$2" "$(literal "$3")"
+    tmux display-popup -c "$2" -E -w 70% -h 60% -d "$(format_value "$3")" -T ' Switch session ' -- "$0" choose "$2"
     ;;
 choose)
     client=$2
-    here=$3
-    choice=$(choices | fzf --ansi --delimiter "$tab" --with-nth 4.. --nth 1 --accept-nth 1..3 --tabstop 1 --tiebreak index \
+    here=$PWD
+    needs "$client" fzf || exit 0
+    listed=$(mktemp "${TMPDIR:-/tmp}/tamed-switch.XXXXXX") || exit 0
+    trap 'rm -f "$listed"' EXIT
+    trap 'exit 1' HUP INT TERM
+    choice=$(listing | matching --accept-nth 1..3 --tabstop 1 --print-query \
         --layout reverse --prompt 'Session: ' --info inline-right \
         --header 'Enter switches or creates · Alt-Enter creates as typed' \
-        --bind 'enter:accept-or-print-query,alt-enter:print-query' \
+        --bind "enter:transform([ \"\$FZF_POS\" -gt 1 ] || echo print:top)+accept,alt-enter:print-query" \
         --with-shell 'sh -c' --preview "$(shell_quoted "$0") preview {1} {2}" \
         --preview-window 'right,45%,border-left,<90(down,40%,border-top)')
+    typed=${choice%%"$newline"*}
+    choice=${choice#"$typed"}
+    choice=${choice#"$newline"}
+    case $choice in
+    top | top"$newline"*) choice=$(matching --filter="$typed" <"$listed" | head -n 1 | cut -f 1-3) ;;
+    esac
+    [ -n "$choice" ] || choice=$typed
     kind=${choice%%"$tab"*}
     rest=${choice#*"$tab"}
     target=${rest%%"$tab"*}

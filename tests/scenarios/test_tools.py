@@ -22,7 +22,7 @@ class ToolKey:
 
 PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list")
 SEARCH = ToolKey("search", "F", "Search the text of every pane")
-SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder")
+SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder", "choose")
 BOOKMARK = ToolKey("bookmarks", "B", "Bookmark or unbookmark the active pane", "toggle")
 BOOKMARKS_MENU = ToolKey("bookmarks", "b", "Choose a bookmarked pane from a menu", "menu")
 DAILY_NOTE = ToolKey("notes", "N", "Open today's daily note", "daily")
@@ -74,8 +74,10 @@ ONE_MATCH = " 1/"
 ESCAPE = "Escape"
 PALETTE_PROMPT = "Command:"
 SEARCH_PROMPT = "Search:"
+SWITCH_PROMPT = "Session:"
 PALETTE_TITLE = " Commands "
 SEARCH_TITLE = " Search panes "
+SWITCH_TITLE = " Switch session "
 PALETTE_QUERY = "every pane"
 MISSING_FZF = "fzf is not installed"
 WORKSPACES_MENU = "Save as"
@@ -334,6 +336,7 @@ class TestToolsLoadedTwice:
 class Linked:
     palette: str
     search: str
+    switch: str
     workspace_kept: bool
 
 
@@ -353,7 +356,10 @@ class TestToolsThroughALinkedFolder:
         screen.send(QUERY)
         search = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and NEIGHBOUR in capture, POPUP_TIMEOUT)
         close_popup(screen, SEARCH_TITLE)
-        return Linked(palette, search, delete_through_the_menus(server, screen))
+        press(screen, SWITCH.key)
+        switch = screen.wait_for_text(SWITCH_PROMPT, POPUP_TIMEOUT)
+        close_popup(screen, SWITCH_TITLE)
+        return Linked(palette, search, switch, delete_through_the_menus(server, screen))
 
     def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
         assert_that(linked.palette).contains(SEARCH.note)
@@ -362,6 +368,9 @@ class TestToolsThroughALinkedFolder:
         self, linked: Linked
     ) -> None:
         assert_that(linked.search).contains(NEIGHBOUR)
+
+    def test_should_open_the_switcher_when_switch_choose_runs_through_a_linked_folder(self, linked: Linked) -> None:
+        assert_that(linked.switch).contains(SWITCH_PROMPT)
 
     def test_should_delete_the_workspace_when_workspaces_remove_is_confirmed_through_a_linked_folder(
         self, linked: Linked

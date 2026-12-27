@@ -21,6 +21,7 @@ OWN_NOTE = "Run a key binding from a searchable list"
 COPY_MODE_NOTE = "Quince in copy mode"
 MOUSE_NOTE = "Mulberry on the status line"
 HOLDING_NOTE = "Pass the first key typed before the sessions menu opened on to it"
+TYPE_AHEAD_NOTE = "Drop the keys typed before the switcher opened"
 
 
 def window_name(server: TmuxServer) -> str:
@@ -81,6 +82,7 @@ class Listed:
     copy_mode: str
     mouse: str
     holding: str
+    type_ahead: str
 
 
 @pytest.mark.server_settings(
@@ -96,6 +98,7 @@ class TestPaletteLeavesOutKeysItCannotRun:
             matches_of(screen, COPY_MODE_NOTE),
             matches_of(screen, MOUSE_NOTE),
             matches_of(screen, HOLDING_NOTE),
+            matches_of(screen, TYPE_AHEAD_NOTE),
         )
 
     def test_should_leave_out_its_own_key_when_palette_load_has_bound_it(self, listed: Listed) -> None:
@@ -111,3 +114,8 @@ class TestPaletteLeavesOutKeysItCannotRun:
         self, listed: Listed
     ) -> None:
         assert_that(listed.holding).contains(NO_MATCH)
+
+    def test_should_leave_out_the_switchers_type_ahead_key_when_the_palette_lists_the_keys(
+        self, listed: Listed
+    ) -> None:
+        assert_that(listed.type_ahead).contains(NO_MATCH)

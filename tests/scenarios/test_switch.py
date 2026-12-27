@@ -10,10 +10,26 @@ from tests.support.tmux import SESSION, TmuxServer, argument
 PREFIX = "C-b"
 SWITCH_KEY = "O"
 CHOSEN_KEY = "H"
+EARLIER_KEY = "Y"
+EARLIER_BINDING = "#{q;d:@tamed_command}/tamed-switch open #{q:client_name} #{q:pane_current_path}"
 PROMPT = "Session:"
+TITLE = " Switch session "
 ONE_MATCH = " 1/"
 NO_MATCH = " 0/"
+BOTH_LISTED = " 2/2"
 WAIT_TIMEOUT = 10.0
+HELD_KEYS_TIMEOUT = 2.0
+SLOW_FIND = Path(__file__).resolve().parents[1] / "support" / "slow_find"
+HELD_TEXT = "echo held-$((6 * 7))"
+HELD_MARK = "held-"
+ROOT_TABLE = "root"
+MISSING_FZF = "fzf is not installed"
+DECOY_SESSION = "second"
+TARGET_SESSION = "third"
+TARGET_QUERY = "thi"
+OTHER_SESSION_START = "orch"
+LINE_BREAK_FOLDER = "line\nbreak"
+TYPED_IN_LINE_BREAK_FOLDER = "broken-idea"
 OTHER_SESSION = "orchard"
 OTHER_SESSION_TEXT = "plum-tree"
 PROJECTS = "projects"
@@ -52,6 +68,29 @@ def switched_to(server: TmuxServer, screen: Screen, name: str) -> str:
 def opened(screen: Screen) -> None:
     press(screen, SWITCH_KEY)
     screen.wait_for_text(PROMPT, WAIT_TIMEOUT)
+
+
+def closed(screen: Screen) -> None:
+    screen.send("Escape")
+    screen.wait_for_text_gone(TITLE, WAIT_TIMEOUT)
+
+
+def pane_text(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-t", pane)
+
+
+def held_in(server: TmuxServer, pane: str) -> str:
+    server.wait_until(lambda: HELD_MARK in pane_text(server, pane), HELD_KEYS_TIMEOUT)
+    return pane_text(server, pane)
+
+
+def client_value(server: TmuxServer, screen: Screen, fmt: str) -> str:
+    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
+
+
+def key_table(server: TmuxServer, screen: Screen) -> str:
+    server.wait_until(lambda: client_value(server, screen, "#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+    return client_value(server, screen, "#{client_key_table}")
 
 
 @dataclass(frozen=True)
@@ -116,7 +155,7 @@ class TestSwitchCreatesASessionForAProject:
     ) -> None:
         assert_that(created.listed).contains(NESTED_PROJECT)
 
-    def test_should_create_a_session_named_after_the_project_when_switch_open_has_listed_it(
+    def test_should_create_a_session_named_after_the_project_when_switch_choose_has_listed_it(
         self, created: CreatedForAProject
     ) -> None:
         assert_that(created.session).is_equal_to(HOME_PROJECT)
@@ -201,7 +240,30 @@ class TestSwitchCreatesASessionAsTypedInAFolderEndingInASemicolon:
         switched_to(server, screen, TYPED_IN_SEMICOLON_FOLDER)
         return Placed(client_format(server, screen, "#{session_path}"), resolved(str(here)))
 
-    def test_should_start_the_session_in_the_panes_folder_when_switch_open_runs_in_a_folder_ending_in_a_semicolon(
+    def test_should_start_the_session_in_the_panes_folder_when_switch_choose_runs_in_a_folder_ending_in_a_semicolon(
+        self, placed: Placed
+    ) -> None:
+        assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
+
+
+class TestSwitchCreatesASessionAsTypedInAFolderHoldingALineBreak:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def placed(cls, server: TmuxServer, screen: Screen) -> Placed:
+        here = server.work / LINE_BREAK_FOLDER
+        here.mkdir()
+        server.tmux("new-window", "-c", str(here))
+        server.wait_until(
+            lambda: resolved(client_format(server, screen, "#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
+        )
+        opened(screen)
+        screen.send(TYPED_IN_LINE_BREAK_FOLDER)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("M-Enter")
+        switched_to(server, screen, TYPED_IN_LINE_BREAK_FOLDER)
+        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(here)))
+
+    def test_should_start_the_session_in_the_panes_folder_when_switch_choose_runs_in_a_folder_holding_a_line_break(
         self, placed: Placed
     ) -> None:
         assert_that(resolved(placed.path)).is_equal_to(placed.expected_path)
@@ -266,6 +328,171 @@ class TestSwitchWithARootEndingInASlash:
         assert_that(session).is_equal_to(SLASHED_PROJECT)
 
 
+@dataclass(frozen=True)
+class TypedStraightAfterTheKey:
+    prompt: str
+    pane: str
+    sessions: list[str]
+
+
+class TestSwitchTakesANameTypedStraightAfterTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedStraightAfterTheKey:
+        pane = server.display("#{pane_id}", SESSION)
+        press(screen, SWITCH_KEY)
+        screen.send(TYPED_NAME)
+        prompt = screen.wait_for_text(f"{PROMPT} {TYPED_NAME}", WAIT_TIMEOUT)
+        closed(screen)
+        sessions = server.tmux("list-sessions", "-F", "#{session_name}").splitlines()
+        return TypedStraightAfterTheKey(prompt, pane_text(server, pane), sessions)
+
+    def test_should_type_the_name_into_the_switcher_when_it_follows_the_switch_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.prompt).contains(f"{PROMPT} {TYPED_NAME}")
+
+    def test_should_leave_the_pane_without_the_name_when_it_follows_the_switch_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.pane).does_not_contain(TYPED_NAME)
+
+    def test_should_create_no_session_when_escape_closes_the_switcher_after_a_name(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.sessions).does_not_contain(TYPED_NAME)
+
+
+@pytest.mark.server_stubs(SLOW_FIND)
+class TestSwitchEnterBeforeTheProjectsAreListed:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def session(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        projects = server.work / PROJECTS
+        make_project(projects / "nested" / "beta")
+        server.tmux("set-option", "-g", "@tamed_project_roots", str(projects))
+        opened(screen)
+        screen.send(OTHER_SESSION_START, "Enter")
+        return switched_to(server, screen, OTHER_SESSION)
+
+    def test_should_switch_to_the_matching_session_when_enter_comes_before_switch_choose_has_listed_the_projects(
+        self, session: str
+    ) -> None:
+        assert_that(session).is_equal_to(OTHER_SESSION)
+
+
+class TestSwitchEnterStraightAfterAName:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def session(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", DECOY_SESSION)
+        server.tmux("new-session", "-d", "-s", TARGET_SESSION)
+        screen.show(DECOY_SESSION)
+        screen.show(SESSION)
+        opened(screen)
+        screen.wait_for_text(BOTH_LISTED, WAIT_TIMEOUT)
+        screen.send(TARGET_QUERY, "Enter")
+        return switched_to(server, screen, TARGET_SESSION)
+
+    def test_should_switch_to_the_session_the_name_matches_when_enter_follows_the_name_at_once(
+        self, session: str
+    ) -> None:
+        assert_that(session).is_equal_to(TARGET_SESSION)
+
+
+@dataclass(frozen=True)
+class Dropped:
+    pane: str
+    table: str
+
+
+class TestSwitchDropsKeysSentWithTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> Dropped:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.send(PREFIX, SWITCH_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(PROMPT, WAIT_TIMEOUT)
+        closed(screen)
+        return Dropped(held_in(server, pane), key_table(server, screen))
+
+    def test_should_leave_the_pane_without_the_held_text_when_the_switcher_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.pane).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_switcher_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class DroppedOnASwitch:
+    left: str
+    arrived: str
+    table: str
+
+
+class TestSwitchDropsKeysSentWithTheKeyWhenItSwitches:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> DroppedOnASwitch:
+        arrived = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", OTHER_SESSION)
+        left = server.display("#{pane_id}", SESSION)
+        screen.send(PREFIX, SWITCH_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(PROMPT, WAIT_TIMEOUT)
+        screen.send(OTHER_SESSION)
+        screen.wait_for_text(ONE_MATCH, WAIT_TIMEOUT)
+        screen.send("Enter")
+        switched_to(server, screen, OTHER_SESSION)
+        screen.wait_for_text_gone(TITLE, WAIT_TIMEOUT)
+        return DroppedOnASwitch(held_in(server, left), held_in(server, arrived), key_table(server, screen))
+
+    def test_should_leave_the_pane_left_without_the_held_text_when_the_switcher_switches(
+        self, dropped: DroppedOnASwitch
+    ) -> None:
+        assert_that(dropped.left).does_not_contain(HELD_MARK)
+
+    def test_should_leave_the_pane_arrived_at_without_the_held_text_when_the_switcher_switches(
+        self, dropped: DroppedOnASwitch
+    ) -> None:
+        assert_that(dropped.arrived).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_switcher_switches(
+        self, dropped: DroppedOnASwitch
+    ) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+class TestSwitchFromTheKeyAnEarlierReleaseBound:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def session(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("bind-key", EARLIER_KEY, "run-shell", "-b", EARLIER_BINDING)
+        press(screen, EARLIER_KEY)
+        screen.wait_for_text(PROMPT, WAIT_TIMEOUT)
+        screen.send(TYPED_NAME)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("M-Enter")
+        return switched_to(server, screen, TYPED_NAME)
+
+    def test_should_open_the_switcher_when_switch_open_runs_from_the_key_an_earlier_release_bound(
+        self, session: str
+    ) -> None:
+        assert_that(session).is_equal_to(TYPED_NAME)
+
+
+@pytest.mark.server_without("fzf")
+@pytest.mark.server_settings("set -g display-time 10000")
+class TestSwitchWithoutFzf:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> str:
+        press(screen, SWITCH_KEY)
+        return screen.wait_for_text(MISSING_FZF, WAIT_TIMEOUT)
+
+    def test_should_say_that_fzf_is_missing_when_switch_choose_runs_without_it(self, shown: str) -> None:
+        assert_that(shown).contains(MISSING_FZF)
+
+
 @pytest.mark.server_settings(f"set -g @tamed_switch_key {CHOSEN_KEY}")
 class TestSwitchKeyChosen:
     @pytest.fixture(scope="class")
@@ -274,4 +501,4 @@ class TestSwitchKeyChosen:
         return server.binding(CHOSEN_KEY)
 
     def test_should_bind_the_chosen_key_when_switch_load_reads_tamed_switch_key(self, binding: str) -> None:
-        assert_that(binding).contains("tamed-switch open ")
+        assert_that(binding).contains("tamed-switch choose ")
