@@ -34,6 +34,7 @@ AGENT_FILE_VARIABLE = "FAKE_AGENT_FILE"
 MACOS_FILE_VARIABLE = "FAKE_MACOS_FILE"
 BLOCKED_FILE_VARIABLE = "FAKE_BLOCKED_FILE"
 DEFAULTS_FILE_VARIABLE = "FAKE_DEFAULTS_FILE"
+CAPTURED_FILE_VARIABLE = "FAKE_CAPTURED_FILE"
 UNIT = "\x1f"
 VERSION_VARIABLE = "FAKE_TMUX_VERSION"
 FORMAT_VERSION_VARIABLE = "FAKE_TMUX_FORMAT_VERSION"
@@ -189,6 +190,7 @@ class TmuxServer:
         self.macos_file = work / "macos"
         self.blocked_file = work / "blocked"
         self.defaults_file = work / "defaults.plist"
+        self.captured_file = work / "captured"
         self.environment = self.build_environment(dict(variables or {}))
 
     def build_environment(self, variables: dict[str, str]) -> dict[str, str]:
@@ -219,6 +221,7 @@ class TmuxServer:
         environment[MACOS_FILE_VARIABLE] = str(self.macos_file)
         environment[BLOCKED_FILE_VARIABLE] = str(self.blocked_file)
         environment[DEFAULTS_FILE_VARIABLE] = str(self.defaults_file)
+        environment[CAPTURED_FILE_VARIABLE] = str(self.captured_file)
         environment.update(variables)
         return environment
 
@@ -349,6 +352,11 @@ class TmuxServer:
 
     def macos_calls(self, command: str) -> list[list[str]]:
         return [call[1:] for call in recorded_calls(self.macos_file) if call[0] == command]
+
+    def captured(self) -> list[str]:
+        if not self.captured_file.exists():
+            return []
+        return self.captured_file.read_text(encoding="utf-8").splitlines()
 
     def block_documents(self, blocked: bool = True) -> None:
         if blocked:

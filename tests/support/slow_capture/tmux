@@ -1,0 +1,10 @@
+#!/bin/sh
+
+case $1 in
+capture-pane)
+    [ -z "$FAKE_CAPTURED_FILE" ] || printf '%s\n' "$*" >>"$FAKE_CAPTURED_FILE"
+    sleep 1
+    ;;
+esac
+PATH=${PATH#"${0%/*}:"}
+exec tmux "$@"
