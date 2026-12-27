@@ -40,6 +40,7 @@ DAILY_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.md$")
 OWNER_ONLY = 0o700
 MARKED = "true"
 CLIPPED = "clip-me"
+NOTHING_TO_CLIP = "Nothing to clip"
 TYPED_NOTE = "Brand New"
 NEEDLE = "the needle line"
 FIRST_LINE = "# alpha"
@@ -50,6 +51,8 @@ NEWEST_NOTE = "zulu"
 OLDEST_NOTE = "alpha"
 MISSING_EDITOR = "no-such-editor"
 NO_EDITOR = f"{MISSING_EDITOR} is not installed"
+QUOTED_WORDS = ["-a", "", "two words", "*"]
+QUOTED_EDITOR = "vi -a '' 'two words' *"
 STYLED_NOTES = "#[x]notes"
 RELATIVE_NOTES = "Vault"
 DEFAULT_NOTES = "Notes"
@@ -710,6 +713,28 @@ class TestDailyNoteWithoutTheEditor:
 
 
 @dataclass(frozen=True)
+class QuotedEditor:
+    edit: list[str]
+    created: list[str]
+
+
+@pytest.mark.server_environment(VISUAL=QUOTED_EDITOR)
+class TestDailyNoteInAnEditorSetWithQuotes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quoted(cls, server: TmuxServer, screen: Screen) -> QuotedEditor:
+        notes = use_notes(server, server.work / "notes")
+        press(screen, DAILY_KEY)
+        edit = first_edit(server)
+        return QuotedEditor(edit[1:], [str(note) for note in daily_notes(notes)])
+
+    def test_should_hand_the_editor_its_words_as_sh_splits_them_when_the_editor_setting_holds_quotes(
+        self, quoted: QuotedEditor
+    ) -> None:
+        assert_that(quoted.edit).is_equal_to([*QUOTED_WORDS, "+", *quoted.created])
+
+
+@dataclass(frozen=True)
 class Existing:
     history: bool
     text: str
@@ -851,6 +876,45 @@ class TestClipToTheDailyNote:
 
     def test_should_commit_the_clip_when_notes_clip_has_written_it(self, clipped: Clipped) -> None:
         assert_that(clipped.commits[0]).starts_with("Clip 1 line to Daily/")
+
+
+@dataclass(frozen=True)
+class NothingClipped:
+    message: str
+    notes: list[Path]
+    folder: bool
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestClipOfAnEmptyLine:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def nothing_clipped(cls, server: TmuxServer, screen: Screen) -> NothingClipped:
+        notes = use_notes(server, server.work / "notes")
+        pane = screen.shown_pane
+        server.tmux("respawn-pane", "-k", "-t", pane, f"printf '{CLIPPED}\\n\\n{CLIPPED}\\n'; sleep 600")
+        server.wait_until(lambda: CLIPPED in server.tmux("capture-pane", "-p", "-t", pane), WAIT_TIMEOUT)
+        server.tmux("copy-mode", "-t", pane)
+        server.tmux("send-keys", "-t", pane, "-X", "search-backward-text", CLIPPED)
+        server.tmux("send-keys", "-t", pane, "-X", "cursor-up")
+        screen.send(CLIP_KEY)
+        message = screen.wait_for_text(NOTHING_TO_CLIP, WAIT_TIMEOUT)
+        return NothingClipped(message, daily_notes(notes), notes.exists())
+
+    def test_should_say_there_is_nothing_to_clip_when_notes_clip_gets_an_empty_line(
+        self, nothing_clipped: NothingClipped
+    ) -> None:
+        assert_that(nothing_clipped.message).contains(NOTHING_TO_CLIP)
+
+    def test_should_make_no_daily_note_when_notes_clip_gets_an_empty_line(
+        self, nothing_clipped: NothingClipped
+    ) -> None:
+        assert_that(nothing_clipped.notes).is_empty()
+
+    def test_should_make_no_notes_folder_when_notes_clip_gets_an_empty_line(
+        self, nothing_clipped: NothingClipped
+    ) -> None:
+        assert_that(nothing_clipped.folder).is_false()
 
 
 def clip_commits(folder: Path) -> list[str]:
