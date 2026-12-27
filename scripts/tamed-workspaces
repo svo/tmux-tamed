@@ -100,6 +100,13 @@ octal_folder() {
     printf '%s' "$(tmux display-message -p -t "$1" '#{pane_current_path}')" | od -An -v -to1 | tr -dc 01234567 | sed 's/.../\\0&/g'
 }
 
+name_as_given() {
+    case $1 in
+    *\\*) printf '%s\n' "$1" | LC_ALL=C sed 's/\\\\/\\/g' ;;
+    *) printf '%s\n' "$1" ;;
+    esac
+}
+
 agent() {
     gone=$(tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
         case $(ps -o stat= -p "$pid") in
@@ -283,7 +290,7 @@ place() {
 
 new_session() {
     set -- new-session -d -P -F '#{session_id} #{window_id} #{window_index} #{pane_id}' \
-        -s "$(format_value "$as")" -n "$(format_value "$wname")" -c "$(format_value "$path")"
+        -s "$(format_value "$(name_as_given "$as")")" -n "$(format_value "$(name_as_given "$wname")")" -c "$(format_value "$path")"
     [ -z "$mark" ] || set -- "$@" ';' set-option -t "=$as:" @tamed_workspaces_restored "$mark"
     tmux "$@"
 }
@@ -348,7 +355,7 @@ EOF
             close_window
             window=$index
             read -r wid last <<EOF
-$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_value "$wname")" -c "$(format_value "$path")")
+$(tmux new-window -d -P -F '#{window_id} #{pane_id}' -t "$sid:$index" -n "$(format_value "$(name_as_given "$wname")")" -c "$(format_value "$path")")
 EOF
             [ -n "$wid" ] || continue
             open_window
