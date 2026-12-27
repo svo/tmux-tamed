@@ -82,6 +82,12 @@ TREE_TIMEOUT = 5.0
 TREE_PROJECT = "theta"
 CLOSING_SESSION = "fading"
 YONDER_SESSION = "yonder"
+HELP_LINE = "Enter switches or creates · Alt-Enter creates as typed"
+LISTED_ROW = "1 window"
+NARROW_WIDTH = "80"
+SHORTEST_HEIGHT = "8"
+TOO_SHORT_HEIGHT = "7"
+TOO_SHORT = "The terminal is too short to list the sessions"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -896,6 +902,51 @@ class TestSwitchWithoutFzf:
 
     def test_should_say_that_fzf_is_missing_when_switch_choose_runs_without_it(self, shown: str) -> None:
         assert_that(shown).contains(MISSING_FZF)
+
+
+class TestSwitchOnTheShortestClientItFits:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        screen.resize(NARROW_WIDTH)
+        screen.resize_height(SHORTEST_HEIGHT)
+        press(screen, SWITCH_KEY)
+        return screen.wait_for_capture(lambda capture: LISTED_ROW in capture and HELP_LINE in capture, WAIT_TIMEOUT)
+
+    def test_should_show_a_row_of_the_list_when_the_client_is_eight_lines_high(self, shown: str) -> None:
+        assert_that(shown).contains(LISTED_ROW)
+
+    def test_should_show_the_whole_help_line_when_the_client_is_eighty_columns_wide(self, shown: str) -> None:
+        assert_that(shown).contains(HELP_LINE)
+
+
+@dataclass(frozen=True)
+class Refused:
+    shown: str
+    pane: str
+
+
+@pytest.mark.server_settings("set -g display-time 10000")
+class TestSwitchOnAClientTooShortForARow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def refused(cls, server: TmuxServer, screen: Screen) -> Refused:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.resize(NARROW_WIDTH)
+        screen.resize_height(TOO_SHORT_HEIGHT)
+        press(screen, SWITCH_KEY)
+        shown = screen.wait_for_text(TOO_SHORT, WAIT_TIMEOUT)
+        screen.send(HELD_TEXT, "Enter")
+        return Refused(shown, held_in(server, pane))
+
+    def test_should_say_the_terminal_is_too_short_when_the_client_is_seven_lines_high(self, refused: Refused) -> None:
+        assert_that(refused.shown).contains(TOO_SHORT)
+
+    def test_should_hand_the_keys_typed_next_to_the_pane_when_the_client_is_too_short_for_the_switcher(
+        self, refused: Refused
+    ) -> None:
+        assert_that(refused.pane).contains(HELD_MARK)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_switch_key {CHOSEN_KEY}")

@@ -107,3 +107,11 @@ close_pickers() {
 tool_command() {
     printf '#{q;d:@tamed_command}/tamed-%s\n' "$1"
 }
+
+popup_size() {
+    printf '%s\n' '-w #{?#{e|<:#{client_width},115},#{?#{e|<:#{client_width},80},#{client_width},80},70%} -h #{?#{e|<:#{client_height},20},#{?#{e|<:#{client_height},12},#{client_height},12},60%}'
+}
+
+shorter_than() {
+    printf '#{e|<:#{client_height},%s}\n' "$1"
+}

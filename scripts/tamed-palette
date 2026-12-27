@@ -12,9 +12,10 @@ case $1 in
 load)
     switched_on @tamed_palette || exit 0
     tmux bind-key -N 'Drop the keys typed before the palette opened' -T "$type_ahead" Any switch-client -T "$type_ahead"
+    popup="set-option -su $pick#{client_pid} ; display-popup -E $(popup_size) -T ' Commands ' -- $(tool_command palette) choose #{q:client_name} #{client_pid}"
     bind_tool_key prefix "$(setting @tamed_palette_key P)" 'Run a key binding from a searchable list' palette tmux-palette \
-        run-shell -C "set-option -su $pick#{client_pid} ; display-popup -E -w 70% -h 60% -T ' Commands ' -- $(tool_command palette) choose #{q:client_name} #{client_pid}" \
-        '\;' switch-client -T "$type_ahead" '\;' run-shell -bC "switch-client -T root ; run-shell -C '##{$pick#{client_pid}}'"
+        if -F "$(shorter_than 6)" "display-message 'The terminal is too short to list the key bindings'" \
+        "run-shell -C \"$popup\" ; switch-client -T $type_ahead ; run-shell -bC \"switch-client -T root ; run-shell -C '##{$pick#{client_pid}}'\""
     ;;
 open)
     exec >/dev/null 2>&1

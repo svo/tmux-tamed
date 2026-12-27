@@ -90,9 +90,10 @@ case $1 in
 load)
     switched_on @tamed_switch || exit 0
     tmux bind-key -N 'Drop the keys typed before the switcher opened' -T "$type_ahead" Any switch-client -T "$type_ahead"
+    popup="display-popup -E $(popup_size) -d '##{pane_current_path}' -T ' Switch session ' -- $(tool_command switch) choose #{q:client_name}"
     bind_tool_key prefix "$(setting @tamed_switch_key O)" 'Switch to a session, or create one for a project folder' switch tmux-switch \
-        run-shell -C "display-popup -E -w 70% -h 60% -d '##{pane_current_path}' -T ' Switch session ' -- $(tool_command switch) choose #{q:client_name}" \
-        '\;' switch-client -T "$type_ahead" '\;' run-shell -bC 'switch-client -T root'
+        if -F "$(shorter_than 8)" "display-message 'The terminal is too short to list the sessions'" \
+        "run-shell -C \"$popup\" ; switch-client -T $type_ahead ; run-shell -bC 'switch-client -T root'"
     ;;
 open)
     exec >/dev/null 2>&1
