@@ -113,7 +113,7 @@ The condition format evaluates, per pane, to one of these values. `observe` rece
 | `live` | Working, with recent output | Nothing |
 | `waiting` | Waiting, with the agent still in front | Nothing |
 | `suspended` | Parked, with the shell still in front | Forgets the pane if the parked process has died; otherwise nothing |
-| `resumed` | Parked, with the agent's command back in front | Restores the marks with their original times, without announcing, and restarts the approval watcher if a request was still open |
+| `resumed` | Parked, with the agent's command back in front, or another program of that name | Restores the marks with their original times, without announcing, and restarts the approval watcher if a request was still open, once the parked process is in the foreground again; while it is still stopped, as when another program of that name runs, nothing (Known limitations) |
 | (empty) | Unmarked | Nothing |
 
 ### The settings the plugin applies
@@ -232,6 +232,7 @@ Keep these documented in the README rather than working around them in the core:
 
 - After a denied request the watcher keeps checking until the next prompt or tool batch, or until the agent exits
 - A second Claude Code started in the same shell while one is suspended takes over the suspended one's marks
+- An agent brought back with `fg` within a second of another program of the same name exiting in its pane, as in `<program>; fg` or with `fg` typed ahead, shows no state until its next hook or the next `check`. The condition reads `resumed` while that program runs, where `resume` rightly leaves the marks parked since the parked process is still stopped, and `resumed` again once `fg` has brought the agent back. tmux compares the value once a second and runs `observe` only when it has changed, so when the program's exit and `fg` fall between two of its looks, nothing runs. No format tells the two processes apart; only further looks at the parked process while such a program runs could, at a `ps` and two `tmux` calls a second for as long as it runs. `TestResumedRightAfterANamesakeExits` in `tests/scenarios/test_suspend.py` runs `<program>; fg` and then the `check` that brings the marks back
 - The busy text is Claude Code's footer text; if it changes, the pattern in the hook table changes with it. It is data, not code
 - Not ringing the bell for a pane that is on screen relies on macOS `lsappinfo`; Linux treats a client that shows the pane as looking at it
 - A popup that covers the whole client, the status line included, hides the waiting message, and a client that shows the agent's window still counts as looking at the pane, so it gets no bell either (on macOS only while its terminal is frontmost): tmux 3.8 tells scripts nothing about an open popup, `client_flags` stays the same and no format or hook reports one. A popup that leaves the status line visible still shows the message
