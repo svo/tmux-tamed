@@ -122,9 +122,9 @@ daily)
 clip)
     exec >/dev/null 2>&1
     starts "$@"
-    IFS=$tab read -r source path <<EOF
-$(tmux display-message -p -t "$3" '#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}	#{pane_current_path}')
-EOF
+    source=$(tmux display-message -p -t "$3" '#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}')
+    path=$(tmux display-message -p -t "$3" '#{pane_current_path}.')
+    folder=$(printf '%s' "${path%.}" | LC_ALL=C tr '\n' ' ')
     text=$(cat)
     [ -n "$text" ] || {
         say "$client" "Nothing to clip"
@@ -149,10 +149,11 @@ EOF
     ')
     gap='\n'
     [ -z "$(tail -c 1 "$note")" ] || gap='\n\n'
+    [ -n "$(tail -c 2 "$note")" ] || gap=
     lines=$(printf '%s\n' "$text" | wc -l | tr -d ' ')
     [ "$lines" = 1 ] && amount="$lines line" || amount="$lines lines"
     tick=$(printf '\140')
-    if printf "$gap"'**%s** · %s · %s%s%s\n\n%s\n%s\n%s\n' "$time" "$source" "$tick" "$(shortened "$path")" "$tick" "$fence" "$text" "$fence" >>"$note"; then
+    if printf "$gap"'**%s** · %s · %s%s%s\n\n%s\n%s\n%s\n' "$time" "$source" "$tick" "$(shortened "$folder")" "$tick" "$fence" "$text" "$fence" >>"$note"; then
         say "$client" "Clipped $amount to $(shortened "$note")"
         record "$notes" "Clip $amount to ${note#"$notes"/}"
     else

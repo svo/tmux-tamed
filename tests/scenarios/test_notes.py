@@ -12,7 +12,7 @@ from assertpy import assert_that
 
 from tests.support import plugin
 from tests.support.screen import Screen
-from tests.support.tmux import WIDTH, TmuxServer
+from tests.support.tmux import SESSION, WIDTH, TmuxServer
 
 PREFIX = "C-b"
 DAILY_KEY = "N"
@@ -41,6 +41,14 @@ OWNER_ONLY = 0o700
 MARKED = "true"
 CLIPPED = "clip-me"
 NOTHING_TO_CLIP = "Nothing to clip"
+ENTRY_START = "**"
+NOTE_HEADING = "# Mine"
+CLIPPING_WINDOW = "clipping"
+LINE_BREAK_FOLDER = "new\nline"
+LINE_BREAK_SHOWN = "new line"
+ENDING_LINE_BREAK_FOLDER = "end\n"
+ENDING_LINE_BREAK_SHOWN = "end "
+ENDING_TAB_FOLDER = "end\t"
 TYPED_NOTE = "Brand New"
 NEEDLE = "the needle line"
 FIRST_LINE = "# alpha"
@@ -966,6 +974,112 @@ class TestClipFromAnOpenNote:
         self, clipped_in_a_note: ClippedInANote
     ) -> None:
         assert_that(clipped_in_a_note.commits).is_length(1)
+
+
+@dataclass(frozen=True)
+class Spaced:
+    empty: str
+    after_a_blank_line: str
+    after_only_a_line_break: str
+    after_a_line_break: str
+    after_no_line_break: str
+
+
+def clipped_after(server: TmuxServer, screen: Screen, note: Path, text: str) -> str:
+    note.write_text(text, encoding="utf-8")
+    clip_in(server, screen, server.work, CLIPPED)
+    return text_of(note)
+
+
+class TestClipSpacingInTheDailyNote:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def spaced(cls, server: TmuxServer, screen: Screen) -> Spaced:
+        notes = use_notes(server, with_template(server.work / "notes", b"", READABLE))
+        clip_in(server, screen, server.work, CLIPPED)
+        note = daily_notes(notes)[0]
+        return Spaced(
+            text_of(note),
+            clipped_after(server, screen, note, f"{NOTE_HEADING}\n\n"),
+            clipped_after(server, screen, note, "\n"),
+            clipped_after(server, screen, note, f"{NOTE_HEADING}\n"),
+            clipped_after(server, screen, note, NOTE_HEADING),
+        )
+
+    def test_should_start_the_note_with_the_entry_when_notes_clip_writes_to_an_empty_note(self, spaced: Spaced) -> None:
+        assert_that(spaced.empty).starts_with(ENTRY_START)
+
+    def test_should_add_no_second_blank_line_when_notes_clip_writes_to_a_note_that_ends_in_a_blank_line(
+        self, spaced: Spaced
+    ) -> None:
+        assert_that(spaced.after_a_blank_line).starts_with(f"{NOTE_HEADING}\n\n{ENTRY_START}")
+
+    def test_should_follow_at_once_when_notes_clip_writes_to_a_note_that_is_one_line_break(
+        self, spaced: Spaced
+    ) -> None:
+        assert_that(spaced.after_only_a_line_break).starts_with(f"\n{ENTRY_START}")
+
+    def test_should_add_one_blank_line_when_notes_clip_writes_to_a_note_that_ends_in_a_line_break(
+        self, spaced: Spaced
+    ) -> None:
+        assert_that(spaced.after_a_line_break).starts_with(f"{NOTE_HEADING}\n\n{ENTRY_START}")
+
+    def test_should_add_a_line_break_and_a_blank_line_when_notes_clip_writes_to_a_note_without_a_final_line_break(
+        self, spaced: Spaced
+    ) -> None:
+        assert_that(spaced.after_no_line_break).starts_with(f"{NOTE_HEADING}\n\n{ENTRY_START}")
+
+
+@dataclass(frozen=True)
+class ClippedFromFolders:
+    text: str
+    source: str
+
+
+def clip_from(server: TmuxServer, screen: Screen, folder: Path) -> None:
+    folder.mkdir()
+    pane = screen.shown_pane
+    server.tmux("respawn-pane", "-k", "-t", pane, "-c", str(folder), "sleep 600")
+    server.wait_until(lambda: server.expand("#{pane_current_path}", pane) == str(folder), WAIT_TIMEOUT)
+    clip_in(server, screen, server.work, CLIPPED)
+
+
+def in_the_header(shown: str) -> str:
+    return f" · `~/{shown}`\n\n```\n{CLIPPED}\n"
+
+
+class TestClipFromFoldersNamedWithALineBreakOrATab:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clipped_from_folders(cls, server: TmuxServer, screen: Screen) -> ClippedFromFolders:
+        notes = use_notes(server, server.work / "notes")
+        pane = screen.shown_pane
+        server.tmux("rename-window", "-t", pane, CLIPPING_WINDOW)
+        window = server.display("#{window_index}", pane)
+        for name in (LINE_BREAK_FOLDER, ENDING_LINE_BREAK_FOLDER, ENDING_TAB_FOLDER):
+            clip_from(server, screen, server.home / name)
+        source = f"{ENTRY_START} · {SESSION} › {window}:{CLIPPING_WINDOW} · "
+        return ClippedFromFolders(text_of(daily_notes(notes)[0]), source)
+
+    def test_should_name_the_whole_folder_when_notes_clip_runs_in_a_folder_with_a_line_break(
+        self, clipped_from_folders: ClippedFromFolders
+    ) -> None:
+        assert_that(clipped_from_folders.text).contains(in_the_header(LINE_BREAK_SHOWN))
+
+    def test_should_write_a_space_for_the_line_break_that_ends_the_folder_when_notes_clip_runs_in_such_a_folder(
+        self, clipped_from_folders: ClippedFromFolders
+    ) -> None:
+        assert_that(clipped_from_folders.text).contains(in_the_header(ENDING_LINE_BREAK_SHOWN))
+
+    def test_should_keep_the_tab_that_ends_the_folder_when_notes_clip_runs_in_such_a_folder(
+        self, clipped_from_folders: ClippedFromFolders
+    ) -> None:
+        assert_that(clipped_from_folders.text).contains(in_the_header(ENDING_TAB_FOLDER))
+
+    def test_should_name_the_session_and_window_as_before_when_notes_clip_reads_the_folder_on_its_own(
+        self, clipped_from_folders: ClippedFromFolders
+    ) -> None:
+        assert_that(clipped_from_folders.text).contains(clipped_from_folders.source)
 
 
 @dataclass(frozen=True)
