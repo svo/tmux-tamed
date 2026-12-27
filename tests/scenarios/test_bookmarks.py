@@ -1,4 +1,5 @@
 import re
+import shlex
 from dataclasses import dataclass
 
 import pytest
@@ -41,6 +42,17 @@ BOOKMARKED_WINDOWS = ("charlie", "alpha", "bravo")
 STAMPS_SET_BY_HAND = (str(HELD_SECOND - 600), f"{HELD_SECOND + 500}x", "9" * 16, "1 ; set -g @pwned 1")
 NUMBERED_WINDOWS = tuple(f"w{number}" for number in range(1, 11))
 LISTED_WINDOW = re.compile(r"› \d+:(\S+)")
+LINKED_SESSION = "alpha"
+LATER_SESSION = "zulu"
+SHARED_WINDOW = "shared"
+SHARED_INDEX = "1"
+LINKED_INDEX = "5"
+FIRST_WINDOW_INDEX = "0"
+GROUP_WINDOW_INDEX = "2"
+FIRST_ROW = "1"
+TYPED_ELSEWHERE = "zqz"
+PANE_NOT_FOUND = "Can't find pane: "
+SHARED_ROW = re.compile(rf"\S+ › \d+:{SHARED_WINDOW}")
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -73,6 +85,47 @@ def listed_windows(menu: str) -> list[str]:
 def menu_listing(screen: Screen, count: int) -> list[str]:
     press(screen, MENU_KEY)
     return listed_windows(screen.wait_for_capture(lambda capture: len(listed_windows(capture)) == count, WAIT_TIMEOUT))
+
+
+def shown_to(server: TmuxServer, screen: Screen, fmt: str) -> str:
+    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
+
+
+def shared_pane(server: TmuxServer) -> str:
+    target = f"{SESSION}:{SHARED_INDEX}"
+    return server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", SHARED_WINDOW, "-t", target)
+
+
+def link_shared_window(server: TmuxServer, session: str) -> None:
+    server.tmux("link-window", "-d", "-s", f"{SESSION}:{SHARED_INDEX}", "-t", f"{session}:{LINKED_INDEX}")
+
+
+def activity_of(server: TmuxServer, session: str) -> int:
+    return int(server.display("#{session_activity}", f"{session}:"))
+
+
+def used_later(server: TmuxServer, screen: Screen, session: str, than: str) -> bool:
+    screen.show(session)
+    return activity_of(server, session) > activity_of(server, than)
+
+
+def shared_rows(screen: Screen) -> list[str]:
+    return SHARED_ROW.findall(screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT))
+
+
+def rows_of_the_shared_window(screen: Screen) -> list[str]:
+    press(screen, MENU_KEY)
+    return shared_rows(screen)
+
+
+def open_menu_for(server: TmuxServer, screen: Screen) -> None:
+    pane = shown_to(server, screen, "#{pane_id}")
+    server.tmux("run-shell", shlex.join([str(plugin.tool_path("bookmarks")), "menu", screen.client, pane]))
+
+
+def choose_the_first_row(server: TmuxServer, screen: Screen, pane: str) -> None:
+    screen.send(FIRST_ROW)
+    server.wait_until(lambda: shown_to(server, screen, "#{pane_id}") == pane, WAIT_TIMEOUT)
 
 
 @dataclass(frozen=True)
@@ -309,6 +362,164 @@ class TestBookmarksMenuGoesToASessionNamedWithADash:
         self, chosen: ChosenWithADash
     ) -> None:
         assert_that(chosen.session).is_equal_to(DASHED_SESSION)
+
+
+@dataclass(frozen=True)
+class ChosenInASharedWindow:
+    rows: list[str]
+    session: str
+    other_window: str
+
+
+def chosen_after_a_key_in_the_other_session(
+    request: pytest.FixtureRequest, server: TmuxServer, screen: Screen, pane: str
+) -> ChosenInASharedWindow:
+    other = Screen.attach(server, LINKED_SESSION)
+    request.addfinalizer(other.kill)
+    server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+    rows = rows_of_the_shared_window(screen)
+    other.send(TYPED_ELSEWHERE)
+    other.wait_for_text(TYPED_ELSEWHERE, WAIT_TIMEOUT)
+    choose_the_first_row(server, screen, pane)
+    return ChosenInASharedWindow(
+        rows, shown_to(server, screen, "#{session_name}"), shown_to(server, other, "#{window_index}")
+    )
+
+
+class TestBookmarkInAWindowLinkedIntoTwoSessions:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, request: pytest.FixtureRequest, server: TmuxServer, screen: Screen) -> ChosenInASharedWindow:
+        server.tmux("new-session", "-d", "-s", LINKED_SESSION)
+        pane = shared_pane(server)
+        link_shared_window(server, LINKED_SESSION)
+        return chosen_after_a_key_in_the_other_session(request, server, screen, pane)
+
+    def test_should_list_the_bookmark_under_the_clients_own_session_when_bookmarks_menu_opens_there(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.rows).is_equal_to([f"{SESSION} › {SHARED_INDEX}:{SHARED_WINDOW}"])
+
+    def test_should_go_to_the_bookmark_in_the_clients_own_session_when_a_key_was_typed_in_the_other_session_meanwhile(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.session).is_equal_to(SESSION)
+
+    def test_should_leave_the_window_of_the_other_session_when_bookmarks_menu_goes_to_a_window_linked_into_both(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.other_window).is_equal_to(FIRST_WINDOW_INDEX)
+
+
+class TestBookmarkInASessionGroup:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, request: pytest.FixtureRequest, server: TmuxServer, screen: Screen) -> ChosenInASharedWindow:
+        pane = shared_pane(server)
+        server.tmux("new-window", "-d", "-t", f"{SESSION}:{GROUP_WINDOW_INDEX}")
+        server.tmux("new-session", "-d", "-t", SESSION, "-s", LINKED_SESSION)
+        server.tmux("select-window", "-t", f"{LINKED_SESSION}:{GROUP_WINDOW_INDEX}")
+        return chosen_after_a_key_in_the_other_session(request, server, screen, pane)
+
+    def test_should_list_the_bookmark_under_the_clients_own_session_when_bookmarks_menu_opens_in_a_session_group(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.rows).is_equal_to([f"{SESSION} › {SHARED_INDEX}:{SHARED_WINDOW}"])
+
+    def test_should_go_to_the_bookmark_in_the_clients_own_session_when_a_key_was_typed_in_another_of_its_group(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.session).is_equal_to(SESSION)
+
+    def test_should_leave_the_window_of_the_other_session_when_bookmarks_menu_goes_to_a_pane_of_their_group(
+        self, chosen: ChosenInASharedWindow
+    ) -> None:
+        assert_that(chosen.other_window).is_equal_to(GROUP_WINDOW_INDEX)
+
+
+@dataclass(frozen=True)
+class ChosenRow:
+    rows: list[str]
+    place: str
+
+
+def chosen_row(server: TmuxServer, screen: Screen, pane: str, rows: list[str]) -> ChosenRow:
+    choose_the_first_row(server, screen, pane)
+    return ChosenRow(rows, shown_to(server, screen, "#{session_name}:#{window_index}"))
+
+
+class TestBookmarksMenuForAClientWhoseSessionWasNotUsedLast:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, request: pytest.FixtureRequest, server: TmuxServer, screen: Screen) -> ChosenRow:
+        server.tmux("new-session", "-d", "-s", LINKED_SESSION)
+        pane = shared_pane(server)
+        link_shared_window(server, LINKED_SESSION)
+        server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+        other = Screen.attach(server, LINKED_SESSION)
+        request.addfinalizer(other.kill)
+        server.wait_until(lambda: used_later(server, other, LINKED_SESSION, SESSION), WAIT_TIMEOUT)
+        open_menu_for(server, screen)
+        return chosen_row(server, screen, pane, shared_rows(screen))
+
+    def test_should_list_the_bookmark_under_the_clients_own_session_when_another_holding_it_was_used_since(
+        self, chosen: ChosenRow
+    ) -> None:
+        assert_that(chosen.rows).is_equal_to([f"{SESSION} › {SHARED_INDEX}:{SHARED_WINDOW}"])
+
+    def test_should_go_to_the_bookmark_in_the_clients_own_session_when_another_holding_it_was_used_since(
+        self, chosen: ChosenRow
+    ) -> None:
+        assert_that(chosen.place).is_equal_to(f"{SESSION}:{SHARED_INDEX}")
+
+
+class TestBookmarkInALinkedWindowFromASessionWithoutIt:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> ChosenRow:
+        server.tmux("new-session", "-d", "-s", LATER_SESSION)
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        pane = shared_pane(server)
+        link_shared_window(server, LATER_SESSION)
+        server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+        server.wait_until(lambda: used_later(server, screen, LATER_SESSION, SESSION), WAIT_TIMEOUT)
+        screen.show(OTHER_SESSION)
+        return chosen_row(server, screen, pane, rows_of_the_shared_window(screen))
+
+    def test_should_list_the_bookmark_under_the_session_used_last_when_bookmarks_menu_opens_where_its_window_is_not(
+        self, chosen: ChosenRow
+    ) -> None:
+        assert_that(chosen.rows).is_equal_to([f"{LATER_SESSION} › {LINKED_INDEX}:{SHARED_WINDOW}"])
+
+    def test_should_go_to_the_window_its_row_names_when_bookmarks_menu_opens_where_the_window_is_not(
+        self, chosen: ChosenRow
+    ) -> None:
+        assert_that(chosen.place).is_equal_to(f"{LATER_SESSION}:{LINKED_INDEX}")
+
+
+@dataclass(frozen=True)
+class ClosedMeanwhile:
+    pane: str
+    shown: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestBookmarkOfAPaneClosedWhileTheMenuIsOpen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def closed(cls, server: TmuxServer, screen: Screen) -> ClosedMeanwhile:
+        pane = shared_pane(server)
+        server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+        press(screen, MENU_KEY)
+        screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+        server.tmux("kill-pane", "-t", pane)
+        screen.send(FIRST_ROW)
+        return ClosedMeanwhile(pane, screen.wait_for_text(f"{PANE_NOT_FOUND}{pane}", WAIT_TIMEOUT))
+
+    def test_should_say_the_pane_is_not_found_when_its_bookmark_is_chosen_after_it_closed_under_bookmarks_menu(
+        self, closed: ClosedMeanwhile
+    ) -> None:
+        assert_that(closed.shown).contains(f"{PANE_NOT_FOUND}{closed.pane}")
 
 
 @dataclass(frozen=True)
