@@ -135,6 +135,12 @@ EXACT_FIT_TITLE = "Fix"
 EXACT_FIT_NOTE = f"({EXACT_FIT_TITLE} waiting 0m, 1 working)"
 WIDER_NARROW_WIDTH = "90"
 NARROWEST_WIDTHS = ("21", "22", "23", "24")
+AHEAD_SESSION = "ahead"
+BEHIND_SESSION = "behind"
+AHEAD_BY = 10 * A_MINUTE
+BEHIND_BY = 65 * A_MINUTE + A_MINUTE // 2
+MINUTES = "@agent_minutes"
+TREE_STATE = "@agent_tree_state"
 
 
 @dataclass(frozen=True)
@@ -208,6 +214,14 @@ class Ties:
     sessions: Tie
     nine_and_ten: Tie
     shared: SharedTie
+
+
+@dataclass(frozen=True)
+class Ages:
+    minutes_ahead: str
+    state_ahead: str
+    state_behind: str
+    notes: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -535,6 +549,13 @@ def wait_after_every_tie(server: TmuxServer, second: int) -> None:
     claude_code.start_session(fake)
 
 
+def waiting_since(server: TmuxServer, session: str, second: int) -> FakeAgent:
+    fake = agent.start_in_session(server, session)
+    server.set_clock(second)
+    claude_code.start_session(fake)
+    return fake
+
+
 def wait_from(second: int, first: FakeAgent, later: FakeAgent) -> frozenset[str]:
     entitle(first, FIRST_TITLE)
     entitle(later, SECOND_TITLE)
@@ -854,6 +875,38 @@ class TestNavigationWithAgentsWaitingFromTheSameSecond:
         self, ties: Ties
     ) -> None:
         assert_that(ties.shared.menu.names[: len(SHARING_SESSIONS)]).is_equal_to(SHARING_SESSIONS)
+
+
+class TestMarkAheadOfTheClock:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ages(cls, server: TmuxServer, screen: Screen) -> Ages:
+        now = int(time.time())
+        ahead = waiting_since(server, AHEAD_SESSION, now + AHEAD_BY)
+        behind = waiting_since(server, BEHIND_SESSION, now - BEHIND_BY)
+        server.set_clock(None)
+        _, notes = entries_of(open_menu(server, screen))
+        close_menu(screen)
+        return Ages(ahead.expanded(MINUTES), ahead.expanded(TREE_STATE), behind.expanded(TREE_STATE), notes)
+
+    def test_should_count_0_minutes_when_the_mark_is_ahead_of_the_clock(self, ages: Ages) -> None:
+        assert_that(ages.minutes_ahead).is_equal_to("0")
+
+    def test_should_show_an_age_of_0m_in_the_tree_when_the_mark_is_ahead_of_the_clock(self, ages: Ages) -> None:
+        assert_that(ages.state_ahead).is_equal_to(" (waiting 0m)")
+
+    def test_should_show_an_age_of_0m_in_the_sessions_menu_when_the_mark_is_ahead_of_the_clock(
+        self, ages: Ages
+    ) -> None:
+        assert_that(ages.notes.get(AHEAD_SESSION, "")).is_equal_to("(waiting 0m)")
+
+    def test_should_show_hours_and_minutes_in_the_tree_when_the_mark_is_over_an_hour_old(self, ages: Ages) -> None:
+        assert_that(ages.state_behind).is_equal_to(" (waiting 1h05m)")
+
+    def test_should_show_hours_and_minutes_in_the_sessions_menu_when_the_mark_is_over_an_hour_old(
+        self, ages: Ages
+    ) -> None:
+        assert_that(ages.notes.get(BEHIND_SESSION, "")).is_equal_to("(waiting 1h05m)")
 
 
 class TestNavigationWithOneWaitingAgent:
