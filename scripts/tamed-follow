@@ -298,10 +298,65 @@ wikilink() {
     esac
 }
 
+locate() {
+    case $1 in
+    \~) located=$HOME ;;
+    \~/*) located=$HOME/${1#??} ;;
+    /*) located=$1 ;;
+    *)
+        [ -n "${dir+asked}" ] || {
+            dir=$(tmux display-message -p -t "$pane" '#{?pane_current_path,#{pane_current_path},#{?pane_start_path,#{pane_start_path},#{session_path}}}/')
+            dir=${dir%/}
+        }
+        located=$dir/$1
+        [ ! -e "$located" ] || return 0
+        [ -n "${root+asked}" ] || root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+        [ -n "$root" ] && [ -e "$root/$1" ] || return 1
+        located=$root/$1
+        ;;
+    esac
+    [ -e "$located" ]
+}
+
+reading() {
+    path=$1
+    line=
+    locate "$path" && return 0
+    case $path in
+    *'#L'[0-9]*)
+        line=${path##*#L}
+        line=${line%%[!0-9]*}
+        path=${path%#L*}
+        locate "$path"
+        return
+        ;;
+    esac
+    for _ in 1 2; do
+        last=${path##*:}
+        case $last in
+        '' | *[!0-9]*) return 1 ;;
+        esac
+        [ "$last" != "$path" ] || return 1
+        path=${path%:*}
+        line=$last
+        locate "$path" && return 0
+    done
+    return 1
+}
+
+named_as_written() {
+    case $1 in
+    . | .. | *://* | mailto:* | www.*) return 1 ;;
+    *%*) [ -z "$markdown" ] || has_scheme "$1" || set -- "$(unescape "$1")" ;;
+    esac
+    reading "$1"
+}
+
 follow() {
     target=$1
     exact=$2
     markdown=
+    unset dir root
     [ -z "$exact" ] || target=$(printf '%s' "$target" | sed 's/\\\\/\\/g')
     target=$(printf '%s' "$target" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 
@@ -340,15 +395,20 @@ follow() {
 
     while [ -z "$exact" ]; do
         case $target in
-        [\(\[\<\{\"\'\`]*) target=${target#?} ;;
-        *[.,\;:!?\>\}\"\'\`]) target=${target%?} ;;
-        *\)) [ "$(count "$target" '(')" -lt "$(count "$target" ')')" ] && target=${target%?} || break ;;
-        *\]) [ "$(count "$target" '[')" -lt "$(count "$target" ']')" ] && target=${target%?} || break ;;
+        [\(\[\<\{\"\'\`]*) trimmed=${target#?} ;;
+        *[.,\;:!?\>\}\"\'\`]) trimmed=${target%?} ;;
+        *\)) [ "$(count "$target" '(')" -lt "$(count "$target" ')')" ] && trimmed=${target%?} || break ;;
+        *\]) [ "$(count "$target" '[')" -lt "$(count "$target" ']')" ] && trimmed=${target%?} || break ;;
         *) break ;;
         esac
+        named_as_written "$target" && break
+        target=$trimmed
     done
 
-    [ -n "$target" ] || return 0
+    [ -n "$target" ] || {
+        say "$client" 'Nothing to follow under the cursor'
+        return 0
+    }
     [ -z "$markdown" ] || has_scheme "$target" || target=$(unescape "$target")
 
     case $target in
@@ -374,42 +434,8 @@ follow() {
         ;;
     esac
 
-    path=$target
-    line=
-    case $path in
-    *'#L'[0-9]*)
-        line=${path##*#L}
-        line=${line%%[!0-9]*}
-        path=${path%#L*}
-        ;;
-    *)
-        for _ in 1 2; do
-            last=${path##*:}
-            case $last in
-            '' | *[!0-9]*) break ;;
-            esac
-            [ "$last" != "$path" ] || break
-            path=${path%:*}
-            line=$last
-        done
-        ;;
-    esac
-
-    case $path in
-    \~ | \~/*) path=$(expanded "$path") ;;
-    /*) ;;
-    *)
-        dir=$(tmux display-message -p -t "$pane" '#{?pane_current_path,#{pane_current_path},#{?pane_start_path,#{pane_start_path},#{session_path}}}/')
-        dir=${dir%/}
-        if [ ! -e "$dir/$path" ] && root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) && [ -e "$root/$path" ]; then
-            path=$root/$path
-        else
-            path=$dir/$path
-        fi
-        ;;
-    esac
-
-    open_path "$path" "$line"
+    reading "$target"
+    open_path "$located" "$line"
 }
 
 starts() {
