@@ -215,7 +215,9 @@ observe)
     while inspect; do
         case $state in
         gone)
-            if pid=$(stopped); then
+            pid=$(stopped)
+            inspect && [ "$state" = gone ] || break
+            if [ -n "$pid" ]; then
                 park "$pid"
             else
                 forget

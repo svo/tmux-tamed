@@ -1,0 +1,5 @@
+#!/bin/sh
+
+[ ! -p "$FAKE_PS_GATE_FILE" ] || cat "$FAKE_PS_GATE_FILE" >/dev/null
+
+command -p ps "$@"

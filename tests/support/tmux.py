@@ -23,6 +23,7 @@ APPLICATION_VARIABLES = ("__CFBundleIdentifier",)
 STUB_EDITOR = "vi"
 FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
+PS_GATE_FILE_VARIABLE = "FAKE_PS_GATE_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
@@ -123,6 +124,23 @@ def writers_of(fifo: Path) -> list[int]:
         return []
 
 
+@contextmanager
+def gate_held(gate: Path, timeout: float) -> Iterator[bool]:
+    writers: list[int] = []
+
+    def asked() -> bool:
+        writers.extend(writers_of(gate))
+        return bool(writers)
+
+    held = wait_until(asked, timeout)
+    try:
+        yield held
+    finally:
+        gate.unlink(missing_ok=True)
+        for writer in writers:
+            os.close(writer)
+
+
 def display_arguments(fmt: str, target: str | None) -> list[str]:
     arguments = ["display-message", "-p"]
     if target is not None:
@@ -160,6 +178,7 @@ class TmuxServer:
         self.name = name or f"tamed-{secrets.token_hex(4)}"
         self.front_pid_file = work / "front_pid"
         self.front_gate_file = work / "front_gate"
+        self.ps_gate_file = work / "ps_gate"
         self.wake_file = work / "wake"
         self.clock_file = work / "clock"
         self.opened_file = work / "opened"
@@ -189,6 +208,7 @@ class TmuxServer:
         environment["LC_ALL"] = locale_for(platform.system())
         environment[FRONT_PID_FILE_VARIABLE] = str(self.front_pid_file)
         environment[FRONT_GATE_FILE_VARIABLE] = str(self.front_gate_file)
+        environment[PS_GATE_FILE_VARIABLE] = str(self.ps_gate_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
@@ -285,19 +305,16 @@ class TmuxServer:
 
     @contextmanager
     def front_held(self, timeout: float = 10.0) -> Iterator[bool]:
-        writers: list[int] = []
-
-        def asked() -> bool:
-            writers.extend(writers_of(self.front_gate_file))
-            return bool(writers)
-
-        held = self.wait_until(asked, timeout)
-        try:
+        with gate_held(self.front_gate_file, timeout) as held:
             yield held
-        finally:
-            self.front_gate_file.unlink(missing_ok=True)
-            for writer in writers:
-                os.close(writer)
+
+    def hold_ps(self) -> None:
+        os.mkfifo(self.ps_gate_file)
+
+    @contextmanager
+    def ps_held(self, timeout: float = 10.0) -> Iterator[bool]:
+        with gate_held(self.ps_gate_file, timeout) as held:
+            yield held
 
     def set_wake_time(self, seconds: int | None) -> None:
         self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
