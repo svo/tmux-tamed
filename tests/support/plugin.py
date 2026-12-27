@@ -40,6 +40,8 @@ OLD_ADAPTER_COMMAND = "tmux-agent-status-claude"
 ENTRY = ROOT / "tamed.tmux"
 README = ROOT / "README.md"
 ENTRY_COMMAND = shlex.quote(str(ENTRY))
+README_ENTRY_PREFIX = "run-shell "
+README_CLONE = Path(".tmux", "plugins", "tmux-tamed")
 TMUX_QUOTE_ESCAPES = {ord(char): "\\" + char for char in '\\"$'}
 SCRIPT = script_path(CORE_COMMAND)
 ADAPTER = script_path(ADAPTER_COMMAND)
@@ -135,6 +137,17 @@ def load_through_link(server: TmuxServer) -> None:
 
 def configuration_line() -> str:
     return f'run-shell "{ENTRY_COMMAND.translate(TMUX_QUOTE_ESCAPES)}"'
+
+
+def readme_entry_line() -> str:
+    lines = README.read_text(encoding="utf-8").splitlines()
+    return next((line for line in lines if line.startswith(README_ENTRY_PREFIX) and ENTRY.name in line), "")
+
+
+def clone_as_the_readme_does(home: Path) -> None:
+    clone = home / README_CLONE
+    clone.parent.mkdir(parents=True)
+    clone.symlink_to(ROOT, target_is_directory=True)
 
 
 def try_load(server: TmuxServer) -> subprocess.CompletedProcess[str]:

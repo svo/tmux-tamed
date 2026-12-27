@@ -43,7 +43,8 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        f"{LOADED_AT_START}: the class's tmux server loads the plugin from its startup configuration, after the settings",
+        f"{LOADED_AT_START}(line=None): the class's tmux server loads the plugin from its startup configuration, "
+        "after the settings, with the line given or else tamed's run-shell line",
     )
     config.addinivalue_line(
         "markers",
@@ -69,10 +70,15 @@ def settings_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
     return tuple(str(line) for line in marker.args)
 
 
+def loading_line_of(marker: pytest.Mark) -> str:
+    return str(marker.args[0]) if marker.args else plugin.configuration_line()
+
+
 def startup_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
-    if request.node.get_closest_marker(LOADED_AT_START) is None:
+    marker: pytest.Mark | None = request.node.get_closest_marker(LOADED_AT_START)
+    if marker is None:
         return settings_of(request)
-    return (*settings_of(request), plugin.configuration_line())
+    return (*settings_of(request), loading_line_of(marker))
 
 
 def missing_of(request: pytest.FixtureRequest) -> tuple[str, ...]:
