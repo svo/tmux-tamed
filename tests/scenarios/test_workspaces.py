@@ -112,6 +112,11 @@ TICK = re.compile(r"tick (\d+)")
 TICKS_PAST_DISPLAY_TIME = 10
 DRAW_TIMEOUT = 4.0
 TICKING_WORKSPACE = "ticking"
+RESTORING = "Restoring…"
+NO_WORKSPACE = "There is no workspace to restore"
+MESSAGE_LOGGED = " message: "
+GRANARY = "granary"
+PAST_FIVE_SECONDS = 6.0
 
 
 def press(screen: Screen, key: str) -> None:
@@ -960,6 +965,75 @@ class TestRestoreLeavesASuspendedConversationAlone:
         assert_that(left_alone.message).contains("Restored 1 session and restarted 1 agent")
 
 
+def told_in_order(server: TmuxServer, screen: Screen) -> list[str]:
+    logged = f"{screen.client}{MESSAGE_LOGGED}"
+    newest_first = server.tmux("show-messages").splitlines()
+    return [line.partition(logged)[2] for line in reversed(newest_first) if logged in line]
+
+
+@dataclass(frozen=True)
+class SaidWhileRestoring:
+    held: bool
+    restoring: str
+    later: str
+    closing: str
+
+
+class TestRestoreSaysItHasStarted:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def said(cls, server: TmuxServer, screen: Screen) -> SaidWhileRestoring:
+        suspended_agent(server, "suspended", HOST_ID)
+        server.tmux("new-session", "-d", "-s", GRANARY)
+        save_through_the_tool(server, screen, GRANARY)
+        screen.wait_for_text(f"Saved the workspace {GRANARY}", WAIT_TIMEOUT)
+        server.tmux("kill-session", "-t", f"={GRANARY}")
+        server.hold_ps()
+        open_menu(screen)
+        screen.send("1")
+        with server.ps_held() as held:
+            restoring = screen.wait_for_line(RESTORING, timeout=WAIT_TIMEOUT)
+            time.sleep(PAST_FIVE_SECONDS)
+            later = screen.status_line().rstrip()
+        return SaidWhileRestoring(held, restoring, later, screen.wait_for_line(RESTORED, timeout=WAIT_TIMEOUT))
+
+    def test_should_hold_the_restore_at_its_look_at_the_suspended_agent_when_workspaces_open_runs(
+        self, said: SaidWhileRestoring
+    ) -> None:
+        assert_that(said.held).is_true()
+
+    def test_should_say_restoring_when_workspaces_open_has_found_its_file(self, said: SaidWhileRestoring) -> None:
+        assert_that(said.restoring).is_equal_to(RESTORING)
+
+    def test_should_still_say_restoring_when_five_seconds_have_passed_since_a_save_and_workspaces_open_said_it(
+        self, said: SaidWhileRestoring
+    ) -> None:
+        assert_that(said.later).is_equal_to(RESTORING)
+
+    def test_should_replace_restoring_with_what_it_restored_when_workspaces_open_ends(
+        self, said: SaidWhileRestoring
+    ) -> None:
+        assert_that(said.closing).is_equal_to(f"{RESTORED}1 session; 1 was already open")
+
+
+def restore_without_a_file(server: TmuxServer, *arguments: str) -> None:
+    server.run("run-shell", shlex.join([str(plugin.tool_path("workspaces")), *arguments]), check=False)
+
+
+class TestRestoreOfAWorkspaceThatIsNotThere:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def said(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        restore_without_a_file(server, "open", screen.client, "gone")
+        restore_without_a_file(server, "restore", screen.client)
+        return told_in_order(server, screen)
+
+    def test_should_say_only_that_there_is_no_workspace_when_workspaces_open_and_workspaces_restore_find_no_file(
+        self, said: list[str]
+    ) -> None:
+        assert_that(said).is_equal_to([NO_WORKSPACE, NO_WORKSPACE])
+
+
 @dataclass(frozen=True)
 class Autosaved:
     header: str
@@ -1417,6 +1491,7 @@ class Restored:
     menu: str
     message: str
     sessions: list[str]
+    said: list[str]
 
 
 @pytest.mark.server_settings(LONG_MESSAGES)
@@ -1433,12 +1508,17 @@ class TestRestoreFromBeforeTmuxRestarted:
         menu = open_menu(screen)
         screen.send("r")
         message = screen.wait_for_text("Restored 1 session", WAIT_TIMEOUT)
-        return Restored(text_of(before) == written, menu, message, sessions(server))
+        return Restored(text_of(before) == written, menu, message, sessions(server), told_in_order(server, screen))
 
     def test_should_keep_the_last_servers_workspace_when_workspaces_autosave_runs_on_a_new_server(
         self, restored: Restored
     ) -> None:
         assert_that(restored.kept).is_true()
+
+    def test_should_say_restoring_and_then_what_it_restored_when_workspaces_restore_runs(
+        self, restored: Restored
+    ) -> None:
+        assert_that(restored.said).is_equal_to([RESTORING, "Restored 1 session"])
 
     def test_should_offer_to_restore_it_when_workspaces_menu_finds_the_last_servers_workspace(
         self, restored: Restored

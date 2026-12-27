@@ -293,6 +293,7 @@ restore_from() {
         say "$client" 'There is no workspace to restore'
         return 1
     }
+    say "$client" 'Restoring…' 600000
     open_sessions "$1"
     taken=$existing$(awk -F "$tab" 'NR > 1 && !seen[$1]++ { print $1 }' "$1")$nl
     spare=0
