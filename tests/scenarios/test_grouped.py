@@ -29,7 +29,7 @@ RENAMED = "renamed"
 WAITING_AWAY = f"waiting: {AWAY}"
 WAITING_RENAMED = f"waiting: {RENAMED}"
 WAITING_OTHER = f"waiting: {OTHER}"
-WAITING_AWAY_AND_OTHER = f"{WAITING_AWAY} {OTHER}"
+WAITING_AWAY_AND_OTHER = f"{WAITING_AWAY} · {OTHER}"
 NEW_WINDOW = "new"
 WORKSPACES_OFF = "set -g @tamed_workspaces off"
 

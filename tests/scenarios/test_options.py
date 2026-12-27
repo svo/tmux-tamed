@@ -17,7 +17,8 @@ COMPACT_STATUS_PART = "#{E:@agent_status_right_compact}"
 COMPACT_BELOW = "100"
 NAMES_ROOM = "60"
 WHOLE_ROOM_FROM = "160"
-WAITING_NAMES_FORMAT = "#{S:#{?#{E:@agent_session_waiting},#{q/h:session_name} ,}}"
+NAME_SEPARATOR = " · "
+WAITING_NAMES_FORMAT = f"#{{s/· $//:#{{S:#{{?#{{E:@agent_session_waiting}},#{{q/h:session_name}}{NAME_SEPARATOR},}}}}}}"
 ROOM_FOR_NAMES = (
     f"#{{?#{{e|<:#{{client_width}},{WHOLE_ROOM_FROM}}},#{{e|-:#{{client_width}},{COMPACT_BELOW}}},{NAMES_ROOM}}}"
 )
@@ -72,7 +73,7 @@ STATUS_RIGHT_ENDING_IN_A_SEMICOLON = "%H:%M;"
 WINDOW_STATUS_ENDING_IN_A_SEMICOLON = "#I:#W;"
 REJECTED_KEY = "Ctrl-s"
 WAITING_SESSIONS = ("customer-portal", "api-gateway")
-WAITING_NAMES = "waiting: customer-portal api-gateway "
+WAITING_NAMES = f"waiting: customer-portal{NAME_SEPARATOR}api-gateway "
 BUILD_SESSION = "build"
 SPLIT = "split"
 SHELL_WINDOW = "shell"
@@ -82,7 +83,7 @@ PANE_TITLE = "notes"
 NARROW_CLIENT = "80"
 WIDE_CLIENT = "140"
 JUST_NARROWER = "99"
-WIDE_ENOUGH_FOR_THE_NAMES = "128"
+WIDE_ENOUGH_FOR_THE_NAMES = "130"
 TWO_WORKING = "2 working"
 THREE_WAITING = " 3 waiting "
 COUNTS = " 3 waiting  2 working "
@@ -101,7 +102,7 @@ LONG_NAMED_SESSIONS = (
     "analytics-pipeline-runner",
 )
 FOUR_WAITING = " 4 waiting "
-NAMES_AT_THE_ROOM = ("customer-portal-dashboard", "zürich-payment-settlement-workers")
+NAMES_AT_THE_ROOM = ("customer-portal-dashboard", "zürich-payment-settlement-tasks")
 NAME_PAST_THE_ROOM = "customer-portal-dashboards"
 TWO_WAITING = " 2 waiting "
 NAMES_LABEL = "waiting:"
@@ -110,6 +111,8 @@ CROWDED_CLIENT = "120"
 ROOM_BESIDE_THE_NAMES = "160"
 JUST_SHORT_OF_THE_ROOM = "159"
 UNHURRIED_QUIET = "600"
+SESSION_NAMED_WITH_A_SPACE = "api docs"
+SESSIONS_NAMED_BY_ITS_WORDS = ("api", "docs")
 HOME_WITH_A_SPACE = "home with a space"
 
 
@@ -445,7 +448,7 @@ class TestStatusLineOnAWideAndANarrowClient:
 
 
 def listed(names: tuple[str, ...]) -> str:
-    return f"{NAMES_LABEL} {' '.join(names)} "
+    return f"{NAMES_LABEL} {NAME_SEPARATOR.join(names)} "
 
 
 def start_waiting_sessions(server: TmuxServer, names: tuple[str, ...]) -> None:
@@ -577,6 +580,48 @@ class TestStatusLineWithWaitingNamesOnAClientShortOfRoomForThem:
         self, drawn: CrowdedNames
     ) -> None:
         assert_that(drawn.just_short).contains(TWO_WAITING)
+
+
+@dataclass(frozen=True)
+class SpacedName:
+    one: str
+    two: str
+    exposed_one: str
+    exposed_two: str
+
+
+def without_clock(line: str) -> str:
+    return CLOCK.sub("", line)
+
+
+class TestStatusLineWithASessionNameHoldingASpace:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def drawn(cls, server: TmuxServer, screen: Screen) -> SpacedName:
+        lay_out_the_main_session(server)
+        start_waiting_sessions(server, SESSIONS_NAMED_BY_ITS_WORDS)
+        two = drawn_line(screen, WIDE_SCREEN, SESSIONS_NAMED_BY_ITS_WORDS[-1])
+        exposed_two = server.expand(EXPOSED_STATUS_PART)
+        for name in SESSIONS_NAMED_BY_ITS_WORDS:
+            server.tmux("kill-session", "-t", f"={name}")
+        screen.wait_for_text_gone(NAMES_LABEL, STATUS_TIMEOUT)
+        start_waiting_sessions(server, (SESSION_NAMED_WITH_A_SPACE,))
+        one = drawn_line(screen, WIDE_SCREEN, SESSION_NAMED_WITH_A_SPACE)
+        return SpacedName(without_clock(one), without_clock(two), server.expand(EXPOSED_STATUS_PART), exposed_two)
+
+    def test_should_tell_the_waiting_sessions_apart_when_a_session_name_holds_a_space(self, drawn: SpacedName) -> None:
+        assert_that(drawn.one).is_not_equal_to(drawn.two)
+
+    def test_should_tell_the_waiting_sessions_apart_in_agent_status_right_when_a_session_name_holds_a_space(
+        self, drawn: SpacedName
+    ) -> None:
+        assert_that(drawn.exposed_one).is_not_equal_to(drawn.exposed_two)
+
+    def test_should_put_a_dot_between_the_names_when_two_sessions_wait(self, drawn: SpacedName) -> None:
+        assert_that(drawn.two).contains(listed(SESSIONS_NAMED_BY_ITS_WORDS))
+
+    def test_should_show_the_whole_name_when_a_session_named_with_a_space_waits(self, drawn: SpacedName) -> None:
+        assert_that(drawn.one).contains(listed((SESSION_NAMED_WITH_A_SPACE,)))
 
 
 @dataclass(frozen=True)
