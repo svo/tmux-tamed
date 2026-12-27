@@ -50,6 +50,13 @@ WITHHELD_PACKAGE = f"Not opening the hyperlinked file ~/Downloads/{PACKAGE_NAME}
 needs_file = pytest.mark.skipif(shutil.which("file") is None, reason="a hyperlink to media opens once file says so")
 LOOSE_NOTE = "Loose.md"
 STYLED_FOLDER = "#[x]src"
+NOTHING_AT = "Nothing to follow at"
+STYLED_NAME = "missing-st#[fg=red]yle.txt"
+TWO_HASHES_NAME = "missing-a##b.txt"
+UNCLOSED_STYLE_NAME = "gone#[fg=red"
+NOT_UTF_8_LINK = "file:///nowhere/caf%E9.txt"
+NOT_UTF_8_SHOWN = "/nowhere/caf"
+TWO_HASHES_FILE = "a##b.txt"
 LINKED_FOLDER = "linked"
 GIT = shutil.which("git") or "git"
 MOUSE = "set -g mouse on"
@@ -144,8 +151,10 @@ def window_paths(server: TmuxServer) -> list[str]:
 
 
 def follow_selection(server: TmuxServer, screen: Screen, text: str) -> int:
+    selected = server.work / "selected.txt"
+    selected.write_text(text, encoding="utf-8")
     selection = shlex.join([str(plugin.tool_path("follow")), "selection", screen.client, screen.shown_pane])
-    command = f"{shlex.join(['printf', '%s', text])} | {selection}"
+    command = f"{selection} < {shlex.quote(str(selected))}"
     return server.run("run-shell", command, check=False).returncode
 
 
@@ -964,6 +973,70 @@ class TestFollowNothing:
 
     def test_should_say_there_is_nothing_to_follow_when_follow_cursor_is_on_a_blank(self, shown: str) -> None:
         assert_that(shown).contains(NOTHING)
+
+
+def shown_after_following(server: TmuxServer, screen: Screen, text: str, shown: str) -> str:
+    follow_selection(server, screen, text)
+    return screen.wait_for_text(f"{NOTHING_AT} {shown}", WAIT_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class HardToShow:
+    styled: str
+    two_hashes: str
+    unclosed_style: str
+    not_utf_8: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestFollowNothingAtNamesHardToShow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def hard_to_show(cls, server: TmuxServer, screen: Screen) -> HardToShow:
+        return HardToShow(
+            shown_after_following(server, screen, STYLED_NAME, STYLED_NAME),
+            shown_after_following(server, screen, TWO_HASHES_NAME, TWO_HASHES_NAME),
+            shown_after_following(server, screen, UNCLOSED_STYLE_NAME, UNCLOSED_STYLE_NAME),
+            shown_after_following(server, screen, NOT_UTF_8_LINK, NOT_UTF_8_SHOWN),
+        )
+
+    def test_should_show_the_name_as_written_when_follow_selection_finds_nothing_at_a_name_holding_style_markup(
+        self, hard_to_show: HardToShow
+    ) -> None:
+        assert_that(hard_to_show.styled).contains(f"{NOTHING_AT} {STYLED_NAME}")
+
+    def test_should_show_both_hashes_when_follow_selection_finds_nothing_at_a_name_holding_two_hashes(
+        self, hard_to_show: HardToShow
+    ) -> None:
+        assert_that(hard_to_show.two_hashes).contains(f"{NOTHING_AT} {TWO_HASHES_NAME}")
+
+    def test_should_show_the_message_when_follow_selection_finds_nothing_at_a_name_holding_an_unclosed_style(
+        self, hard_to_show: HardToShow
+    ) -> None:
+        assert_that(hard_to_show.unclosed_style).contains(f"{NOTHING_AT} {UNCLOSED_STYLE_NAME}")
+
+    def test_should_show_the_message_when_follow_selection_finds_nothing_at_a_file_link_naming_a_byte_that_is_not_utf_8(
+        self, hard_to_show: HardToShow
+    ) -> None:
+        assert_that(hard_to_show.not_utf_8).contains(f"{NOTHING_AT} {NOT_UTF_8_SHOWN}")
+
+
+class TestFollowAFileNamedWithTwoHashes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def border(cls, server: TmuxServer, screen: Screen) -> str:
+        file = server.work / "project" / TWO_HASHES_FILE
+        file.parent.mkdir(parents=True)
+        file.write_text("text\n", encoding="utf-8")
+        server.hold_editor()
+        follow_selection(server, screen, str(file))
+        editor_pane(server)
+        return screen.wait_for_text(f"/{TWO_HASHES_FILE} ", WAIT_TIMEOUT)
+
+    def test_should_title_the_editor_with_both_hashes_when_follow_selection_opens_a_file_named_with_two_hashes(
+        self, border: str
+    ) -> None:
+        assert_that(border).contains(f"/{TWO_HASHES_FILE} ")
 
 
 @dataclass(frozen=True)

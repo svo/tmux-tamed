@@ -8,7 +8,7 @@ literal() {
 }
 
 format_text() {
-    literal "$(printf '%s\n' "$1" | sed 's/#/##/g')"
+    literal "$(printf '%s\n' "$1" | LC_ALL=C sed 's/#/##/g')"
 }
 
 format_value() {
@@ -43,7 +43,7 @@ switched_on() {
 }
 
 say() {
-    tmux display-message -c "$1" -l "$(literal "$2")"
+    tmux display-message -c "$1" -l "$(format_text "$2")"
 }
 
 needs() {

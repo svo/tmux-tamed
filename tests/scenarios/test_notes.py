@@ -509,8 +509,11 @@ class Unrecorded:
 class StyledFolder:
     notes: str
     edited_in: str
+    clipped_to: str
+    clip_message: str
 
 
+@pytest.mark.server_settings(LONG_MESSAGES)
 class TestDailyNoteInAFolderNamedWithStyleMarkup:
     @pytest.fixture(scope="class")
     @classmethod
@@ -518,12 +521,21 @@ class TestDailyNoteInAFolderNamedWithStyleMarkup:
         notes = use_notes(server, server.work / STYLED_NOTES)
         press(screen, DAILY_KEY)
         edited_in = edited_folder(server)
-        return StyledFolder(str(notes.resolve()), edited_in)
+        wait_for_editors_to_close(server)
+        clip_in(server, screen, server.work, CLIPPED)
+        clipped_to = f"Clipped 1 line to {notes}/Daily/"
+        message = screen.wait_for_text(clipped_to, WAIT_TIMEOUT)
+        return StyledFolder(str(notes.resolve()), edited_in, clipped_to, message)
 
     def test_should_open_the_editor_in_the_notes_folder_when_tamed_notes_dir_holds_style_markup(
         self, styled: StyledFolder
     ) -> None:
         assert_that(styled.edited_in).is_equal_to(styled.notes)
+
+    def test_should_name_the_notes_folder_as_written_when_notes_clip_runs_with_style_markup_in_tamed_notes_dir(
+        self, styled: StyledFolder
+    ) -> None:
+        assert_that(styled.clip_message).contains(styled.clipped_to)
 
 
 def clip_in(server: TmuxServer, screen: Screen, folder: Path, text: str) -> None:
