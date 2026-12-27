@@ -20,6 +20,7 @@ ROOT_NAME = "jujube"
 OWN_NOTE = "Run a key binding from a searchable list"
 COPY_MODE_NOTE = "Quince in copy mode"
 MOUSE_NOTE = "Mulberry on the status line"
+HOLDING_NOTE = "Pass the first key typed before the sessions menu opened on to it"
 
 
 def window_name(server: TmuxServer) -> str:
@@ -79,6 +80,7 @@ class Listed:
     own: str
     copy_mode: str
     mouse: str
+    holding: str
 
 
 @pytest.mark.server_settings(
@@ -89,7 +91,12 @@ class TestPaletteLeavesOutKeysItCannotRun:
     @pytest.fixture(scope="class")
     @classmethod
     def listed(cls, screen: Screen) -> Listed:
-        return Listed(matches_of(screen, OWN_NOTE), matches_of(screen, COPY_MODE_NOTE), matches_of(screen, MOUSE_NOTE))
+        return Listed(
+            matches_of(screen, OWN_NOTE),
+            matches_of(screen, COPY_MODE_NOTE),
+            matches_of(screen, MOUSE_NOTE),
+            matches_of(screen, HOLDING_NOTE),
+        )
 
     def test_should_leave_out_its_own_key_when_palette_load_has_bound_it(self, listed: Listed) -> None:
         assert_that(listed.own).contains(NO_MATCH)
@@ -99,3 +106,8 @@ class TestPaletteLeavesOutKeysItCannotRun:
 
     def test_should_leave_out_mouse_keys_when_the_palette_lists_the_keys(self, listed: Listed) -> None:
         assert_that(listed.mouse).contains(NO_MATCH)
+
+    def test_should_leave_out_the_keys_that_hold_what_is_typed_before_a_menu_opens_when_the_palette_lists_the_keys(
+        self, listed: Listed
+    ) -> None:
+        assert_that(listed.holding).contains(NO_MATCH)

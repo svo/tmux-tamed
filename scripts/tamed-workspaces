@@ -327,6 +327,12 @@ run_action() {
     printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s"\n' "$1" "$2"
 }
 
+held_action() {
+    printf '%s ; run-shell -bC "%s ; run-shell \\"####{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s\\" ; %s"\n' \
+        'switch-client -T tamed-workspaces-rest' 'switch-client -T tamed-workspaces-held' "$1" "$2" \
+        "run-shell -bC 'switch-client -T root'"
+}
+
 unhook_autosave() {
     hooks=$(tmux show-hooks -g \; show-hooks -gw | awk '/^[a-z-]+\[43\] / && /tamed-workspaces autosave/ { print $1 }')
     set --
@@ -347,8 +353,10 @@ load)
         exit
     }
     status=0
+    hold_keys workspaces 'workspaces menus' || status=1
     bind_tool_key prefix "$(setting @tamed_workspaces_key W)" 'Save, restore or delete workspaces' workspaces tmux-workspace \
-        choose-tree -Zs -F '#{E:@agent_session_tree_format}' '\;' run-shell -b "$command menu #{q:client_name} #{pane_id}" || status=1
+        choose-tree -Zs -F '#{E:@agent_session_tree_format}' '\;' switch-client -T tamed-workspaces-held '\;' \
+        run-shell "$command menu #{q:client_name} #{pane_id}" '\;' run-shell -bC 'switch-client -T root' || status=1
     set --
     for event in session-created session-closed session-renamed window-linked window-unlinked window-renamed after-split-window after-kill-pane pane-exited client-detached; do
         [ $# -eq 0 ] || set -- "$@" ';'
@@ -400,7 +408,7 @@ $names
 EOF
     [ "$count" -gt 0 ] || set -- "$@" '-No saved workspaces' '' ''
     set -- "$@" '' 'Save as…' s "$leave ; $(run_action prompt)"
-    [ "$count" -eq 0 ] || set -- "$@" 'Delete…' d "$(run_action choose-removal " $pane")"
+    [ "$count" -eq 0 ] || set -- "$@" 'Delete…' d "$(held_action choose-removal " $pane")"
     set -- "$@" 'Close' q "$leave"
     tmux display-menu -c "$client" -t "$pane" -T ' Workspaces ' -x C -y C -- "$@"
     ;;

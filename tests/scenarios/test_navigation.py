@@ -15,6 +15,7 @@ AGENT_SESSIONS = ("alpha", "beta", "gamma")
 WAITING_ORDER = ("gamma", "alpha", "beta")
 WORKING_SESSION = "busy"
 IDLE_SESSION = "idle"
+SPARE_SESSION = "spare"
 SEMICOLON_SESSION = "idle;"
 TITLES = {"alpha": "Planning", "beta": "Testing", "gamma": "Reviewing", WORKING_SESSION: "Building"}
 MENU_TITLE = " Sessions "
@@ -76,6 +77,7 @@ OPTIONS_MODE = "options-mode"
 COPY_MODE = "copy-mode"
 VIEW_MODE = "view-mode"
 NO_MODE = ""
+ROOT_TABLE = "root"
 ZOOMED = "1"
 UNZOOMED = "0"
 COPIED_TEXT = "copied"
@@ -1135,6 +1137,57 @@ class TestSessionsMenuIntoAZoomedWindow:
 
     def test_should_close_the_session_tree_under_the_menu_when_an_entry_is_picked(self, pick: ZoomedPick) -> None:
         assert_that(pick.tree).is_equal_to((TREE_MODE, NO_MODE))
+
+
+@dataclass(frozen=True)
+class TypedTogether:
+    session: str
+    table: str
+
+
+def key_table_of(server: TmuxServer, screen: Screen) -> str:
+    return shown_to(server, screen, "#{client_key_table}")
+
+
+class TestNumberTypedTogetherWithTheSessionsMenuKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedTogether:
+        server.tmux("new-session", "-d", "-s", SPARE_SESSION)
+        screen.send(PREFIX, MENU_KEY, "1")
+        screen.wait_for_text(CLOSE)
+        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE)
+        return TypedTogether(shown_to(server, screen, "#{session_name}"), key_table_of(server, screen))
+
+    def test_should_stay_in_the_session_when_a_number_is_typed_together_with_the_sessions_menu_key(
+        self, typed: TypedTogether
+    ) -> None:
+        assert_that(typed.session).is_equal_to(tmux.SESSION)
+
+    def test_should_go_back_to_the_root_table_when_a_key_typed_together_with_the_sessions_menu_key_has_reached_it(
+        self, typed: TypedTogether
+    ) -> None:
+        assert_that(typed.table).is_equal_to(ROOT_TABLE)
+
+
+@pytest.mark.server_settings(f"set -g menu-selected-style {SELECTED_STYLE}")
+class TestMenuKeyTypedTogetherWithTheSessionsMenuKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def selected(cls, server: TmuxServer, screen: Screen) -> str:
+        shell = screen.shown_pane
+        waiting = AGENT_SESSIONS[0]
+        waiting_in_session(server, waiting, TITLES[waiting])
+        screen.show(shell)
+        screen.send(PREFIX, MENU_KEY, FIRST_ENTRY)
+        screen.wait_for_text(CLOSE)
+        server.wait_until(lambda: selected_entry(screen.styled_capture()) == waiting)
+        return selected_entry(screen.styled_capture())
+
+    def test_should_pass_the_key_on_to_the_sessions_menu_when_it_is_typed_together_with_the_menu_key(
+        self, selected: str
+    ) -> None:
+        assert_that(selected).is_equal_to(AGENT_SESSIONS[0])
 
 
 class TestSessionsMenuWithASessionNameEndingInASemicolon:
