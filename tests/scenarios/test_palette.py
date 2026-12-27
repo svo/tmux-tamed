@@ -5,41 +5,73 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import SESSION, TmuxServer
 
 PREFIX = "C-b"
 PALETTE_KEY = "P"
+EARLIER_KEY = "U"
+EARLIER_BINDING = "#{q;d:@tamed_command}/tamed-palette open #{q:client_name}"
 PROMPT = "Command:"
+TITLE = " Commands "
 ONE_MATCH = " 1/"
 NO_MATCH = " 0/"
 ALL_LOADED = re.compile(r" ([1-9][0-9]*)/\1\b")
 POPUP_TIMEOUT = 10.0
 RENAME_TIMEOUT = 5.0
+HELD_KEYS_TIMEOUT = 2.0
 PREFIX_NAME = "quokka"
 ROOT_NAME = "jujube"
+QUOTE_NAME = "apricot"
 OWN_NOTE = "Run a key binding from a searchable list"
 COPY_MODE_NOTE = "Quince in copy mode"
 MOUSE_NOTE = "Mulberry on the status line"
 HOLDING_NOTE = "Pass the first key typed before the sessions menu opened on to it"
 TYPE_AHEAD_NOTE = "Drop the keys typed before the switcher opened"
+PALETTE_TYPE_AHEAD_NOTE = "Drop the keys typed before the palette opened"
+PRINTING_NOTE = "Show the fruit of the day"
+PRINTED = "persimmon"
+FAILING_NOTE = "Read a settings file that is not there"
+MISSING_FILE = "/nowhere/kumquat.conf"
+FAILED = "kumquat"
+TYPED_QUERY = "wombat"
+HELD_TEXT = "echo held-$((6 * 7))"
+HELD_MARK = "held-"
+ROOT_TABLE = "root"
+PICK_OPTION = "@tamed_palette_pick_"
+STALE_NAME = "stale-pick"
 
 
 def window_name(server: TmuxServer) -> str:
     return server.display("#{window_name}")
 
 
-def opened(screen: Screen) -> None:
-    screen.send(PREFIX, PALETTE_KEY)
+def opened(screen: Screen, key: str = PALETTE_KEY) -> None:
+    screen.send(PREFIX, key)
     screen.wait_for_capture(lambda capture: PROMPT in capture and ALL_LOADED.search(capture) is not None, POPUP_TIMEOUT)
 
 
-def run_chosen(server: TmuxServer, screen: Screen, query: str) -> str:
-    opened(screen)
+def closed(screen: Screen) -> None:
+    screen.send("Escape")
+    screen.wait_for_text_gone(TITLE, POPUP_TIMEOUT)
+
+
+def chosen(screen: Screen, query: str, key: str = PALETTE_KEY) -> None:
+    opened(screen, key)
     screen.send(query)
     screen.wait_for_text(ONE_MATCH, POPUP_TIMEOUT)
     screen.send("Enter")
+
+
+def run_chosen(server: TmuxServer, screen: Screen, query: str, key: str = PALETTE_KEY) -> str:
+    chosen(screen, query, key)
     server.wait_until(lambda: window_name(server) == query, RENAME_TIMEOUT)
     return window_name(server)
+
+
+def shown_after(screen: Screen, query: str, text: str) -> str:
+    chosen(screen, query)
+    screen.wait_for_text_gone(TITLE, POPUP_TIMEOUT)
+    return screen.wait_for_text(text, POPUP_TIMEOUT)
 
 
 def matches_of(screen: Screen, query: str) -> str:
@@ -51,15 +83,40 @@ def matches_of(screen: Screen, query: str) -> str:
     return shown
 
 
+def pane_text(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-t", pane)
+
+
+def held_in(server: TmuxServer, pane: str) -> str:
+    server.wait_until(lambda: HELD_MARK in pane_text(server, pane), HELD_KEYS_TIMEOUT)
+    return pane_text(server, pane)
+
+
+def client_value(server: TmuxServer, screen: Screen, fmt: str) -> str:
+    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
+
+
+def key_table(server: TmuxServer, screen: Screen) -> str:
+    server.wait_until(lambda: client_value(server, screen, "#{client_key_table}") == ROOT_TABLE, POPUP_TIMEOUT)
+    return client_value(server, screen, "#{client_key_table}")
+
+
+def server_options(server: TmuxServer) -> str:
+    return server.tmux("show-options", "-s")
+
+
 @dataclass(frozen=True)
 class Ran:
     prefix_key: str
     root_key: str
+    quote_key: str
+    options: str
 
 
 @pytest.mark.server_settings(
     f"bind-key -N 'Name the window {PREFIX_NAME}' Y rename-window {PREFIX_NAME}",
     f"bind-key -n -N 'Name the window {ROOT_NAME}' M-y rename-window {ROOT_NAME}",
+    f"bind-key -N 'Name the window {QUOTE_NAME}' \"'\" rename-window {QUOTE_NAME}",
 )
 class TestPaletteRunsTheChosenBinding:
     @pytest.fixture(scope="class")
@@ -67,13 +124,124 @@ class TestPaletteRunsTheChosenBinding:
     def ran(cls, server: TmuxServer, screen: Screen) -> Ran:
         prefix_key = run_chosen(server, screen, PREFIX_NAME)
         root_key = run_chosen(server, screen, ROOT_NAME)
-        return Ran(prefix_key, root_key)
+        quote_key = run_chosen(server, screen, QUOTE_NAME)
+        return Ran(prefix_key, root_key, quote_key, server_options(server))
 
-    def test_should_run_a_prefix_key_when_palette_choose_returns_it(self, ran: Ran) -> None:
+    def test_should_run_a_prefix_key_when_palette_choose_leaves_it_for_the_key(self, ran: Ran) -> None:
         assert_that(ran.prefix_key).is_equal_to(PREFIX_NAME)
 
-    def test_should_run_a_root_key_when_palette_open_gets_it_back(self, ran: Ran) -> None:
+    def test_should_run_a_root_key_when_palette_choose_leaves_it_for_the_key(self, ran: Ran) -> None:
         assert_that(ran.root_key).is_equal_to(ROOT_NAME)
+
+    def test_should_run_a_key_named_with_a_quote_when_palette_choose_leaves_it_for_the_key(self, ran: Ran) -> None:
+        assert_that(ran.quote_key).is_equal_to(QUOTE_NAME)
+
+    def test_should_leave_no_pick_behind_when_the_chosen_binding_has_run(self, ran: Ran) -> None:
+        assert_that(ran.options).does_not_contain(PICK_OPTION)
+
+
+@dataclass(frozen=True)
+class Shown:
+    output: str
+    error: str
+
+
+@pytest.mark.server_settings(
+    "set -g display-time 10000",
+    f"bind-key -N '{PRINTING_NOTE}' Y display-message -p {PRINTED}",
+    f"bind-key -N '{FAILING_NOTE}' Z source-file {MISSING_FILE}",
+)
+class TestPaletteShowsWhatAPickedBindingPrints:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> Shown:
+        output = shown_after(screen, PRINTING_NOTE, PRINTED)
+        return Shown(output, shown_after(screen, FAILING_NOTE, FAILED))
+
+    def test_should_show_the_output_of_the_chosen_binding_when_palette_choose_runs_it(self, shown: Shown) -> None:
+        assert_that(shown.output).contains(PRINTED)
+
+    def test_should_show_the_error_of_the_chosen_binding_when_palette_choose_runs_it(self, shown: Shown) -> None:
+        assert_that(shown.error).contains(FAILED)
+
+
+@dataclass(frozen=True)
+class TypedStraightAfterTheKey:
+    prompt: str
+    pane: str
+
+
+class TestPaletteTakesTextTypedStraightAfterTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedStraightAfterTheKey:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.send(PREFIX, PALETTE_KEY)
+        screen.send(TYPED_QUERY)
+        prompt = screen.wait_for_text(f"{PROMPT} {TYPED_QUERY}", POPUP_TIMEOUT)
+        closed(screen)
+        return TypedStraightAfterTheKey(prompt, pane_text(server, pane))
+
+    def test_should_search_for_text_typed_straight_after_the_key_when_the_palette_opens(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.prompt).contains(f"{PROMPT} {TYPED_QUERY}")
+
+    def test_should_leave_the_pane_without_text_typed_straight_after_the_key_when_the_palette_opens(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.pane).does_not_contain(TYPED_QUERY)
+
+
+@dataclass(frozen=True)
+class Closed:
+    pane: str
+    table: str
+    window: str
+    options: str
+
+
+class TestPaletteClosedAfterKeysSentWithTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def closed(cls, server: TmuxServer, screen: Screen) -> Closed:
+        pane = server.display("#{pane_id}", SESSION)
+        pid = client_value(server, screen, "#{client_pid}")
+        server.tmux("set-option", "-s", f"{PICK_OPTION}{pid}", f"rename-window {STALE_NAME}")
+        screen.send(PREFIX, PALETTE_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
+        closed(screen)
+        table = key_table(server, screen)
+        held = held_in(server, pane)
+        return Closed(held, table, window_name(server), server_options(server))
+
+    def test_should_leave_the_pane_without_the_held_text_when_the_palette_closes(self, closed: Closed) -> None:
+        assert_that(closed.pane).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_palette_closes(self, closed: Closed) -> None:
+        assert_that(closed.table).is_equal_to(ROOT_TABLE)
+
+    def test_should_not_run_a_pick_an_earlier_client_left_when_the_palette_closes_without_one(
+        self, closed: Closed
+    ) -> None:
+        assert_that(closed.window).is_not_equal_to(STALE_NAME)
+
+    def test_should_remove_a_pick_an_earlier_client_left_when_the_palette_opens(self, closed: Closed) -> None:
+        assert_that(closed.options).does_not_contain(PICK_OPTION)
+
+
+@pytest.mark.server_settings(f"bind-key -N 'Name the window {PREFIX_NAME}' Y rename-window {PREFIX_NAME}")
+class TestPaletteFromTheKeyAnEarlierReleaseBound:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def name(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("bind-key", EARLIER_KEY, "run-shell", "-b", EARLIER_BINDING)
+        return run_chosen(server, screen, PREFIX_NAME, EARLIER_KEY)
+
+    def test_should_run_the_chosen_binding_when_palette_open_runs_from_the_key_an_earlier_release_bound(
+        self, name: str
+    ) -> None:
+        assert_that(name).is_equal_to(PREFIX_NAME)
 
 
 @dataclass(frozen=True)
@@ -83,6 +251,7 @@ class Listed:
     mouse: str
     holding: str
     type_ahead: str
+    palette_type_ahead: str
 
 
 @pytest.mark.server_settings(
@@ -99,6 +268,7 @@ class TestPaletteLeavesOutKeysItCannotRun:
             matches_of(screen, MOUSE_NOTE),
             matches_of(screen, HOLDING_NOTE),
             matches_of(screen, TYPE_AHEAD_NOTE),
+            matches_of(screen, PALETTE_TYPE_AHEAD_NOTE),
         )
 
     def test_should_leave_out_its_own_key_when_palette_load_has_bound_it(self, listed: Listed) -> None:
@@ -119,3 +289,6 @@ class TestPaletteLeavesOutKeysItCannotRun:
         self, listed: Listed
     ) -> None:
         assert_that(listed.type_ahead).contains(NO_MATCH)
+
+    def test_should_leave_out_its_own_type_ahead_key_when_the_palette_lists_the_keys(self, listed: Listed) -> None:
+        assert_that(listed.palette_type_ahead).contains(NO_MATCH)

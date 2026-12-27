@@ -20,7 +20,7 @@ class ToolKey:
     table: str = "prefix"
 
 
-PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list")
+PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list", "choose")
 SEARCH = ToolKey("search", "F", "Search the text of every pane")
 SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder", "choose")
 BOOKMARK = ToolKey("bookmarks", "B", "Bookmark or unbookmark the active pane", "toggle")
@@ -389,7 +389,9 @@ class TestToolsThroughALinkedFolder:
         close_popup(screen, SWITCH_TITLE)
         return Linked(palette, search, switch, delete_through_the_menus(server, screen))
 
-    def test_should_list_the_key_bindings_when_palette_open_runs_through_a_linked_folder(self, linked: Linked) -> None:
+    def test_should_list_the_key_bindings_when_palette_choose_runs_through_a_linked_folder(
+        self, linked: Linked
+    ) -> None:
         assert_that(linked.palette).contains(SEARCH.note)
 
     def test_should_preview_the_lines_around_a_match_when_search_preview_runs_through_a_linked_folder(
