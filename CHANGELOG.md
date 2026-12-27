@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A permission prompt that Claude Code announces only through its `permission_prompt` notification, as it does for a sandboxed command's network request, which runs no `PermissionRequest` hook, is now marked working as soon as you approve it. The notification ran `waiting`, which starts no watcher, so the pane showed waiting until the approved command had run. It now runs `asking 'Claude Code' 3 'esc to interrupt'`, as `PermissionRequest` does; after a `PermissionRequest` for the same prompt it keeps the waiting time and rings no second bell. The `idle_prompt`, `elicitation_dialog` and `elicitation_url_dialog` notifications still run `waiting`. Run `tamed-claude install` again to update the hooks in Claude Code's settings; until then the installed hook keeps running `waiting`
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

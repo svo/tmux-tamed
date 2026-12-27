@@ -14,6 +14,7 @@ from tests.support.tmux import TmuxServer
 HOOK_TIMEOUT = 10.0
 APPROVAL_TIMEOUT = 3.0
 DELIBERATION = 4.0
+NOTIFICATION_DELAY = 6
 SEMICOLON_PATTERN = f"{PATTERN};"
 SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 DIALOG_COMMAND_PATTERN = "build.sh"
@@ -41,6 +42,12 @@ class Approval(Requested):
 @dataclass(frozen=True)
 class Deliberation(Approval):
     undecided: AgentState
+
+
+@dataclass(frozen=True)
+class Renotified(Approval):
+    notified: AgentState
+    bells: int
 
 
 @dataclass(frozen=True)
@@ -72,6 +79,27 @@ def open_dialog(fake: FakeAgent, pattern: str = PATTERN) -> AgentState:
     fake.dialog()
     claude_code.ask_permission(fake, pattern=pattern)
     plugin.wait_for_watchers(fake.server, 1)
+    return fake.state()
+
+
+def open_notified_dialog(fake: FakeAgent) -> AgentState:
+    fake.busy(False)
+    fake.dialog()
+    claude_code.notify_permission(fake)
+    plugin.wait_for_watchers(fake.server, 1)
+    return fake.state()
+
+
+def handed_over(fake: FakeAgent, token: str) -> bool:
+    state = fake.state()
+    return state.token != token and state.watched_tokens == (state.token,)
+
+
+def notify_again(fake: FakeAgent, asked: AgentState) -> AgentState:
+    fake.server.set_clock(int(asked.waiting) + NOTIFICATION_DELAY)
+    claude_code.notify_permission(fake)
+    fake.server.wait_until(lambda: handed_over(fake, asked.token), HOOK_TIMEOUT)
+    fake.server.set_clock(None)
     return fake.state()
 
 
@@ -178,6 +206,45 @@ class TestApprovalWithTwoLinesUnderTheBusyLine(AskedBehaviour, ApprovalBehaviour
         fake.busy()
         fake.print(2)
         return Approval(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT))
+
+
+class TestApprovalAnnouncedOnlyByANotification(AskedBehaviour, ApprovalBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer) -> Approval:
+        fake = start_busy_agent(server)
+        asked = open_notified_dialog(fake)
+        fake.busy()
+        return Approval(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT))
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestApprovalOfARequestThatANotificationAnnouncesAgain(AskedBehaviour, ApprovalBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def scenario(cls, server: TmuxServer, screen: Screen) -> Renotified:
+        fake = start_busy_agent(server)
+        screen.show(fake.pane)
+        asked = open_dialog(fake)
+        notified = notify_again(fake, asked)
+        bells = screen.settled_bells(1)
+        fake.busy()
+        return Renotified(asked=asked, resolved=resolve(fake, APPROVAL_TIMEOUT), notified=notified, bells=bells)
+
+    def test_should_keep_the_waiting_time_when_a_notification_announces_the_request_again(
+        self, scenario: Renotified
+    ) -> None:
+        assert_that(scenario.notified.waiting).is_equal_to(scenario.asked.waiting)
+
+    def test_should_ring_no_second_bell_when_a_notification_announces_the_request_again(
+        self, scenario: Renotified
+    ) -> None:
+        assert_that(scenario.bells).is_equal_to(1)
+
+    def test_should_leave_one_watcher_on_the_request_when_a_notification_announces_it_again(
+        self, scenario: Renotified
+    ) -> None:
+        assert_that(scenario.notified.watched_tokens).is_equal_to((scenario.notified.token,))
 
 
 class TestRequestWhoseDialogCommandMatchesThePattern:
