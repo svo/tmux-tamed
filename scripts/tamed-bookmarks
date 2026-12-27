@@ -127,7 +127,7 @@ menu)
     while IFS=$unit read -r target key label; do
         [ -n "$label" ] || continue
         if [ -n "$target" ]; then
-            set -- "$@" "$(literal "$label")" "$key" "$leave ; switch-client -t '$target'"
+            set -- "$@" "$(literal "$label")" "$key" "$leave ; switch-client -Z -t '$target'"
         else
             set -- "$@" "$(literal "$label")" '' ''
         fi
