@@ -160,12 +160,13 @@ load)
     ;;
 toggle)
     exec >/dev/null 2>&1
+    place_format='#{q/h:session_name} › #{?automatic-rename,#{q/h:pane_current_command},#{q/h:window_name}}'
     if [ -n "$(tmux show-options -pqv -t "$3" @tamed_bookmark)" ]; then
         tmux set-option -pu -t "$3" @tamed_bookmark \; \
-            display-message -c "$2" -t "$3" 'Removed the bookmark from #{q/h:session_name} › #{q/h:window_name}'
+            display-message -c "$2" -t "$3" "Removed the bookmark from $place_format"
     else
         tmux set-option -p -t "$3" @tamed_bookmark "$(next_stamp)" \; \
-            display-message -c "$2" -t "$3" 'Bookmarked #{q/h:session_name} › #{q/h:window_name}'
+            display-message -c "$2" -t "$3" "Bookmarked $place_format"
     fi
     ;;
 menu)
