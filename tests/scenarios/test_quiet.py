@@ -13,6 +13,9 @@ QUIET_TIMEOUT = 25.0
 SHORT_QUIET_SECONDS = 3
 LEADING_ZERO_QUIET = "08"
 WATCH_TIMEOUT = 10.0
+QUIET_CHECK_TIMEOUT = 15.0
+REACTION_TIMEOUT = 5.0
+OBSERVE = "observe"
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,48 @@ class TestQuietWithoutOutput:
 
     def test_should_wait_the_full_quiet_period_when_the_pane_has_never_printed(self, quiet: QuietWithoutOutput) -> None:
         assert_that(quiet.silence).is_greater_than_or_equal_to(SHORT_QUIET_SECONDS)
+
+
+@dataclass(frozen=True)
+class ClearedWhileQuiet:
+    held: bool
+    cleared: dict[str, str]
+    remaining: dict[str, str]
+
+
+def cleared_while_the_quiet_check_marks_the_pane(server: TmuxServer) -> ClearedWhileQuiet:
+    fake = agent.start_in_window(server, WINDOW)
+    server.hold_wake()
+    claude_code.prompt(fake)
+    with server.wake_held(QUIET_CHECK_TIMEOUT) as held:
+        fake.hook("SessionEnd", "clear")
+        server.wait_until(lambda: fake.marks() == {}, REACTION_TIMEOUT)
+        cleared = fake.marks()
+    server.wait_until(lambda: plugin.pids_running(server, OBSERVE) == [], REACTION_TIMEOUT)
+    return ClearedWhileQuiet(held, cleared, fake.marks())
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestClearedWhileTheQuietCheckMarksThePane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def cleared(cls, server: TmuxServer) -> ClearedWhileQuiet:
+        return cleared_while_the_quiet_check_marks_the_pane(server)
+
+    def test_should_hold_the_quiet_check_at_its_look_for_a_wake_when_the_working_pane_goes_quiet(
+        self, cleared: ClearedWhileQuiet
+    ) -> None:
+        assert_that(cleared.held).is_true()
+
+    def test_should_forget_the_pane_when_the_session_ends_while_the_quiet_check_waits_for_the_wake(
+        self, cleared: ClearedWhileQuiet
+    ) -> None:
+        assert_that(cleared.cleared).is_empty()
+
+    def test_should_leave_the_pane_unmarked_when_the_session_ends_while_the_quiet_check_marks_the_pane(
+        self, cleared: ClearedWhileQuiet
+    ) -> None:
+        assert_that(cleared.remaining).is_empty()
 
 
 @pytest.mark.server_without(*tmux.MACOS_ONLY_COMMANDS)
