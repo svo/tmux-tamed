@@ -20,6 +20,7 @@ BELL_TIMEOUT = 10.0
 SEMICOLON_LABEL = "Agent;"
 SEMICOLON_PATTERN = f"{PATTERN};"
 SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
+OBSERVE = "observe"
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,16 @@ class SemicolonSuspension:
     since: str
     parked: AgentState
     resumed: AgentState
+
+
+@dataclass(frozen=True)
+class OvertakenSuspension:
+    held: bool
+    back: bool
+    since: str
+    marked: dict[str, str]
+    resumed: AgentState
+    remaining: dict[str, str]
 
 
 def has_died(pid: int) -> bool:
@@ -295,3 +306,53 @@ class TestSuspendedWithALabelAndAPatternEndingInASemicolon:
         self, suspension: SemicolonSuspension
     ) -> None:
         assert_that(suspension.resumed.asking).matches(SEMICOLON_REQUEST)
+
+
+def resumed_while_its_suspension_is_handled(server: TmuxServer) -> OvertakenSuspension:
+    fake = agent.start_in_shell(server, WINDOW)
+    since = claude_code.stop(fake)
+    marked = fake.marks()
+    server.hold_ps()
+    fake.suspend()
+    with server.ps_held() as held:
+        fake.foreground()
+        back = server.wait_until(lambda: not agent.is_shell(fake.command), REACTION_TIMEOUT)
+    server.wait_until(lambda: plugin.pids_running(server, OBSERVE) == [], REACTION_TIMEOUT)
+    return OvertakenSuspension(held, back, since, marked, fake.state(), fake.marks())
+
+
+class TestResumedWhileItsSuspensionIsHandled:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def overtaken(cls, server: TmuxServer) -> OvertakenSuspension:
+        return resumed_while_its_suspension_is_handled(server)
+
+    def test_should_hold_the_look_for_a_stopped_agent_when_the_agent_is_suspended(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.held).is_true()
+
+    def test_should_bring_the_agent_back_to_the_front_when_fg_comes_while_its_suspension_is_handled(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.back).is_true()
+
+    def test_should_keep_the_waiting_mark_when_the_agent_is_resumed_before_its_suspension_is_handled(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.resumed.waiting).is_equal_to(overtaken.since)
+
+    def test_should_keep_the_label_when_the_agent_is_resumed_before_its_suspension_is_handled(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.resumed.label).is_equal_to(LABEL)
+
+    def test_should_park_nothing_when_the_agent_is_resumed_before_its_suspension_is_handled(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.resumed.suspended).is_empty()
+
+    def test_should_keep_every_mark_when_the_agent_is_resumed_before_its_suspension_is_handled(
+        self, overtaken: OvertakenSuspension
+    ) -> None:
+        assert_that(overtaken.remaining).is_equal_to(overtaken.marked)
