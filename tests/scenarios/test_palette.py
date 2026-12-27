@@ -28,6 +28,7 @@ MOUSE_NOTE = "Mulberry on the status line"
 HOLDING_NOTE = "Pass the first key typed before the sessions menu opened on to it"
 TYPE_AHEAD_NOTE = "Drop the keys typed before the switcher opened"
 PALETTE_TYPE_AHEAD_NOTE = "Drop the keys typed before the palette opened"
+SEARCH_TYPE_AHEAD_NOTE = "Drop the keys typed before the search opened"
 PRINTING_NOTE = "Show the fruit of the day"
 PRINTED = "persimmon"
 FAILING_NOTE = "Read a settings file that is not there"
@@ -259,6 +260,7 @@ class Listed:
     holding: str
     type_ahead: str
     palette_type_ahead: str
+    search_type_ahead: str
 
 
 @pytest.mark.server_settings(
@@ -276,6 +278,7 @@ class TestPaletteLeavesOutKeysItCannotRun:
             matches_of(screen, HOLDING_NOTE),
             matches_of(screen, TYPE_AHEAD_NOTE),
             matches_of(screen, PALETTE_TYPE_AHEAD_NOTE),
+            matches_of(screen, SEARCH_TYPE_AHEAD_NOTE),
         )
 
     def test_should_leave_out_its_own_key_when_palette_load_has_bound_it(self, listed: Listed) -> None:
@@ -299,6 +302,11 @@ class TestPaletteLeavesOutKeysItCannotRun:
 
     def test_should_leave_out_its_own_type_ahead_key_when_the_palette_lists_the_keys(self, listed: Listed) -> None:
         assert_that(listed.palette_type_ahead).contains(NO_MATCH)
+
+    def test_should_leave_out_the_type_ahead_key_of_the_search_when_the_palette_lists_the_keys(
+        self, listed: Listed
+    ) -> None:
+        assert_that(listed.search_type_ahead).contains(NO_MATCH)
 
 
 @dataclass(frozen=True)

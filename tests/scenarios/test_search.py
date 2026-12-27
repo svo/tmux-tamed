@@ -128,6 +128,15 @@ WIDE_TEXT = "lined up beside wide characters"
 STYLED_TEXT = "lined up beside style markup"
 LINED_UP_TEXTS = (PLAIN_TEXT, ACCENTED_TEXT, WIDE_TEXT, STYLED_TEXT)
 TWO_CELLS = ("W", "F")
+TYPED_WORDS = "wombat burrow"
+HELD_TEXT = "echo held-$((6 * 7))"
+HELD_MARK = "held-"
+HELD_MOVES = ("Up", "Up")
+HELD_KEYS_TIMEOUT = 2.0
+ROOT_TABLE = "root"
+EARLIER_KEY = "Y"
+EARLIER_BINDING = "#{q;d:@tamed_command}/tamed-search open #{q:client_name}"
+MISSING_FZF = "fzf is not installed"
 
 
 @dataclass(frozen=True)
@@ -210,8 +219,8 @@ def matched_once(capture: str, query: str) -> bool:
     return any(f"{PROMPT} {query} " in row and ONE_MATCH in row for row in capture.splitlines())
 
 
-def open_search(screen: Screen, query: str) -> None:
-    screen.send(PREFIX, SEARCH_KEY)
+def open_search(screen: Screen, query: str, key: str = SEARCH_KEY) -> None:
+    screen.send(PREFIX, key)
     screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
     screen.send("--", query)
     screen.wait_for_capture(lambda capture: matched_once(capture, query), POPUP_TIMEOUT)
@@ -220,6 +229,25 @@ def open_search(screen: Screen, query: str) -> None:
 def enter(screen: Screen) -> None:
     screen.send("Enter")
     screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+
+
+def closed(screen: Screen) -> None:
+    screen.send("Escape")
+    screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+
+
+def pane_text(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-t", pane)
+
+
+def held_in(server: TmuxServer, pane: str) -> str:
+    server.wait_until(lambda: HELD_MARK in pane_text(server, pane), HELD_KEYS_TIMEOUT)
+    return pane_text(server, pane)
+
+
+def key_table(server: TmuxServer, screen: Screen) -> str:
+    server.wait_until(lambda: screen.client_format("#{client_key_table}") == ROOT_TABLE, POPUP_TIMEOUT)
+    return screen.client_format("#{client_key_table}")
 
 
 def listed_rows(capture: str) -> list[str]:
@@ -259,10 +287,10 @@ def cursor_of(server: TmuxServer, pane: str) -> Cursor:
     return Cursor(server.expand("#{copy_cursor_line}", pane), server.display("#{copy_cursor_x}", pane))
 
 
-def jumped_in(server: TmuxServer, screen: Screen, lines: str, last: str, query: str) -> Cursor:
+def jumped_in(server: TmuxServer, screen: Screen, lines: str, last: str, query: str, key: str = SEARCH_KEY) -> Cursor:
     pane = background_pane(server, lines, *SCREEN_SIZE)
     wait_for_row(server, pane, last)
-    open_search(screen, query)
+    open_search(screen, query, key)
     enter(screen)
     return cursor_of(server, pane)
 
@@ -360,11 +388,124 @@ class TestSearchGoesToTheChosenLine:
     def test_should_go_to_the_session_of_the_match_when_search_choose_returns_it(self, jumped: Jumped) -> None:
         assert_that(jumped.session).is_equal_to(OTHER_SESSION)
 
-    def test_should_show_the_pane_in_copy_mode_when_search_open_has_gone_there(self, jumped: Jumped) -> None:
+    def test_should_show_the_pane_in_copy_mode_when_search_choose_has_gone_there(self, jumped: Jumped) -> None:
         assert_that(jumped.in_mode).is_equal_to(IN_COPY_MODE)
 
     def test_should_put_the_cursor_on_the_match_when_search_load_has_bound_the_key(self, jumped: Jumped) -> None:
         assert_that(jumped.cursor_line).is_equal_to(MATCH)
+
+
+@dataclass(frozen=True)
+class TypedStraightAfterTheKey:
+    prompt: str
+    pane: str
+
+
+class TestSearchTakesWordsTypedStraightAfterItsKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedStraightAfterTheKey:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.send(PREFIX, SEARCH_KEY)
+        screen.send(TYPED_WORDS)
+        prompt = screen.wait_for_text(f"{PROMPT} {TYPED_WORDS}", POPUP_TIMEOUT)
+        closed(screen)
+        return TypedStraightAfterTheKey(prompt, pane_text(server, pane))
+
+    def test_should_type_the_words_into_the_search_when_they_follow_the_search_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.prompt).contains(f"{PROMPT} {TYPED_WORDS}")
+
+    def test_should_keep_the_typed_words_out_of_the_pane_when_they_follow_the_search_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.pane).does_not_contain(TYPED_WORDS)
+
+
+@dataclass(frozen=True)
+class Dropped:
+    pane: str
+    table: str
+
+
+class TestSearchDropsKeysSentWithItsKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> Dropped:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.send(PREFIX, SEARCH_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
+        closed(screen)
+        table = key_table(server, screen)
+        return Dropped(held_in(server, pane), table)
+
+    def test_should_leave_the_pane_without_the_held_text_when_the_search_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.pane).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_search_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class DroppedOnAJump:
+    cursor_line: str
+    mode: str
+    table: str
+
+
+class TestSearchDropsKeysSentWithItsKeyWhenItJumps:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> DroppedOnAJump:
+        pane = background_pane(server, LINES, *SCREEN_SIZE)
+        wait_for_row(server, pane, LAST_SURROUNDING)
+        screen.send(PREFIX, SEARCH_KEY, *HELD_MOVES)
+        screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
+        screen.send(MATCH)
+        screen.wait_for_capture(lambda capture: matched_once(capture, MATCH), POPUP_TIMEOUT)
+        enter(screen)
+        table = key_table(server, screen)
+        return DroppedOnAJump(cursor_of(server, pane).line, mode_of(server, pane), table)
+
+    def test_should_keep_the_cursor_on_the_chosen_line_when_keys_sent_with_the_search_key_follow_the_jump(
+        self, dropped: DroppedOnAJump
+    ) -> None:
+        assert_that(dropped.cursor_line).is_equal_to(MATCH)
+
+    def test_should_keep_the_pane_in_copy_mode_when_keys_sent_with_the_search_key_follow_the_jump(
+        self, dropped: DroppedOnAJump
+    ) -> None:
+        assert_that(dropped.mode).is_equal_to(COPY_MODE)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_search_jumps(self, dropped: DroppedOnAJump) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+class TestSearchFromTheKeyAnEarlierReleaseBound:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        server.tmux("bind-key", EARLIER_KEY, "run-shell", "-b", EARLIER_BINDING)
+        return jumped_in(server, screen, LINES, LAST_SURROUNDING, MATCH, EARLIER_KEY)
+
+    def test_should_go_to_the_chosen_line_when_search_open_runs_from_the_key_an_earlier_release_bound(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.line).is_equal_to(MATCH)
+
+
+@pytest.mark.server_without("fzf")
+@pytest.mark.server_settings("set -g display-time 10000")
+class TestSearchWithoutFzf:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> str:
+        screen.send(PREFIX, SEARCH_KEY)
+        return screen.wait_for_text(MISSING_FZF, POPUP_TIMEOUT)
+
+    def test_should_say_that_fzf_is_missing_when_search_choose_runs_without_it(self, shown: str) -> None:
+        assert_that(shown).contains(MISSING_FZF)
 
 
 class TestSearchListsASessionWhoseNameHoldsABackslash:
@@ -775,10 +916,12 @@ class TestSearchOpenedOverAWindowTree:
     ) -> None:
         assert_that(departures.under_the_tree.mode_under_copy_mode).is_equal_to(NO_MODE)
 
-    def test_should_keep_the_tree_open_when_search_open_is_closed_with_escape(self, departures: TreeDepartures) -> None:
+    def test_should_keep_the_tree_open_when_search_choose_is_closed_with_escape(
+        self, departures: TreeDepartures
+    ) -> None:
         assert_that(departures.escaped.mode).is_equal_to(TREE_MODE)
 
-    def test_should_keep_the_zoom_of_the_tree_when_search_open_is_closed_with_escape(
+    def test_should_keep_the_zoom_of_the_tree_when_search_choose_is_closed_with_escape(
         self, departures: TreeDepartures
     ) -> None:
         assert_that(departures.escaped.zoomed).is_equal_to(ZOOMED)

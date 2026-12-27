@@ -6,6 +6,7 @@
 
 tab=$(printf '\t')
 capitals=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+type_ahead=tamed-search-type-ahead
 
 place() {
     index=$((line - 1))
@@ -118,16 +119,18 @@ EOF
 case $1 in
 load)
     switched_on @tamed_search || exit 0
+    tmux bind-key -N 'Drop the keys typed before the search opened' -T "$type_ahead" Any switch-client -T "$type_ahead"
     bind_tool_key prefix "$(setting @tamed_search_key F)" 'Search the text of every pane' search tmux-search \
-        run-shell -b "$(tool_command search) open #{q:client_name}"
+        run-shell -C "display-popup -E -w 90% -h 85% -T ' Search panes ' -- $(tool_command search) choose #{q:client_name}" \
+        '\;' switch-client -T "$type_ahead" '\;' run-shell -bC 'switch-client -T root'
     ;;
 open)
     exec >/dev/null 2>&1
-    needs "$2" fzf || exit 0
     tmux display-popup -c "$2" -E -w 90% -h 85% -T ' Search panes ' -- "$0" choose "$2"
     ;;
 choose)
     client=$2
+    needs "$client" fzf || exit 0
     work=$(mktemp -d "${TMPDIR:-/tmp}/tamed-search.XXXXXX") || exit 1
     trap 'rm -rf "$work"' EXIT
     trap 'exit 1' HUP INT TERM
