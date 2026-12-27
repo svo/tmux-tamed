@@ -29,7 +29,9 @@ choose)
     '' | *[!0-9]*) exit 0 ;;
     esac
     needs "$client" fzf || exit 0
-    prefix=$(tmux show-options -gv prefix)
+    prefix=$(tmux list-clients -F "#{client_name}$tab#{prefix}" | name=$client awk -F "$tab" '
+        ($1 "") == (ENVIRON["name"] "") { print $2; exit }
+    ')
     chosen=$(tmux list-keys -N -a -F "#{key_table}$tab#{key_string}$tab#{key_note}$tab#{key_command}" |
         awk -F "$tab" -v OFS="$tab" -v prefix="$prefix" '
             $1 ~ /^copy-mode/ || $2 ~ /Mouse|Wheel|Click/ || index($4, "tamed-palette ") { next }
