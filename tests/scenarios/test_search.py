@@ -57,6 +57,33 @@ STREAM_THEN_MORE = (
 LAST_STREAM = "stream line 00300"
 LAST_EXTRA = "extra line 00011"
 STREAM_CHOICE = "stream line 00200"
+LAST_SURROUNDING = "80"
+CASED_LINE = "some ERROR upper case here"
+CASED_QUERY = "error upper"
+CASED_COLUMN = str(CASED_LINE.index("ERROR"))
+CASED_LINES = f"seq 1 60; printf '%s\\n' 'error above' '{CASED_LINE}' 'error below'; seq 61 80; sleep 600"
+CAPITAL_QUERY = "Error | upper"
+CAPITAL_COLUMN = str(CASED_LINE.index("upper"))
+ACCENTED_LINE = "ÉCOLE normale"
+ACCENTED_QUERY = "école normale"
+ACCENTED_COLUMN = str(ACCENTED_LINE.index("normale"))
+ACCENTED_LINES = f"seq 1 60; printf '%s\\n' 'école above' '{ACCENTED_LINE}' 'école below'; seq 61 80; sleep 600"
+ALTERNATIVES_LINE = "alpha beta gamma delta"
+ALTERNATIVES_QUERY = "zzz | gamma"
+ALTERNATIVES_COLUMN = str(ALTERNATIVES_LINE.index("gamma"))
+ALTERNATIVES_LINES = f"seq 1 60; printf '%s\\n' '{ALTERNATIVES_LINE}' 'omega alpha beta'; seq 61 80; sleep 600"
+FLAGS_LINE = "rm -rf build --force now"
+FLAGS_QUERY = "-rf"
+FLAGS_COLUMN = str(FLAGS_LINE.index(FLAGS_QUERY))
+FLAGS_LINES = f"seq 1 60; printf '%s\\n' 'task before the flags' '{FLAGS_LINE}'; seq 61 80; sleep 600"
+FIRST_ROW = "long line 00001"
+FIRST_ROW_QUERY = "line 00001"
+FIRST_ROW_COLUMN = str(FIRST_ROW.index("line"))
+FIRST_ROW_LINES = "printf 'long line %05d\\n' $(seq 1 300); sleep 600"
+LAST_FIRST_ROW = "long line 00300"
+STARTING_QUERY = "long 00001"
+STARTING_LINES = "printf 'long line %05d\\n' $(seq 1 10); sleep 600"
+LAST_STARTING = "long line 00010"
 
 
 @dataclass(frozen=True)
@@ -95,7 +122,7 @@ def matched_once(capture: str, query: str) -> bool:
 def open_search(screen: Screen, query: str) -> None:
     screen.send(PREFIX, SEARCH_KEY)
     screen.wait_for_text(PROMPT, POPUP_TIMEOUT)
-    screen.send(query)
+    screen.send("--", query)
     screen.wait_for_capture(lambda capture: matched_once(capture, query), POPUP_TIMEOUT)
 
 
@@ -106,6 +133,14 @@ def enter(screen: Screen) -> None:
 
 def cursor_of(server: TmuxServer, pane: str) -> Cursor:
     return Cursor(server.expand("#{copy_cursor_line}", pane), server.display("#{copy_cursor_x}", pane))
+
+
+def jumped_in(server: TmuxServer, screen: Screen, lines: str, last: str, query: str) -> Cursor:
+    pane = background_pane(server, lines, *SCREEN_SIZE)
+    wait_for_row(server, pane, last)
+    open_search(screen, query)
+    enter(screen)
+    return cursor_of(server, pane)
 
 
 class TestSearchGoesToTheChosenLine:
@@ -249,3 +284,99 @@ class TestSearchGoesToALineOfAPaneThatDroppedHistoryUnderTheSearch:
         self, jumped: Cursor
     ) -> None:
         assert_that(jumped.line).is_equal_to(STREAM_CHOICE)
+
+
+class TestSearchPutsTheCursorOnAWordTypedInLowerCase:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, CASED_LINES, LAST_SURROUNDING, CASED_QUERY)
+
+    def test_should_put_the_cursor_on_the_word_when_the_line_has_it_in_capitals(self, jumped: Cursor) -> None:
+        assert_that(jumped.column).is_equal_to(CASED_COLUMN)
+
+    def test_should_keep_the_cursor_on_the_chosen_line_when_the_lines_around_it_have_the_word_in_lower_case(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.line).is_equal_to(CASED_LINE)
+
+
+class TestSearchPastAWordTypedWithACapitalThatTheLineHasInAnotherCase:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, CASED_LINES, LAST_SURROUNDING, CAPITAL_QUERY)
+
+    def test_should_put_the_cursor_on_the_next_typed_word_when_the_line_has_the_first_only_in_another_case(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.column).is_equal_to(CAPITAL_COLUMN)
+
+
+class TestSearchPastAWordTypedWithAnAccentedLetterInLowerCase:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, ACCENTED_LINES, LAST_SURROUNDING, ACCENTED_QUERY)
+
+    def test_should_put_the_cursor_on_the_next_typed_word_when_the_line_has_the_first_with_an_accented_capital(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.column).is_equal_to(ACCENTED_COLUMN)
+
+    def test_should_keep_the_cursor_on_the_chosen_line_when_the_lines_around_it_have_the_accented_word_as_typed(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.line).is_equal_to(ACCENTED_LINE)
+
+
+class TestSearchPutsTheCursorOnTheSecondOfTwoAlternatives:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, ALTERNATIVES_LINES, LAST_SURROUNDING, ALTERNATIVES_QUERY)
+
+    def test_should_put_the_cursor_on_the_alternative_the_line_has_when_the_first_alternative_is_not_in_it(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.column).is_equal_to(ALTERNATIVES_COLUMN)
+
+
+class TestSearchForAWordThatStartsWithAHyphen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, FLAGS_LINES, LAST_SURROUNDING, FLAGS_QUERY)
+
+    def test_should_put_the_cursor_on_the_word_when_it_starts_with_a_hyphen(self, jumped: Cursor) -> None:
+        assert_that(jumped.column).is_equal_to(FLAGS_COLUMN)
+
+    def test_should_keep_the_cursor_on_the_chosen_line_when_the_word_starts_with_a_hyphen(self, jumped: Cursor) -> None:
+        assert_that(jumped.line).is_equal_to(FLAGS_LINE)
+
+
+class TestSearchPutsTheCursorOnAWordInTheFirstRowOfAPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, FIRST_ROW_LINES, LAST_FIRST_ROW, FIRST_ROW_QUERY)
+
+    def test_should_put_the_cursor_on_the_word_when_the_chosen_row_is_the_first_of_the_history(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.column).is_equal_to(FIRST_ROW_COLUMN)
+
+    def test_should_keep_the_cursor_on_the_first_row_when_the_rows_below_have_the_word_in_the_same_column(
+        self, jumped: Cursor
+    ) -> None:
+        assert_that(jumped.line).is_equal_to(FIRST_ROW)
+
+
+class TestSearchForAWordThatStartsTheFirstRowOfAPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> Cursor:
+        return jumped_in(server, screen, STARTING_LINES, LAST_STARTING, STARTING_QUERY)
+
+    def test_should_keep_the_cursor_on_the_first_row_when_the_row_starts_with_the_word(self, jumped: Cursor) -> None:
+        assert_that(jumped.line).is_equal_to(FIRST_ROW)
