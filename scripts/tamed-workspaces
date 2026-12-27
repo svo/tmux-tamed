@@ -64,6 +64,8 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/tmux
 client=$2
 agent='#{?#{||:#{@agent_waiting},#{@agent_working}},#{@agent_resume},}'
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
+deferred="$unit#{pane_id}$unit"
+folder_field="#{?#{m:*[[:cntrl:]]*,#{pane_current_path}},$deferred,#{s/^.*[[#:cntrl#:]].*\$/$deferred/:pane_current_path}}"
 
 valid() {
     case $1 in
@@ -97,10 +99,23 @@ date_of() {
     fi
 }
 
+octal_folder() {
+    printf '%s' "$(tmux display-message -p -t "$1" '#{pane_current_path}')" | od -An -v -to1 | tr -dc 01234567 | sed 's/.../\\0&/g'
+}
+
 save() {
     rows=$(tmux list-panes -a -f '#{!:#{pane_floating_flag}}' \
-        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab#{window_zoomed_flag}$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab#{pane_current_path}$tab#{@tamed_bookmark}$tab$agent$tab$remote_agent")
+        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab#{window_zoomed_flag}$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab$folder_field$tab#{@tamed_bookmark}$tab$agent$tab$remote_agent")
     [ -n "$rows" ] || return 1
+    while :; do
+        case $rows in
+        *"$unit"*"$unit"*) ;;
+        *) break ;;
+        esac
+        rest=${rows#*"$unit"}
+        odd=${rest%%"$unit"*}
+        rows=${rows%%"$unit"*}$(octal_folder "$odd")${rest#*"$unit"}
+    done
     mkdir -p "${1%/*}" || return 1
     printf '#tmux-workspace\t1\t%s\t%s\n%s\n' "$(tmux display-message -p '#{start_time}')" "$(date +%s)" "$rows" >"$1.$$" &&
         mv -f "$1.$$" "$1"
@@ -240,6 +255,10 @@ restore_from() {
     current=
     while IFS=$unit read -r name attached index wname wauto wactive wzoomed wlayout _ pactive path bookmark resume remote; do
         [ -n "$name" ] || continue
+        case $path in
+        *[!01234567\\]*) ;;
+        \\*) path=$(printf '%b' "$path") ;;
+        esac
         [ -d "$path" ] || path=$HOME
         if [ "$name" != "$session" ]; then
             close_window
@@ -287,7 +306,7 @@ EOF
         fi
         [ "$pactive" != 1 ] || focus=$last
     done <<EOF
-$(sed 1d "$1" | tr '\t' '\037')
+$(tr '\t' '\037' <"$1" | awk -F "$unit" 'NR > 1 && (NF == 13 || NF == 14)')
 EOF
     close_window
     close_session
