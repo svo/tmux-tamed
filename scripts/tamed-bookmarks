@@ -40,11 +40,19 @@ hide_flags() {
         if -F '#{==:#{@tamed_tree_session_prefix},#{l:#{E:@tamed_bookmark_session_flag}}}' 'set-option -gu @tamed_tree_session_prefix'
 }
 
+next_stamp() {
+    tmux list-panes -a -f '#{@tamed_bookmark}' -F '#{@tamed_bookmark}' |
+        LC_ALL=C awk -v now="$(date +%s)" '
+            /^[0-9]+$/ && length($0) <= 15 && $0 + 0 >= now { now = $0 + 1 }
+            END { printf "%.0f\n", now }
+        '
+}
+
 bookmarked() {
     height=$(tmux display-message -p -c "$client" '#{client_height}')
     tmux list-panes -a -f '#{@tamed_bookmark}' \
         -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},  #{pane_title},}" |
-        LC_ALL=C sort -t "$tab" -k1,1n -k2,2 |
+        LC_ALL=C sort -t "$tab" -k1,1n -k2.2,2n |
         awk -F "$tab" -v OFS="$unit" -v room="$((height - 7))" '
             function esc(text, out, run, size) {
                 out = ""
@@ -98,7 +106,7 @@ toggle)
         tmux set-option -pu -t "$3" @tamed_bookmark \; \
             display-message -c "$2" -t "$3" 'Removed the bookmark from #{q/h:session_name} › #{q/h:window_name}'
     else
-        tmux set-option -p -t "$3" @tamed_bookmark "$(date +%s)" \; \
+        tmux set-option -p -t "$3" @tamed_bookmark "$(next_stamp)" \; \
             display-message -c "$2" -t "$3" 'Bookmarked #{q/h:session_name} › #{q/h:window_name}'
     fi
     ;;

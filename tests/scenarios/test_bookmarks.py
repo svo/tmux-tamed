@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 
 import pytest
@@ -5,7 +6,7 @@ from assertpy import assert_that
 
 from tests.support import plugin
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import SESSION, TmuxServer
 
 PREFIX = "C-b"
 TOGGLE_KEY = "B"
@@ -34,6 +35,12 @@ ROOT_TABLE = "root"
 MOUSE_ON = "set -g mouse on"
 TREE_MODE = "tree-mode"
 CLICK_TIMEOUT = 3.0
+HELD_SECOND = int(STAMP)
+CREATED_WINDOWS = ("alpha", "bravo", "charlie")
+BOOKMARKED_WINDOWS = ("charlie", "alpha", "bravo")
+STAMPS_SET_BY_HAND = (str(HELD_SECOND - 600), f"{HELD_SECOND + 500}x", "9" * 16, "1 ; set -g @pwned 1")
+NUMBERED_WINDOWS = tuple(f"w{number}" for number in range(1, 11))
+LISTED_WINDOW = re.compile(r"› \d+:(\S+)")
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -46,6 +53,26 @@ def press(screen: Screen, key: str) -> None:
 
 def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
     return server.tmux("display-message", "-p", "-c", screen.client, fmt)
+
+
+def window_pane(server: TmuxServer, name: str) -> str:
+    return server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-t", f"{SESSION}:")
+
+
+def bookmark_by_key(server: TmuxServer, screen: Screen, pane: str) -> str:
+    screen.show(pane)
+    press(screen, TOGGLE_KEY)
+    server.wait_until(lambda: bookmark_of(server, pane) != "", WAIT_TIMEOUT)
+    return bookmark_of(server, pane)
+
+
+def listed_windows(menu: str) -> list[str]:
+    return LISTED_WINDOW.findall(menu)
+
+
+def menu_listing(screen: Screen, count: int) -> list[str]:
+    press(screen, MENU_KEY)
+    return listed_windows(screen.wait_for_capture(lambda capture: len(listed_windows(capture)) == count, WAIT_TIMEOUT))
 
 
 @dataclass(frozen=True)
@@ -87,6 +114,59 @@ class TestBookmarkToggledByItsKey:
 
 
 @dataclass(frozen=True)
+class MadeInOneSecond:
+    stamps: list[str]
+    listed: list[str]
+
+
+class TestBookmarksMadeInTheSameSecond:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def made(cls, server: TmuxServer, screen: Screen) -> MadeInOneSecond:
+        panes = {name: window_pane(server, name) for name in CREATED_WINDOWS}
+        server.set_clock(HELD_SECOND)
+        stamps = [bookmark_by_key(server, screen, panes[name]) for name in BOOKMARKED_WINDOWS]
+        return MadeInOneSecond(stamps, menu_listing(screen, len(stamps)))
+
+    def test_should_give_each_bookmark_a_stamp_one_higher_when_bookmarks_toggle_runs_three_times_in_one_second(
+        self, made: MadeInOneSecond
+    ) -> None:
+        assert_that(made.stamps).is_equal_to([str(HELD_SECOND + step) for step in range(3)])
+
+    def test_should_list_the_bookmarks_in_the_order_made_when_bookmarks_toggle_runs_three_times_in_one_second(
+        self, made: MadeInOneSecond
+    ) -> None:
+        assert_that(made.listed).is_equal_to(list(BOOKMARKED_WINDOWS))
+
+
+@dataclass(frozen=True)
+class MadeBesideStampsSetByHand:
+    stamp: str
+    pwned: str
+
+
+class TestBookmarkMadeBesideStampsSetByHand:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def made(cls, server: TmuxServer, screen: Screen) -> MadeBesideStampsSetByHand:
+        for number, value in enumerate(STAMPS_SET_BY_HAND):
+            server.tmux("set-option", "-p", "-t", window_pane(server, f"set{number}"), "@tamed_bookmark", value)
+        server.set_clock(HELD_SECOND)
+        stamp = bookmark_by_key(server, screen, screen.shown_pane)
+        return MadeBesideStampsSetByHand(stamp, server.tmux("show-options", "-gqv", "@pwned"))
+
+    def test_should_give_the_present_second_when_bookmarks_toggle_finds_only_earlier_or_odd_stamps(
+        self, made: MadeBesideStampsSetByHand
+    ) -> None:
+        assert_that(made.stamp).is_equal_to(STAMP)
+
+    def test_should_run_nothing_a_stamp_holds_when_bookmarks_toggle_reads_the_stamps(
+        self, made: MadeBesideStampsSetByHand
+    ) -> None:
+        assert_that(made.pwned).is_empty()
+
+
+@dataclass(frozen=True)
 class Chosen:
     session: str
     pane_mode: str
@@ -117,6 +197,21 @@ class TestBookmarksMenuGoesToABookmarkedPane:
 
     def test_should_close_the_tree_under_the_menu_when_bookmarks_menu_goes_to_a_pane(self, chosen: Chosen) -> None:
         assert_that(chosen.pane_mode).is_equal_to(IN_NO_MODE)
+
+
+class TestBookmarksMenuWithOneStampOnPanesNumberedInOneAndTwoDigits:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def listed(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        panes = [window_pane(server, name) for name in NUMBERED_WINDOWS]
+        for pane in (panes[-1], panes[1]):
+            server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", STAMP)
+        return menu_listing(screen, 2)
+
+    def test_should_list_the_lower_pane_number_first_when_bookmarks_menu_lists_bookmarks_of_one_stamp(
+        self, listed: list[str]
+    ) -> None:
+        assert_that(listed).is_equal_to([NUMBERED_WINDOWS[1], NUMBERED_WINDOWS[-1]])
 
 
 @dataclass(frozen=True)
