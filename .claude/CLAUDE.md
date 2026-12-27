@@ -21,7 +21,7 @@ These rules are **MANDATORY** and violations will break the project:
 ### 3. POSIX SH FOR THE PLUGIN
 - `tamed.tmux`, `scripts/tamed`, `scripts/tamed-claude`, the tools `scripts/tamed-<tool>`, `bin/*` and `*.sh`, `share/lib/*.sh` among them, start with `#!/bin/sh` and use nothing beyond POSIX sh
 - They run under dash on Debian (the builder image, the development box) and under bash-as-sh on macOS. A bashism that works on the Mac fails in `./test.sh`
-- `ps`, `sed`, `awk` and `date` differ between BSD and GNU; use only the forms both accept. Debian's `awk` is mawk 1.3.4 20200120, which takes the braces of an interval expression such as `{3}` as plain characters, so a regular expression for `awk` has none
+- `ps`, `sed`, `awk` and `date` differ between BSD and GNU; use only the forms both accept. Debian's `awk` is mawk 1.3.4 20200120, which takes the braces of an interval expression such as `{3}` as plain characters, so a regular expression for `awk` has none. mawk and macOS's `awk` alike compare two values that both look like numbers, fields and `ENVIRON` entries among them, as numbers, so `01`, `1e0` and `+1` equal `1`; a value compared as text gets `""` appended, as the switcher's typed name does (`TestSwitchCreatesASessionForANumberWrittenUnlikeAnOpenOne`)
 - Every shell file passes `shellcheck -x` and is formatted exactly as `shfmt -i 4 -ln posix` wants (4-space indent, `case` labels not indented)
 
 ### 4. NO HARD-CODED INSTALL PATHS
