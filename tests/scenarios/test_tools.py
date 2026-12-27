@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +45,18 @@ TOOL_KEYS = (
     FOLLOW_CLICK,
     WORKSPACES,
 )
+CORE_NOTES = {
+    "a": "Go to the next waiting agent",
+    "S": "Choose a session from a menu with waiting agents first",
+    "s": "Choose a session from a tree showing agent states",
+    "w": "Choose a window from a tree showing agent states",
+}
+PREFIX_NOTES = {**CORE_NOTES, **{tool_key.key: tool_key.note for tool_key in TOOL_KEYS if tool_key.table == "prefix"}}
+COPY_MODE_KEYS = tuple(tool_key for tool_key in TOOL_KEYS if tool_key.table == "copy-mode-vi")
+KEY_LIST_KEY = "?"
+KEY_LIST = ("list-keys", "-N")
+VIEW_MODE = "view-mode"
+COPY_MODE_KEY_LIST = ("list-keys", "-N", "-P", "", "-T", "copy-mode-vi")
 AUTOSAVE_EVENTS = (
     "session-created",
     "session-closed",
@@ -119,6 +132,14 @@ def notes(server: TmuxServer) -> dict[str, str]:
     return {place(tool_key): note_of(server, tool_key) for tool_key in TOOL_KEYS}
 
 
+def prefixed_row(key: str, note: str) -> str:
+    return rf"(?m)^{re.escape(PREFIX)} {re.escape(key)} +{re.escape(note)}$"
+
+
+def unprefixed_row(key: str, note: str) -> str:
+    return rf"(?m)^ *{re.escape(key)} +{re.escape(note)}$"
+
+
 def run_tool(tool: str, environment: dict[str, str], *arguments: str) -> tuple[int, str, str]:
     finished = subprocess.run(
         [str(plugin.tool_path(tool)), *arguments], env=environment, check=False, capture_output=True, encoding="utf-8"
@@ -163,6 +184,13 @@ def delete_through_the_menus(server: TmuxServer, screen: Screen) -> bool:
     return workspace.exists()
 
 
+def shown_key_list(server: TmuxServer, screen: Screen) -> str:
+    pane = screen.shown_pane
+    press(screen, KEY_LIST_KEY)
+    server.wait_until(lambda: server.display("#{pane_mode}", pane) == VIEW_MODE, POPUP_TIMEOUT)
+    return server.run("capture-pane", "-p", "-M", "-S", "-", "-E", "-", "-t", pane).stdout
+
+
 @dataclass(frozen=True)
 class Loaded:
     bindings: dict[str, str]
@@ -205,6 +233,48 @@ class TestToolsLoaded:
         self, loaded: Loaded, event: str
     ) -> None:
         assert_that(hooks_at(loaded.hooks, event, 44)).contains(EDITOR_FIT)
+
+
+@dataclass(frozen=True)
+class KeyLists:
+    binding: str
+    keys: str
+    copy_mode_keys: str
+
+
+class TestKeysListedByTmux:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def lists(cls, server: TmuxServer, screen: Screen) -> KeyLists:
+        return KeyLists(
+            server.binding(KEY_LIST_KEY), shown_key_list(server, screen), server.run(*COPY_MODE_KEY_LIST).stdout
+        )
+
+    def test_should_leave_prefix_question_mark_to_the_key_list_of_tmux_when_tamed_loads(self, lists: KeyLists) -> None:
+        assert_that(lists.binding).ends_with(f" {KEY_LIST_KEY} {' '.join(KEY_LIST)}")
+
+    @pytest.mark.parametrize(("key", "note"), tuple(PREFIX_NOTES.items()), ids=tuple(PREFIX_NOTES))
+    def test_should_list_the_prefix_key_with_its_note_when_prefix_question_mark_lists_the_keys(
+        self, lists: KeyLists, key: str, note: str
+    ) -> None:
+        assert_that(lists.keys).matches(prefixed_row(key, note))
+
+    def test_should_put_the_prefix_in_front_of_the_click_when_prefix_question_mark_lists_the_keys(
+        self, lists: KeyLists
+    ) -> None:
+        assert_that(lists.keys).matches(prefixed_row(FOLLOW_CLICK.key, FOLLOW_CLICK.note))
+
+    @pytest.mark.parametrize("tool_key", COPY_MODE_KEYS, ids=key_name)
+    def test_should_leave_the_copy_mode_key_out_when_prefix_question_mark_lists_the_keys(
+        self, lists: KeyLists, tool_key: ToolKey
+    ) -> None:
+        assert_that(lists.keys).does_not_contain(tool_key.note)
+
+    @pytest.mark.parametrize("tool_key", COPY_MODE_KEYS, ids=key_name)
+    def test_should_list_the_copy_mode_key_with_its_note_when_the_copy_mode_vi_table_is_listed_with_an_empty_prefix(
+        self, lists: KeyLists, tool_key: ToolKey
+    ) -> None:
+        assert_that(lists.copy_mode_keys).matches(unprefixed_row(tool_key.key, tool_key.note))
 
 
 @pytest.mark.server_settings("set -g @tamed_notes off")
