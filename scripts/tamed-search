@@ -6,16 +6,6 @@
 
 tab=$(printf '\t')
 capitals=ABCDEFGHIJKLMNOPQRSTUVWXYZ
-picker='#{m/r:^(tree|client|buffer|options)-mode$,#{pane_mode}}'
-
-close_pickers() {
-    left=$(tmux list-clients -f "$picker" -F "#{client_name}$tab#{pane_id}" | name=$client awk -F "$tab" '
-        ($1 "") == (ENVIRON["name"] "") { print $2; exit }
-    ')
-    [ -n "$left" ] || return 0
-    set -- if -F -t "$left" "$picker" "send-keys -t $left q"
-    tmux "$@" \; "$@" \; "$@" \; "$@" 2>/dev/null
-}
 
 place() {
     index=$((line - 1))
@@ -67,7 +57,8 @@ jump() {
     line=$2
     query=$3
     text=$4
-    close_pickers
+    left=$(picker_pane "$client")
+    [ -z "$left" ] || close_pickers "$left" 2>/dev/null
     read -r hsize numbers <<EOF
 $(tmux copy-mode -t "$pane" \; send-keys -t "$pane" -X refresh-now \; display-message -p -t "$pane" '#{history_size} #{copy-mode-line-numbers}')
 EOF

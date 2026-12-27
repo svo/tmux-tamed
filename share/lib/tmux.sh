@@ -83,6 +83,27 @@ tree_closer() {
     printf "if -F -t %s '##{==:##{pane_mode},tree-mode}' 'send-keys -t %s q'\n" "$1" "$1"
 }
 
+picker_mode() {
+    printf '%s\n' '#{m/r:^(tree|client|buffer|options)-mode$,#{pane_mode}}'
+}
+
+picker_pane() {
+    tmux list-clients -f "$(picker_mode)" -F "#{client_name}$(printf '\t')#{pane_id}" | name=$1 awk -F '\t' '
+        ($1 "") == (ENVIRON["name"] "") { print $2; exit }
+    '
+}
+
+close_pickers() {
+    pickers_pane=$1
+    pickers_mode=$(picker_mode)
+    shift
+    for _ in tree client buffer options; do
+        [ "$#" -eq 0 ] || set -- "$@" \;
+        set -- "$@" if -F -t "$pickers_pane" "$pickers_mode" "send-keys -t $pickers_pane q"
+    done
+    tmux "$@"
+}
+
 tool_command() {
     printf '#{q;d:@tamed_command}/tamed-%s\n' "$1"
 }
