@@ -133,6 +133,12 @@ MISSING_AT_A_LINE = "nothing/here.txt:12"
 SEMICOLON_NAME = "semi;"
 DOTS_LINE = "wait ... then"
 ROOT_QUESTION = "rev-parse --show-toplevel"
+LISTED = "docs/todo.md"
+GREP_HIT = f"{LISTED}:2:two"
+COLONS_NAME = "x:1:y"
+LINE_RANGE = f"{LISTED}:2-3"
+BOTH_SIDES = "docs/both.md"
+TOP_ONLY = "docs/top.md"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -1794,6 +1800,258 @@ class TestFollowAFileNamedWithASemicolonAtItsEnd:
         self, semicolon: Semicolon
     ) -> None:
         assert_that(semicolon.missing).contains(f"{NOTHING_AT} gone")
+
+
+@dataclass(frozen=True)
+class GrepHit:
+    listed: str
+    work: str
+    past_the_first_number: str
+    missing: str
+    from_the_cursor: list[str]
+    selected: list[str]
+    in_brackets: list[str]
+    in_a_bracketed_folder: list[str]
+    compiler_output: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAGrepHit:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def grep_hit(cls, server: TmuxServer, screen: Screen) -> GrepHit:
+        for name in (LISTED, BRACKETED_FOLDER_FILE, COLONS_NAME):
+            written(server.work, name)
+        past = f"{COLONS_NAME}:2:z"
+        return GrepHit(
+            listed=resolved(str(server.work / LISTED)),
+            work=resolved(str(server.work)),
+            past_the_first_number=shown_after_following(server, screen, past, past),
+            missing=said_from_the_cursor(server, screen, "gone.txt:2:two", "gone", f"{NOTHING_AT} gone.txt:2:two"),
+            from_the_cursor=edited_from_the_cursor(server, screen, GREP_HIT, "two"),
+            selected=edited_by_selecting(server, screen, f"{GREP_HIT} and three"),
+            in_brackets=edited_from_the_cursor(server, screen, f"see ({GREP_HIT}). here", "docs"),
+            in_a_bracketed_folder=edited_from_the_cursor(server, screen, f"{BRACKETED_FOLDER_FILE}:2:export", "page"),
+            compiler_output=edited_from_the_cursor(server, screen, f"{LISTED}:3:7: error: here", "docs"),
+        )
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_a_grep_hit_with_text_after_the_number(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.from_the_cursor).is_equal_to(["+2", grep_hit.listed])
+
+    def test_should_open_the_file_at_the_line_when_follow_selection_is_a_whole_line_of_grep_output(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.selected).is_equal_to(["+2", grep_hit.listed])
+
+    def test_should_leave_out_the_brackets_and_the_full_stop_when_follow_cursor_is_on_a_grep_hit_inside_them(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.in_brackets).is_equal_to(["+2", grep_hit.listed])
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_a_grep_hit_in_a_folder_named_in_brackets(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.in_a_bracketed_folder).is_equal_to(["+2", f"{grep_hit.work}/{BRACKETED_FOLDER_FILE}"])
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_compiler_output_with_a_column(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.compiler_output).is_equal_to(["+3", grep_hit.listed])
+
+    def test_should_name_the_hit_as_written_when_follow_cursor_is_on_a_grep_hit_of_a_file_that_is_not_there(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.missing).contains(f"{NOTHING_AT} gone.txt:2:two")
+
+    def test_should_read_only_the_first_line_number_when_follow_selection_names_a_file_past_it(
+        self, grep_hit: GrepHit
+    ) -> None:
+        assert_that(grep_hit.past_the_first_number).contains(f"{NOTHING_AT} {COLONS_NAME}:2:z")
+
+
+@dataclass(frozen=True)
+class LineRange:
+    listed: str
+    open_ended: str
+    three_numbers: str
+    not_last: str
+    from_the_cursor: list[str]
+    selected: list[str]
+    in_brackets: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowARangeOfLines:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def line_range(cls, server: TmuxServer, screen: Screen) -> LineRange:
+        written(server.work, LISTED)
+        open_ended = f"{LISTED}:2-"
+        three_numbers = f"{LISTED}:1-2-3"
+        not_last = f"{LINE_RANGE}:7"
+        return LineRange(
+            listed=resolved(str(server.work / LISTED)),
+            open_ended=shown_after_following(server, screen, open_ended, open_ended),
+            three_numbers=shown_after_following(server, screen, three_numbers, three_numbers),
+            not_last=shown_after_following(server, screen, not_last, not_last),
+            from_the_cursor=edited_from_the_cursor(server, screen, f"see {LINE_RANGE} here", "docs"),
+            selected=edited_by_selecting(server, screen, LINE_RANGE),
+            in_brackets=edited_from_the_cursor(server, screen, f"see ({LINE_RANGE}). here", "docs"),
+        )
+
+    def test_should_open_the_file_at_the_first_line_when_follow_cursor_is_on_a_path_with_a_range_of_lines(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.from_the_cursor).is_equal_to(["+2", line_range.listed])
+
+    def test_should_open_the_file_at_the_first_line_when_follow_selection_names_a_path_with_a_range_of_lines(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.selected).is_equal_to(["+2", line_range.listed])
+
+    def test_should_leave_out_the_brackets_and_the_full_stop_when_follow_cursor_is_on_a_range_of_lines_inside_them(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.in_brackets).is_equal_to(["+2", line_range.listed])
+
+    def test_should_name_the_text_as_written_when_follow_selection_ends_in_a_number_and_a_dash(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.open_ended).contains(f"{NOTHING_AT} {LISTED}:2-")
+
+    def test_should_name_the_text_as_written_when_follow_selection_ends_in_three_numbers_between_dashes(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.three_numbers).contains(f"{NOTHING_AT} {LISTED}:1-2-3")
+
+    def test_should_name_the_text_as_written_when_follow_selection_has_a_range_of_lines_before_another_number(
+        self, line_range: LineRange
+    ) -> None:
+        assert_that(line_range.not_last).contains(f"{NOTHING_AT} {LINE_RANGE}:7")
+
+
+@dataclass(frozen=True)
+class DiffPaths:
+    listed: str
+    in_a_folder_a: str
+    b_and_a_dot: str
+    gone: str
+    other_prefix: str
+    twice: str
+    after_b: list[str]
+    after_a: list[str]
+    at_a_line: list[str]
+    selected: list[str]
+    real_folder: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAPathInAGitDiff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def diff_paths(cls, server: TmuxServer, screen: Screen) -> DiffPaths:
+        for name in (LISTED, BOTH_SIDES, f"a/{BOTH_SIDES}"):
+            written(server.work, name)
+        other_prefix = f"i/{LISTED}"
+        twice = f"a/b/{LISTED}"
+        return DiffPaths(
+            listed=resolved(str(server.work / LISTED)),
+            in_a_folder_a=resolved(str(server.work / "a" / BOTH_SIDES)),
+            b_and_a_dot=said_from_the_cursor(server, screen, "see b/. here", "b/", f"{NOTHING_AT} b/"),
+            gone=said_from_the_cursor(server, screen, "--- a/gone.txt", "a/", f"{NOTHING_AT} a/gone.txt"),
+            other_prefix=shown_after_following(server, screen, other_prefix, other_prefix),
+            twice=shown_after_following(server, screen, twice, twice),
+            after_b=edited_from_the_cursor(server, screen, f"+++ b/{LISTED}", "b/"),
+            after_a=edited_from_the_cursor(server, screen, f"--- a/{LISTED}", "a/"),
+            at_a_line=edited_from_the_cursor(server, screen, f"see b/{LISTED}:2 here", "b/"),
+            selected=edited_by_selecting(server, screen, f"a/{LISTED}"),
+            real_folder=edited_from_the_cursor(server, screen, f"--- a/{BOTH_SIDES}", "a/"),
+        )
+
+    def test_should_open_the_file_when_follow_cursor_is_on_the_new_path_of_a_git_diff(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.after_b).is_equal_to([diff_paths.listed])
+
+    def test_should_open_the_file_when_follow_cursor_is_on_the_old_path_of_a_git_diff(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.after_a).is_equal_to([diff_paths.listed])
+
+    def test_should_open_the_file_at_the_line_when_follow_cursor_is_on_a_path_of_a_git_diff_with_a_line_after_it(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.at_a_line).is_equal_to(["+2", diff_paths.listed])
+
+    def test_should_open_the_file_when_follow_selection_is_a_path_of_a_git_diff(self, diff_paths: DiffPaths) -> None:
+        assert_that(diff_paths.selected).is_equal_to([diff_paths.listed])
+
+    def test_should_open_the_file_in_the_folder_a_when_follow_cursor_is_on_a_path_that_a_real_folder_a_starts(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.real_folder).is_equal_to([diff_paths.in_a_folder_a])
+
+    def test_should_name_the_path_as_written_when_follow_cursor_is_on_the_old_path_of_a_file_that_is_gone(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.gone).contains(f"{NOTHING_AT} a/gone.txt")
+
+    def test_should_leave_out_only_a_or_b_when_follow_selection_is_a_path_behind_another_letter(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.other_prefix).contains(f"{NOTHING_AT} i/{LISTED}")
+
+    def test_should_leave_out_a_or_b_once_when_follow_selection_is_a_path_behind_both(
+        self, diff_paths: DiffPaths
+    ) -> None:
+        assert_that(diff_paths.twice).contains(f"{NOTHING_AT} a/b/{LISTED}")
+
+    def test_should_open_nothing_when_follow_cursor_is_on_b_and_a_dot(self, diff_paths: DiffPaths) -> None:
+        assert_that(diff_paths.b_and_a_dot).contains(f"{NOTHING_AT} b/")
+
+
+@dataclass(frozen=True)
+class DiffFromInside:
+    top: str
+    inside: str
+    at_the_top: list[str]
+    asked_for_the_top: int
+    nearer: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAPathInAGitDiffFromInsideItsRepository:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def from_inside(cls, server: TmuxServer, screen: Screen) -> DiffFromInside:
+        top = server.work / PROJECT
+        inside = top / "src"
+        for folder, name in ((top, TOP_ONLY), (top, BOTH_SIDES), (inside, BOTH_SIDES)):
+            written(folder, name)
+        git_run(top, "init", "-q")
+        trace = server.work / "git.trace"
+        server.tmux("set-environment", "-g", "GIT_TRACE", str(trace))
+        at_the_top = edited_from_the_cursor(server, screen, f"+++ b/{TOP_ONLY}", "b/", inside)
+        asked = roots_asked(trace)
+        nearer = edited_from_the_cursor(server, screen, f"+++ b/{BOTH_SIDES}", "b/", inside)
+        return DiffFromInside(resolved(str(top)), resolved(str(inside)), at_the_top, asked, nearer)
+
+    def test_should_open_the_file_at_the_top_when_follow_cursor_is_on_a_path_of_a_git_diff_from_a_folder_below_it(
+        self, from_inside: DiffFromInside
+    ) -> None:
+        assert_that(from_inside.at_the_top).is_equal_to([f"{from_inside.top}/{TOP_ONLY}"])
+
+    def test_should_ask_git_for_the_top_once_when_follow_cursor_is_on_a_path_of_a_git_diff_found_at_the_top(
+        self, from_inside: DiffFromInside
+    ) -> None:
+        assert_that(from_inside.asked_for_the_top).is_equal_to(1)
+
+    def test_should_open_the_file_below_the_pane_folder_when_follow_cursor_is_on_a_path_of_a_git_diff_found_in_both(
+        self, from_inside: DiffFromInside
+    ) -> None:
+        assert_that(from_inside.nearer).is_equal_to([f"{from_inside.inside}/{BOTH_SIDES}"])
 
 
 @dataclass(frozen=True)
