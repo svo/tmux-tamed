@@ -51,6 +51,13 @@ literal() {
     esac
 }
 
+label_or_default() {
+    case $1 in
+    *[!' ']*) literal "$1" ;;
+    *) printf '%s\n' Agent ;;
+    esac
+}
+
 subscribe() {
     observer=$(shell_quoted "$self" | escape_formats | escape_formats | escape_double_quotes)
     tmux set-hook -t "$1" -B "@agent-watch:%*:$condition" \
@@ -165,7 +172,7 @@ announce() {
 case $1 in
 waiting | asking)
     inspect || exit 0
-    label=$(literal "${2:-Agent}")
+    label=$(label_or_default "$2")
     if [ "$waiting" = 0 ] && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "$label"; then
         announce
     elif [ "$labelled" = 0 ] && tmux show-options -p -v -t "$TMUX_PANE" @agent_waiting \; \
@@ -200,7 +207,7 @@ answered)
     done
     ;;
 ready)
-    forget && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "$(literal "${2:-Agent}")"
+    forget && start_waiting "$(date +%s)" \; set-option -p -t "$TMUX_PANE" @agent_label "$(label_or_default "$2")"
     ;;
 working)
     tmux set-option -p -u -t "$TMUX_PANE" @agent_waiting \; \

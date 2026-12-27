@@ -285,10 +285,10 @@ Commands run as `tamed <command>`, which is `scripts/tamed`. They act on the pan
 
 | Command | Run by | Effect |
 | --- | --- | --- |
-| `waiting [label]` | the agent's hooks | Marks the pane waiting, keeping an earlier waiting time. When the pane starts waiting, it shows the message and rings the bell described above. The label, `Agent` by default, names the agent in the message |
+| `waiting [label]` | the agent's hooks | Marks the pane waiting, keeping an earlier waiting time. When the pane starts waiting, it shows the message and rings the bell described above. The label names the agent in the message; a label that is left out, empty or only spaces is `Agent` |
 | `asking <label> <depth> <pattern>` | the agent's hooks | Does what `waiting` does, then watches the pane for the request to be answered |
 | `working` | the agent's hooks | Marks the pane working, keeping an earlier start time |
-| `ready [label]` | the agent's hooks | Forgets the pane, then marks it waiting without a message or a bell |
+| `ready [label]` | the agent's hooks | Forgets the pane, then marks it waiting, with the label as `waiting` takes it, without a message or a bell |
 | `clear` | the agent's hooks | Forgets the pane |
 | `watch [session]` | `tamed.tmux` and the `session-created` hook | Subscribes the session, or every session, to the state of its panes, so that every change runs `observe`; without a session it also runs `check` two seconds later |
 | `check [session]` | `watch` and tmux's hooks when windows are linked, unlinked or swapped | Runs `observe` for every marked pane of the session, or of the server, all at once, so that a pane waiting out the quiet period after a wake holds up none of the others, and ends once every one has finished. Of the checks of one session that tmux's hooks start together, as a new window in a grouped session starts one for every window of the group, only the first looks: the hooks start each check with `TAMED_CHECK_DUE=1` and set the hidden global variable `TAMED_CHECK_DUE_<session id>`, such as `TAMED_CHECK_DUE_$3` (`show-environment -g -h`), and such a check looks only when it can unset that variable. A check started otherwise, as by hand, always looks |
@@ -319,7 +319,7 @@ Choose a pattern the agent shows only while it works and hides while it asks, an
 
 ### The Title Protocol
 
-A process that cannot run tamed's commands, such as an agent inside a container, can set its pane's title instead. A title of `tamed waiting <label>`, `tamed working` or `tamed clear` runs that command for the pane; the label is letters, digits and spaces. The old prefix works the same, as `tmux-agent-status waiting <label>`, `tmux-agent-status working` and `tmux-agent-status clear`, and stays accepted with no end date. A `waiting` or `working` title also drops the pane's `@agent_resume`, which an agent that ran on the host earlier may have left.
+A process that cannot run tamed's commands, such as an agent inside a container, can set its pane's title instead. A title of `tamed waiting <label>`, `tamed working` or `tamed clear` runs that command for the pane; the label is letters, digits and spaces, and a label of spaces alone, as in a title that ends in `waiting` and a few spaces, names the agent `Agent`. The old prefix works the same, as `tmux-agent-status waiting <label>`, `tmux-agent-status working` and `tmux-agent-status clear`, and stays accepted with no end date. A `waiting` or `working` title also drops the pane's `@agent_resume`, which an agent that ran on the host earlier may have left.
 
 Saving the title before and restoring it afterwards gives the pane its own title back:
 

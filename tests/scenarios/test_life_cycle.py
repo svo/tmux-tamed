@@ -397,6 +397,45 @@ class TestLabelsEndingInASemicolon:
         assert_that(labels.stopped_after_quiet).is_equal_to(SEMICOLON_LABEL)
 
 
+DEFAULT_LABEL = "Agent"
+SPACES_LABEL = "  "
+SPACES_TITLE_WINDOW = "spaced"
+SPACES_READY_WINDOW = "ready"
+
+
+@dataclass(frozen=True)
+class SpacesLabels:
+    signalled: str
+    message: str
+    ready: str
+
+
+def labels_of_only_spaces(server: TmuxServer, screen: Screen) -> SpacesLabels:
+    signalled = agent.new_shell_window(server, SPACES_TITLE_WINDOW)
+    plugin.signal_by_title(server, signalled, f"waiting {SPACES_LABEL}")
+    server.wait_until(lambda: server.display("#{@agent_waiting}", signalled) != "")
+    message = screen.wait_for_line(f"{plugin.MESSAGE_MARK} {SPACES_TITLE_WINDOW}")
+    ready = agent.new_shell_window(server, SPACES_READY_WINDOW)
+    plugin.run(server, "ready", SPACES_LABEL, pane=ready)
+    return SpacesLabels(server.expand("#{@agent_label}", signalled), message, server.expand("#{@agent_label}", ready))
+
+
+class TestLabelOfOnlySpaces:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def labels(cls, server: TmuxServer, screen: Screen) -> SpacesLabels:
+        return labels_of_only_spaces(server, screen)
+
+    def test_should_label_the_pane_agent_when_a_title_gives_a_label_of_only_spaces(self, labels: SpacesLabels) -> None:
+        assert_that(labels.signalled).is_equal_to(DEFAULT_LABEL)
+
+    def test_should_announce_the_agent_as_agent_when_the_label_holds_only_spaces(self, labels: SpacesLabels) -> None:
+        assert_that(labels.message).is_equal_to(f"{DEFAULT_LABEL} {plugin.MESSAGE_MARK} {SPACES_TITLE_WINDOW}")
+
+    def test_should_label_the_pane_agent_when_ready_is_given_a_label_of_only_spaces(self, labels: SpacesLabels) -> None:
+        assert_that(labels.ready).is_equal_to(DEFAULT_LABEL)
+
+
 ALONE_WINDOW = "alone"
 BESIDE_WORK_WINDOW = "beside"
 SECOND_WINDOW = "second"
