@@ -92,6 +92,10 @@ date_of() {
     fi
 }
 
+modified() {
+    stat -c %Y "$1" || stat -f %m "$1"
+}
+
 octal_folder() {
     printf '%s' "$(tmux display-message -p -t "$1" '#{pane_current_path}')" | od -An -v -to1 | tr -dc 01234567 | sed 's/.../\\0&/g'
 }
@@ -440,18 +444,26 @@ load)
     ;;
 autosave)
     switched_on @tamed_workspaces || exit 0
-    now=$(date +%s)
-    if ! tmux set-option -g -o @tamed_workspaces_saving "$now"; then
-        since=$(tmux show-options -gqv @tamed_workspaces_saving)
-        [ $((now - ${since:-$now})) -ge 60 ] || exit 0
-        tmux set-option -g @tamed_workspaces_saving "$now"
-    fi
     workspace=$(server_workspace)
+    lock=$workspace.lock
+    mkdir -p "$state" || exit 0
+    now=$(date +%s)
+    if ! mkdir "$lock"; then
+        since=$(modified "$lock")
+        case $since in
+        '' | *[!0123456789]*) exit 0 ;;
+        esac
+        if [ $((now - since)) -lt 60 ]; then
+            started=$(tmux display-message -p '#{start_time}')
+            [ "$since" -lt "${started:-0}" ] || exit 0
+        fi
+        touch -c "$lock"
+    fi
     autosaved=$workspace.tsv
     before=$workspace-before-restart.tsv
     set_aside
     sleep 5
-    tmux set-option -gu @tamed_workspaces_saving
+    rmdir "$lock"
     set_aside
     save "$autosaved"
     ;;
