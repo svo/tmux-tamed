@@ -31,6 +31,23 @@ unescape() {
     printf '%b' "$format"
 }
 
+has_scheme() {
+    link=$1 LC_ALL=C awk 'BEGIN { exit tolower(ENVIRON["link"]) !~ /^(mailto:|www\.|[a-z][a-z0-9+.-]*:\/\/)/ }'
+}
+
+markdown_target() {
+    printf '%s' "$1" | LC_ALL=C awk -v quote="'" '
+        {
+            if (!match($0, /^([^()]|\([^()]*\))*\)/))
+                match($0, /^[^)]*\)/)
+            kept = substr($0, 1, RLENGTH - 1)
+            if (match(kept, "[[:space:]]+(\"[^\"]*\"|" quote "[^" quote "]*" quote ")$") && RSTART > 1)
+                kept = substr(kept, 1, RSTART - 1)
+            printf "%s", kept
+        }
+    '
+}
+
 reach=8
 most=7000
 newline='
@@ -101,7 +118,7 @@ under_cursor() {
             at = length(text[2])
             if (past_end[2] && at == length(line))
                 at++
-            if (span("\\[\\[[^]]*\\]\\]") || span("\\[[^]]*\\]\\([^)]*\\)"))
+            if (span("\\[\\[[^]]*\\]\\]") || span("\\[[^]]*\\]\\(([^()]|\\([^()]*\\))*\\)") || span("\\[[^]]*\\]\\([^)]*\\)"))
                 exit
             if (at > length(line) || substr(line, at, 1) ~ /[[:space:]]/)
                 exit
@@ -250,6 +267,7 @@ wikilink() {
 follow() {
     target=$1
     exact=$2
+    markdown=
     [ -z "$exact" ] || target=$(printf '%s' "$target" | sed 's/\\\\/\\/g')
     target=$(printf '%s' "$target" | tr '\n' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
     [ -n "$target" ] || {
@@ -267,8 +285,8 @@ follow() {
         return 0
         ;;
     *']('*')'*)
-        target=${target#*\]\(}
-        target=${target%%\)*}
+        target=$(markdown_target "${target#*\]\(}")
+        markdown=1
         ;;
     esac
 
@@ -283,6 +301,7 @@ follow() {
     done
 
     [ -n "$target" ] || return 0
+    [ -z "$markdown" ] || has_scheme "$target" || target=$(unescape "$target")
 
     case $target in
     http://* | https://* | mailto:*)
