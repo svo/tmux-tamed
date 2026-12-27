@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import signal
 from dataclasses import dataclass
 
@@ -21,6 +22,8 @@ SEMICOLON_LABEL = "Agent;"
 SEMICOLON_PATTERN = f"{PATTERN};"
 SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 OBSERVE = "observe"
+NAMESAKE = "import time; time.sleep(3)"
+NAMESAKE_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,13 @@ class OvertakenSuspension:
     marked: dict[str, str]
     resumed: AgentState
     remaining: dict[str, str]
+
+
+@dataclass(frozen=True)
+class NamesakeSuspension:
+    back: bool
+    since: str
+    resumed: AgentState
 
 
 def has_died(pid: int) -> bool:
@@ -356,3 +366,45 @@ class TestResumedWhileItsSuspensionIsHandled:
         self, overtaken: OvertakenSuspension
     ) -> None:
         assert_that(overtaken.remaining).is_equal_to(overtaken.marked)
+
+
+def namesake_then_foreground(server: TmuxServer) -> str:
+    namesake = shlex.join([agent.PYTHON, "-c", NAMESAKE])
+    return f"PATH={shlex.quote(server.environment['PATH'])} {namesake}; fg"
+
+
+def resumed_right_after_a_namesake_exits(server: TmuxServer) -> NamesakeSuspension:
+    fake = agent.start_in_shell(server, WINDOW)
+    since = claude_code.stop(fake)
+    fake.suspend_until_parked()
+    server.tmux("send-keys", "-t", fake.pane, namesake_then_foreground(server), "Enter")
+    back = server.wait_until(lambda: "+" in processes.state_of(fake.pid), NAMESAKE_TIMEOUT)
+    plugin.run(server, "check")
+    return NamesakeSuspension(back, since, fake.state())
+
+
+class TestResumedRightAfterANamesakeExits:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def namesake(cls, server: TmuxServer) -> NamesakeSuspension:
+        return resumed_right_after_a_namesake_exits(server)
+
+    def test_should_bring_the_agent_back_to_the_front_when_fg_follows_the_exit_of_a_program_of_the_same_name(
+        self, namesake: NamesakeSuspension
+    ) -> None:
+        assert_that(namesake.back).is_true()
+
+    def test_should_restore_the_waiting_mark_at_the_next_check_when_fg_follows_the_exit_of_a_program_of_the_same_name(
+        self, namesake: NamesakeSuspension
+    ) -> None:
+        assert_that(namesake.resumed.waiting).is_equal_to(namesake.since)
+
+    def test_should_restore_the_label_at_the_next_check_when_fg_follows_the_exit_of_a_program_of_the_same_name(
+        self, namesake: NamesakeSuspension
+    ) -> None:
+        assert_that(namesake.resumed.label).is_equal_to(LABEL)
+
+    def test_should_drop_the_parked_record_at_the_next_check_when_fg_follows_the_exit_of_a_program_of_the_same_name(
+        self, namesake: NamesakeSuspension
+    ) -> None:
+        assert_that(namesake.resumed.suspended).is_empty()
