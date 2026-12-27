@@ -32,6 +32,9 @@ LINE_BREAK_FOLDER = "line\nbreak"
 TYPED_IN_LINE_BREAK_FOLDER = "broken-idea"
 OTHER_SESSION = "orchard"
 OTHER_SESSION_TEXT = "plum-tree"
+LATEST_LINE = "latest-line"
+FULL_SCREEN = f"printf 'line-%d\\n' $(seq 1 60); echo {LATEST_LINE}; printf '\\n\\n\\n'; sleep 600"
+POPUP_BORDER = "│"
 PROJECTS = "projects"
 NESTED_PROJECT = "nested-beta"
 HOME_PROJECT = "gamma"
@@ -117,6 +120,11 @@ def key_table(server: TmuxServer, screen: Screen) -> str:
     return client_value(server, screen, "#{client_key_table}")
 
 
+def last_popup_row(capture: str) -> str:
+    rows = [row.split(POPUP_BORDER)[1] for row in capture.splitlines() if POPUP_BORDER in row]
+    return rows[-1].strip() if rows else ""
+
+
 @dataclass(frozen=True)
 class SwitchedToASession:
     preview: str
@@ -145,6 +153,25 @@ class TestSwitchToAnotherSession:
         self, switched: SwitchedToASession
     ) -> None:
         assert_that(switched.session).is_equal_to(OTHER_SESSION)
+
+
+class TestSwitchPreviewOfAFullScreen:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def preview(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION, FULL_SCREEN)
+        server.wait_until(lambda: LATEST_LINE in pane_text(server, OTHER_SESSION), WAIT_TIMEOUT)
+        opened(screen)
+        screen.send(OTHER_SESSION)
+        return screen.wait_for_capture(lambda capture: ONE_MATCH in capture and LATEST_LINE in capture, WAIT_TIMEOUT)
+
+    def test_should_show_the_latest_line_of_the_screen_when_switch_preview_runs_for_a_session(
+        self, preview: str
+    ) -> None:
+        assert_that(preview).contains(LATEST_LINE)
+
+    def test_should_end_the_preview_with_the_latest_line_when_the_screen_ends_in_blank_rows(self, preview: str) -> None:
+        assert_that(last_popup_row(preview)).is_equal_to(LATEST_LINE)
 
 
 @dataclass(frozen=True)

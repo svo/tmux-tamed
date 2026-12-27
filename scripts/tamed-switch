@@ -121,7 +121,23 @@ choose)
     ;;
 preview)
     case $2 in
-    s) tmux capture-pane -ep -t "$3" ;;
+    s)
+        tmux capture-pane -ep -t "$3" | awk '
+            BEGIN { rows = ENVIRON["FZF_PREVIEW_LINES"] + 0 }
+            {
+                line[NR] = $0
+                text = $0
+                gsub(/\033\[[0-9;:]*m/, "", text)
+                if (text ~ /[^ \t]/)
+                    last = NR
+            }
+            END {
+                first = (rows > 0 && last > rows) ? last - rows + 1 : 1
+                for (row = first; row <= last; row++)
+                    print line[row]
+            }
+        '
+        ;;
     d)
         git -C "$3" log -1 --color=always --format='%C(yellow)%h%C(reset) %s %C(dim)(%cr)%C(reset)' 2>/dev/null
         ls -A "$3"
