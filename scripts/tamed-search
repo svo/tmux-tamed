@@ -143,7 +143,7 @@ choose)
     current=$(tmux display-message -p -c "$client" '#{pane_id}')
     panes=$(tmux list-panes -a -F "#{window_activity}$tab#{pane_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}" |
         awk -F "$tab" -v current="$current" '!seen[$2]++ { print ($2 == current) FS $0 }' |
-        LC_ALL=C sort -t "$tab" -k1,1n -k2,2n)
+        LC_ALL=C sort -r -t "$tab" -k1,1nr -k2,2nr)
     width=$(printf '%s\n' "$panes" | awk -F "$tab" '
         { size = length($4) - 2 * gsub(/›/, "›", $4); if (size > widest) widest = size }
         END { print (widest > 32 ? 32 : widest) }
@@ -158,9 +158,16 @@ choose)
                 while (pad-- > 0)
                     label = label " "
             }
-            NF { printf "%s\t%d\t\033[2m%s\033[0m\t%s\n", pane, NR, label, $0 }
-        ' "$file"
-    done | fzf --ansi --exact --no-sort --tac --layout reverse --tabstop 1 \
+            NF {
+                number[++kept] = NR
+                text[kept] = $0
+            }
+            END {
+                for (row = kept; row > 0; row--)
+                    printf "%s\t%d\t\033[2m%s\033[0m\t%s\n", pane, number[row], label, text[row]
+            }
+        ' "$file" || break
+    done | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
         --delimiter "$tab" --with-nth 3.. --nth 2.. --print-query \
         --prompt 'Search: ' --info inline-right \
         --header 'Enter goes to the line in copy mode, Esc closes' \

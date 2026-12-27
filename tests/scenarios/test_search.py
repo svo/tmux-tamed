@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from assertpy import assert_that
@@ -109,6 +110,14 @@ BEHIND_QUERY = "damson"
 GONE_LINE = "quince in a pane that closes"
 GONE_QUERY = "quince"
 LAST_PRINTED = "40"
+SLOW_CAPTURE = Path(__file__).resolve().parents[1] / "support" / "slow_capture"
+FURTHER_SESSION = "grove"
+CURRENT_LINES = "printf 'here line %05d\\n' $(seq 1 40); sleep 600"
+NEWEST_CURRENT = "here line 00040"
+OTHER_LINES = "printf 'there line %05d\\n' $(seq 1 40); sleep 600"
+NEWEST_OTHER = "there line 00040"
+LABEL_MARK = " › "
+POPUP_BORDER = "│"
 
 
 @dataclass(frozen=True)
@@ -122,6 +131,14 @@ class Jumped:
 class Cursor:
     line: str
     column: str
+
+
+@dataclass(frozen=True)
+class EarlyEnter:
+    top_row: str
+    cursor_line: str
+    captured: int
+    panes: int
 
 
 @dataclass(frozen=True)
@@ -189,6 +206,11 @@ def open_search(screen: Screen, query: str) -> None:
 def enter(screen: Screen) -> None:
     screen.send("Enter")
     screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+
+
+def listed_rows(capture: str) -> list[str]:
+    inside = [row.split(POPUP_BORDER)[1] for row in capture.splitlines() if POPUP_BORDER in row]
+    return [row for row in inside if LABEL_MARK in row]
 
 
 def cursor_of(server: TmuxServer, pane: str) -> Cursor:
@@ -325,6 +347,40 @@ class TestSearchListsASessionWhoseNameHoldsABackslash:
         self, listed: str
     ) -> None:
         assert_that(listed).contains(f"{LISTED_BACKSLASHED_SESSION} › ")
+
+
+@pytest.mark.server_stubs(SLOW_CAPTURE)
+class TestSearchListsTheCurrentPaneFirst:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def early(cls, server: TmuxServer, screen: Screen) -> EarlyEnter:
+        for session in (OTHER_SESSION, FURTHER_SESSION):
+            other = server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, OTHER_LINES)
+            wait_for_row(server, other, NEWEST_OTHER)
+        current = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", CURRENT_LINES)
+        wait_for_row(server, current, NEWEST_CURRENT)
+        screen.show(current)
+        screen.send(PREFIX, SEARCH_KEY)
+        shown = listed_rows(screen.wait_for_capture(lambda capture: bool(listed_rows(capture)), POPUP_TIMEOUT))
+        screen.send("Enter")
+        screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+        panes = server.tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines()
+        return EarlyEnter((shown or [""])[0], cursor_of(server, current).line, len(server.captured()), len(panes))
+
+    def test_should_show_the_newest_line_of_the_current_pane_on_top_when_search_choose_has_read_only_part_of_the_panes(
+        self, early: EarlyEnter
+    ) -> None:
+        assert_that(early.top_row).contains(NEWEST_CURRENT)
+
+    def test_should_go_to_the_newest_line_of_the_current_pane_when_enter_comes_as_soon_as_search_choose_shows_rows(
+        self, early: EarlyEnter
+    ) -> None:
+        assert_that(early.cursor_line).is_equal_to(NEWEST_CURRENT)
+
+    def test_should_read_no_further_pane_when_enter_comes_before_search_choose_has_read_every_pane(
+        self, early: EarlyEnter
+    ) -> None:
+        assert_that(early.captured).is_less_than(early.panes)
 
 
 class TestSearchGoesToTheSecondRowOfALineTooLongForThePane:
