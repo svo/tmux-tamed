@@ -48,9 +48,9 @@ The wake is the `N` that `sysctl -n kern.waketime` prints as `{ sec = N, usec = 
 
 No change; the behaviour came with the imported command (`1dfbfe6`, "Keep agents working in tmux across sleep"). What the criteria pin:
 
-- `observe quiet` waits two seconds, then loops: `inspect` reads the pane's state, its last output time and the effective quiet seconds (the `silence` format, so a changed `@tamed_quiet` acts at once); for `quiet`, `woke` reads the wake, and when the last output came before it and `woke + quiet - now` is positive, `observe` sleeps that long and looks again; otherwise it calls `start_waiting` with the last output time
+- `observe quiet` waits two seconds, then loops: `inspect` reads the pane's state, its last output time and the effective quiet seconds (the `silence` format, so a changed `@tamed_quiet` acts at once); for `quiet`, `woke` reads the wake, and when the last output came before it and `woke + quiet - now` is positive, `observe` sleeps that long and looks again; otherwise it calls `mark_quiet` with the last output time
 - Looking again re-reads both the state and the wake, so output during the wait ends the loop (`live`), and a later wake starts a new wait
-- `start_waiting` is guarded by `set-option -p -o @agent_waiting`, so of several `observe` jobs sleeping for one pane, as with grouped sessions, only one marks it
+- `mark_quiet` is guarded by `show-options -p -v @agent_working`, then `set-option -p -o @agent_waiting`, so of several `observe` jobs sleeping for one pane, as with grouped sessions, only one marks it, and a pane that stopped working during the wait, as when Ctrl-Z parked its marks, is not marked
 - It reads `TMUX_PANE`; it writes no new option
 
 ### Adapters (`scripts/tamed-claude`, `share/claude-code-hooks.jq`, or a new `scripts/tamed-<agent>` with its hook definition)

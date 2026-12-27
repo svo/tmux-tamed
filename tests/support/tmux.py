@@ -25,6 +25,7 @@ FRONT_PID_FILE_VARIABLE = "FAKE_FRONT_PID_FILE"
 FRONT_GATE_FILE_VARIABLE = "FAKE_FRONT_GATE_FILE"
 PS_GATE_FILE_VARIABLE = "FAKE_PS_GATE_FILE"
 WAKE_FILE_VARIABLE = "FAKE_WAKE_FILE"
+WAKE_GATE_FILE_VARIABLE = "FAKE_WAKE_GATE_FILE"
 CLOCK_FILE_VARIABLE = "FAKE_CLOCK_FILE"
 OPENED_FILE_VARIABLE = "FAKE_OPENED_FILE"
 EDITED_FILE_VARIABLE = "FAKE_EDITED_FILE"
@@ -181,6 +182,7 @@ class TmuxServer:
         self.front_gate_file = work / "front_gate"
         self.ps_gate_file = work / "ps_gate"
         self.wake_file = work / "wake"
+        self.wake_gate_file = work / "wake_gate"
         self.clock_file = work / "clock"
         self.opened_file = work / "opened"
         self.edited_file = work / "edited"
@@ -212,6 +214,7 @@ class TmuxServer:
         environment[FRONT_GATE_FILE_VARIABLE] = str(self.front_gate_file)
         environment[PS_GATE_FILE_VARIABLE] = str(self.ps_gate_file)
         environment[WAKE_FILE_VARIABLE] = str(self.wake_file)
+        environment[WAKE_GATE_FILE_VARIABLE] = str(self.wake_gate_file)
         environment[CLOCK_FILE_VARIABLE] = str(self.clock_file)
         environment[OPENED_FILE_VARIABLE] = str(self.opened_file)
         environment[EDITED_FILE_VARIABLE] = str(self.edited_file)
@@ -321,6 +324,14 @@ class TmuxServer:
 
     def set_wake_time(self, seconds: int | None) -> None:
         self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
+
+    def hold_wake(self) -> None:
+        os.mkfifo(self.wake_gate_file)
+
+    @contextmanager
+    def wake_held(self, timeout: float = 10.0) -> Iterator[bool]:
+        with gate_held(self.wake_gate_file, timeout) as held:
+            yield held
 
     def set_clock(self, seconds: int | None) -> None:
         self.clock_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")

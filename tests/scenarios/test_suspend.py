@@ -24,6 +24,8 @@ SEMICOLON_REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(SEMICOLON_PATTERN)}$"
 OBSERVE = "observe"
 NAMESAKE = "import time; time.sleep(3)"
 NAMESAKE_TIMEOUT = 10.0
+SHORT_QUIET_SECONDS = 3
+QUIET_CHECK_TIMEOUT = 15.0
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,18 @@ class OvertakenSuspension:
     back: bool
     since: str
     marked: dict[str, str]
+    resumed: AgentState
+    remaining: dict[str, str]
+
+
+@dataclass(frozen=True)
+class QuietSuspension:
+    held: bool
+    pid: int
+    since: str
+    command: str
+    parked: AgentState
+    parked_command: str
     resumed: AgentState
     remaining: dict[str, str]
 
@@ -366,6 +380,63 @@ class TestResumedWhileItsSuspensionIsHandled:
         self, overtaken: OvertakenSuspension
     ) -> None:
         assert_that(overtaken.remaining).is_equal_to(overtaken.marked)
+
+
+def suspended_while_the_quiet_check_marks_the_pane(server: TmuxServer) -> QuietSuspension:
+    fake = agent.start_in_shell(server, WINDOW)
+    server.hold_wake()
+    since = claude_code.prompt(fake)
+    command = fake.option("@agent_command")
+    with server.wake_held(QUIET_CHECK_TIMEOUT) as held:
+        fake.suspend()
+        fake.wait_for_option("@agent_suspended")
+    server.wait_until(lambda: plugin.pids_running(server, OBSERVE) == [], REACTION_TIMEOUT)
+    parked = fake.state()
+    parked_command = fake.option("@agent_command")
+    resumed = resume(fake, 0)
+    fake.exit()
+    server.wait_until(lambda: fake.marks() == {}, REACTION_TIMEOUT)
+    return QuietSuspension(held, fake.pid, since, command, parked, parked_command, resumed, fake.marks())
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestSuspendedWhileTheQuietCheckMarksThePane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def quiet_suspension(cls, server: TmuxServer) -> QuietSuspension:
+        return suspended_while_the_quiet_check_marks_the_pane(server)
+
+    def test_should_hold_the_quiet_check_at_its_look_for_a_wake_when_the_working_pane_goes_quiet(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.held).is_true()
+
+    def test_should_keep_the_marks_parked_when_the_agent_is_suspended_while_the_quiet_check_marks_the_pane(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.parked.suspended).is_equal_to(
+            f"{quiet_suspension.pid} working {quiet_suspension.since}"
+        )
+
+    def test_should_leave_the_pane_not_waiting_when_the_agent_is_suspended_while_the_quiet_check_marks_the_pane(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.parked.waiting).is_empty()
+
+    def test_should_keep_the_agents_command_when_the_agent_is_suspended_while_the_quiet_check_marks_the_pane(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.parked_command).is_equal_to(quiet_suspension.command)
+
+    def test_should_restore_the_working_mark_when_the_agent_suspended_while_the_quiet_check_marked_the_pane_is_resumed(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.resumed.working).is_equal_to(quiet_suspension.since)
+
+    def test_should_forget_the_pane_when_the_agent_suspended_while_the_quiet_check_marked_the_pane_exits(
+        self, quiet_suspension: QuietSuspension
+    ) -> None:
+        assert_that(quiet_suspension.remaining).is_empty()
 
 
 def namesake_then_foreground(server: TmuxServer) -> str:

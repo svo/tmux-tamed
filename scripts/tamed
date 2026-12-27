@@ -76,6 +76,15 @@ start_waiting() {
         set-option -p -F -t "$TMUX_PANE" @agent_command '#{pane_current_command}' "$@"
 }
 
+mark_quiet() {
+    tmux show-options -p -v -t "$TMUX_PANE" @agent_working \; \
+        set-option -p -o -t "$TMUX_PANE" @agent_waiting "$1" \; \
+        set-option -p -u -t "$TMUX_PANE" @agent_working \; \
+        set-option -p -u -t "$TMUX_PANE" @agent_label \; \
+        set-option -p -u -t "$TMUX_PANE" @agent_asking \; \
+        set-option -p -F -t "$TMUX_PANE" @agent_title "$title"
+}
+
 woke() {
     command -v sysctl >/dev/null &&
         sysctl -n kern.waketime | sed -n 's/^{ sec = \([0-9]\{1,\}\),.*/\1/p'
@@ -242,7 +251,7 @@ observe)
                 sleep "$left"
                 continue
             fi
-            start_waiting "$since"
+            mark_quiet "$since"
             ;;
         esac
         break
