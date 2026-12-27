@@ -137,7 +137,7 @@ set -g @tamed_trees off
 | `@tamed_search_key` | `F` | Prefix key for the pane search; empty binds no key |
 | `@tamed_switch` | `on` | `off` loads no switcher |
 | `@tamed_switch_key` | `O` | Prefix key for the switcher; empty binds no key |
-| `@tamed_project_roots` | empty | Folders, separated by `:`, whose projects the switcher lists: each folder one or two levels below a root that holds a `.git`. A root may start with `~/`. A folder under two roots, or under a root given twice, is listed once, named after its folders below the first. Empty lists no projects, only sessions |
+| `@tamed_project_roots` | empty | Folders, separated by `:`, whose projects the switcher lists: each folder one or two levels below a root that holds a `.git`. A folder whose path holds a control character, such as a tab or a line break, in its own name, in a folder above it or in the root, is left out, by the notes finder's Ctrl-T too. A root may start with `~/`. A folder under two roots, or under a root given twice, is listed once, named after its folders below the first. Empty lists no projects, only sessions |
 | `@tamed_bookmarks` | `on` | `off` loads no bookmarks |
 | `@tamed_bookmarks_toggle_key` | `B` | Prefix key that bookmarks the active pane, or removes its bookmark; empty binds no key |
 | `@tamed_bookmarks_menu_key` | `b` | Prefix key for the bookmarks menu; empty binds no key |

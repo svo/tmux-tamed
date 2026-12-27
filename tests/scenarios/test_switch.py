@@ -52,6 +52,19 @@ LAST_PROJECT = "zeta"
 LATER_ROOT = "later"
 INNER_ROOT = "nested"
 INNER_PROJECT = "beta"
+TAB_PROJECT = "tab\there"
+AFTER_THE_TAB = "here"
+LINE_BREAK_PROJECT = "split\nrow"
+BEFORE_THE_LINE_BREAK = "split"
+AFTER_THE_LINE_BREAK = "row"
+TAB_FOLDER = "org\tx"
+BELOW_THE_TAB_FOLDER = "repo"
+AFTER_THE_TAB_FOLDER = "x-repo"
+TAB_ROOT = "odd\troot"
+IN_THE_TAB_ROOT = "inside"
+AFTER_THE_TAB_ROOT = "root-inside"
+EMOJI_PROJECT = "emoji\U0001f469\u200d\U0001f4bb"
+EMOJI_ROW_START = "+ emoji"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -409,6 +422,53 @@ class TestSwitchWithOverlappingRoots:
 
     def test_should_list_a_project_once_when_tamed_project_roots_names_its_root_twice(self, shown: str) -> None:
         assert_that(shown.count(project_row(NESTED_PROJECT))).is_equal_to(1)
+
+
+class TestSwitchWithProjectFoldersHoldingControlCharacters:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        projects = server.work / PROJECTS
+        make_project(projects / TAB_PROJECT)
+        make_project(projects / LINE_BREAK_PROJECT)
+        make_project(projects / TAB_FOLDER / BELOW_THE_TAB_FOLDER)
+        make_project(projects / EMOJI_PROJECT)
+        make_project(server.work / TAB_ROOT / IN_THE_TAB_ROOT)
+        make_project(server.work / LATER_ROOT / LAST_PROJECT)
+        roots = [projects, server.work / TAB_ROOT, server.work / LATER_ROOT]
+        server.tmux("set-option", "-g", "@tamed_project_roots", ":".join(str(root) for root in roots))
+        opened(screen)
+        return screen.wait_for_text(project_row(LAST_PROJECT), WAIT_TIMEOUT)
+
+    def test_should_leave_out_a_project_whose_folder_holds_a_tab_when_tamed_project_roots_is_set(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(AFTER_THE_TAB))
+
+    def test_should_leave_out_a_project_whose_folder_holds_a_line_break_when_tamed_project_roots_is_set(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(BEFORE_THE_LINE_BREAK))
+
+    def test_should_list_no_row_for_the_part_after_a_line_break_in_a_project_folder_when_tamed_project_roots_is_set(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(AFTER_THE_LINE_BREAK))
+
+    def test_should_leave_out_a_project_below_a_folder_holding_a_tab_when_tamed_project_roots_is_set(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(AFTER_THE_TAB_FOLDER))
+
+    def test_should_leave_out_the_projects_of_a_root_holding_a_tab_when_tamed_project_roots_names_it(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(AFTER_THE_TAB_ROOT))
+
+    def test_should_list_a_project_named_with_a_joined_emoji_when_switch_choose_leaves_out_control_characters(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(EMOJI_ROW_START)
 
 
 @dataclass(frozen=True)
