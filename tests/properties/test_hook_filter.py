@@ -32,6 +32,7 @@ TIMEOUT = 5
 TABLE: tuple[tuple[str, str | None, str], ...] = (
     ("Stop", None, f"waiting '{LABEL}'"),
     ("StopFailure", None, f"waiting '{LABEL}'"),
+    ("Interrupt", None, f"waiting '{LABEL}'"),
     ("PermissionRequest", None, f"asking '{LABEL}' {DEPTH} '{PATTERN}'"),
     ("PreToolUse", "AskUserQuestion|ExitPlanMode", f"waiting '{LABEL}'"),
     ("Notification", "permission_prompt", f"asking '{LABEL}' {DEPTH} '{PATTERN}'"),
@@ -52,6 +53,7 @@ EVENTS = (
     "Notification",
     "Stop",
     "StopFailure",
+    "Interrupt",
     "SubagentStart",
     "SubagentStop",
     "PreCompact",

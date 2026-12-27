@@ -28,7 +28,8 @@ WRAPPER_FIELDS = frozenset({SESSION_FIELD, EVENT_FIELD, AGENT_FIELD, TASKS_FIELD
 STOP = "Stop"
 SUBAGENT_TYPE = REPORTING_TYPES[0]
 SUBAGENT_SUFFIX = "-subagent"
-UNCAPTURED_EVENTS = frozenset({"StopFailure"})
+INTERRUPT = "Interrupt"
+UNCAPTURED_EVENTS = frozenset({"StopFailure", INTERRUPT})
 NOTIFICATION = "Notification"
 PERMISSION_PROMPT = "permission_prompt"
 UNASKED_NOTIFICATIONS = ("idle_prompt", "elicitation_dialog", "elicitation_url_dialog")
@@ -320,6 +321,11 @@ class TestClaudeCodeHooks:
         self, contract: ClaudeCodeContract, notification_type: str
     ) -> None:
         assert_that(contract.commands_run(NOTIFICATION, notification_type)).is_equal_to([(WAITING, LABEL)])
+
+    def test_should_mark_the_pane_waiting_when_the_filter_hooks_a_turn_stopped_with_escape(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.commands_run(INTERRUPT, "")).is_equal_to([(WAITING, LABEL)])
 
     def test_should_name_claude_code_when_the_filter_defines_a_hook_that_marks_the_pane_waiting(
         self, contract: ClaudeCodeContract

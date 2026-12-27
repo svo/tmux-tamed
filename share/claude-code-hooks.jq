@@ -19,6 +19,7 @@ def ours:
   {
     Stop: [waiting],
     StopFailure: [waiting],
+    Interrupt: [waiting],
     PermissionRequest: [asking],
     PreToolUse: [{matcher: "AskUserQuestion|ExitPlanMode"} + waiting],
     Notification: [

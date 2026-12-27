@@ -89,6 +89,13 @@ class MainWhileSubagentAsks:
 
 
 @dataclass(frozen=True)
+class InterruptedRequest:
+    asked: AgentState
+    after_interrupt: AgentState
+    after_subagent_batch: str
+
+
+@dataclass(frozen=True)
 class AskedTogether:
     not_waiting_after_one_batch: list[str]
     not_working_after_both_batches: list[str]
@@ -465,6 +472,31 @@ class TestMainAgentWhileASubagentAsks:
         self, main_while_asked: MainWhileSubagentAsks
     ) -> None:
         assert_that(main_while_asked.after_subagent_batch).matches(EPOCH)
+
+
+class TestSubagentToolBatchAfterATurnInterruptedDuringARequest:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def interrupted_request(cls, server: TmuxServer) -> InterruptedRequest:
+        fake, _ = prompted_agent(server, WINDOW)
+        claude_code.ask_permission(fake)
+        plugin.wait_for_watchers(server, 1)
+        asked = fake.state()
+        claude_code.interrupt(fake)
+        fake.print_and_wait()
+        after_interrupt = fake.state()
+        claude_code.tool_batch(fake, SUBAGENT_ID)
+        return InterruptedRequest(asked, after_interrupt, fake.wait_for_option("@agent_working"))
+
+    def test_should_keep_the_waiting_time_when_the_turn_is_interrupted_during_a_permission_request(
+        self, interrupted_request: InterruptedRequest
+    ) -> None:
+        assert_that(interrupted_request.after_interrupt.waiting).is_equal_to(interrupted_request.asked.waiting)
+
+    def test_should_mark_the_pane_working_when_a_subagent_tool_batch_follows_a_turn_interrupted_during_a_request(
+        self, interrupted_request: InterruptedRequest
+    ) -> None:
+        assert_that(interrupted_request.after_subagent_batch).matches(EPOCH)
 
 
 @pytest.mark.server_stubs(SLOW_OPTION)

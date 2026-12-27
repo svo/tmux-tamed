@@ -181,7 +181,7 @@ PreToolUse | PermissionRequest)
     change_askers if -F -t "$TMUX_PANE" "#{!:$listed}" \
         "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{?#{!=:#{@tamed_claude_askers},},#{@tamed_claude_askers} $asker,$asker}'"
     ;;
-PostToolBatch | Stop | StopFailure)
+PostToolBatch | Stop | StopFailure | Interrupt)
     change_askers if -F -t "$TMUX_PANE" "#{==:#{@tamed_claude_askers},$asker}" "$forget_askers" \; \
         if -F -t "$TMUX_PANE" "$listed" \
         "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{s/^ +| +\$//:#{s/$pattern/ /:@tamed_claude_askers}}'"
