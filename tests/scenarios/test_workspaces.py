@@ -65,6 +65,9 @@ RESTORED = "Restored "
 SPARE_SESSION = "spare"
 ROOT_TABLE = "root"
 PANE_COLUMN = 8
+MOUSE_ON = "set -g mouse on"
+TREE_MODE = "tree-mode"
+CLICK_TIMEOUT = 5.0
 FOLDER_COLUMN = 10
 TABBED_FOLDER = "with\ttab"
 SPLIT_FOLDER = "a\nb"
@@ -1506,6 +1509,41 @@ class TestNumberTypedTogetherWithTheDeleteKeyOfTheWorkspacesMenu:
         self, typed: RemovalTypedAhead
     ) -> None:
         assert_that(typed.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class Clicked:
+    menu: str
+    sessions: list[str]
+    pane_mode: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES, MOUSE_ON)
+class TestClickOnARowOfTheWorkspacesMenu:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clicked(cls, server: TmuxServer, screen: Screen) -> Clicked:
+        pane = screen.shown_pane
+        write_workspace(saved_folder(server) / "fields.tsv", [Row("furrow", 0, "shell", server.work)])
+        open_menu(screen)
+        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE, WAIT_TIMEOUT)
+        screen.click("fields · ")
+        menu = screen.wait_for_text_gone(MENU_MARK, WAIT_TIMEOUT)
+        server.wait_until(lambda: "furrow" in sessions(server), CLICK_TIMEOUT)
+        return Clicked(menu, sessions(server), server.display("#{pane_mode}", pane))
+
+    def test_should_close_the_workspaces_menu_when_a_row_of_it_is_clicked(self, clicked: Clicked) -> None:
+        assert_that(clicked.menu).does_not_contain(MENU_MARK)
+
+    def test_should_restore_nothing_when_a_saved_workspace_is_clicked_in_the_workspaces_menu(
+        self, clicked: Clicked
+    ) -> None:
+        assert_that(clicked.sessions).does_not_contain("furrow")
+
+    def test_should_leave_the_session_tree_open_when_a_row_of_the_workspaces_menu_is_clicked(
+        self, clicked: Clicked
+    ) -> None:
+        assert_that(clicked.pane_mode).is_equal_to(TREE_MODE)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_workspaces_key {CHOSEN_KEY}")
