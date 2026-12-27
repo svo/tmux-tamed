@@ -15,7 +15,9 @@ notes_folder() {
 
 note_name() {
     name=$(printf '%s\n' "$2" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's|//*|/|g' -e 's|^/||' -e 's|/$||')
-    name=${name%.md}
+    case $name in
+    *.[Mm][Dd]) name=${name%???} ;;
+    esac
     case /$name/ in
     // | *//* | */.* | */[[:space:]]* | *[[:space:]]/*)
         say "$1" "Not a note name: $2"

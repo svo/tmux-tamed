@@ -37,6 +37,12 @@ FILE_LINE = "3"
 WIKILINK_NOTE = "Plans"
 QUESTION_NOTE = "What next?"
 QUESTION_DECOY = "What nextX"
+OTHER_CASE_NOTE = "Projects/Project Plan.md"
+OTHER_CASE_LINK = "project plan"
+SEVERAL_NOTES = ("Plan.md", "Deep/plan.md", "Early/Idea.md", "Late/Idea.md", "Docs/README.md")
+LINE_BREAK_NOTE_FOLDER = "Old\nDeep"
+DIAGRAM = "diagram.png"
+ATTACHED_DIAGRAM = f"Attachments/{DIAGRAM}"
 NOTHING = "Nothing to follow under the cursor"
 NO_NOTE = "No note to open"
 OUTSIDE = "../outside"
@@ -209,6 +215,30 @@ def follow_and_close(server: TmuxServer, screen: Screen, text: str) -> int:
     status = follow_selection(server, screen, text)
     server.wait_until(lambda: floating_panes(server) == [], WAIT_TIMEOUT)
     return status
+
+
+def edited_by_following(server: TmuxServer, screen: Screen, text: str) -> list[str]:
+    already = len(server.edited())
+    follow_and_close(server, screen, text)
+    edits = server.edited()[already:]
+    return edits[0][1:] if edits else []
+
+
+def opened_by_following(server: TmuxServer, screen: Screen, text: str) -> list[str]:
+    already = len(server.opened())
+    follow_and_close(server, screen, text)
+    return server.opened()[already:]
+
+
+def written(folder: Path, name: str, data: bytes = b"text\n") -> Path:
+    file = folder / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(data)
+    return file
+
+
+def files_below(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
 
 
 def editor_pane(server: TmuxServer) -> str:
@@ -711,6 +741,186 @@ class TestFollowAWikilinkToANoteNamedWithAWildcard:
         self, existing: Existing
     ) -> None:
         assert_that(existing.edit).is_equal_to([existing.note])
+
+
+@dataclass(frozen=True)
+class OtherCase:
+    edit: list[str]
+    note: str
+    files: list[str]
+
+
+class TestFollowAWikilinkInAnotherCase:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def other_case(cls, server: TmuxServer, screen: Screen) -> OtherCase:
+        notes = server.work / "notes"
+        note = written(notes, OTHER_CASE_NOTE)
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{OTHER_CASE_LINK}]] today")
+        return OtherCase(first_edit(server)[1:], str(note), files_below(notes))
+
+    def test_should_open_the_note_in_its_folder_when_follow_selection_is_on_a_wikilink_in_another_case(
+        self, other_case: OtherCase
+    ) -> None:
+        assert_that(other_case.edit).is_equal_to([other_case.note])
+
+    def test_should_make_no_second_note_when_follow_selection_is_on_a_wikilink_in_another_case(
+        self, other_case: OtherCase
+    ) -> None:
+        assert_that(other_case.files).is_equal_to([OTHER_CASE_NOTE])
+
+
+@dataclass(frozen=True)
+class SeveralMatches:
+    notes: Path
+    spelled: list[str]
+    nearest: list[str]
+    first_by_path: list[str]
+    first_by_path_in_another_case: list[str]
+    ending_in_capitals: list[str]
+    before: list[str]
+    after: list[str]
+
+
+class TestFollowAWikilinkThatSeveralNotesMatch:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def several(cls, server: TmuxServer, screen: Screen) -> SeveralMatches:
+        notes = server.work / "notes"
+        for name in SEVERAL_NOTES:
+            written(notes, name)
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        before = files_below(notes)
+        return SeveralMatches(
+            notes=notes,
+            spelled=edited_by_following(server, screen, "see [[plan]] here"),
+            nearest=edited_by_following(server, screen, "see [[PLAN]] here"),
+            first_by_path=edited_by_following(server, screen, "see [[Idea]] here"),
+            first_by_path_in_another_case=edited_by_following(server, screen, "see [[idea]] here"),
+            ending_in_capitals=edited_by_following(server, screen, "see [[README.MD]] here"),
+            before=before,
+            after=files_below(notes),
+        )
+
+    def test_should_open_the_note_spelled_as_the_link_when_follow_selection_finds_one_in_another_case_nearer_the_top(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.spelled).is_equal_to([str(several.notes / "Deep" / "plan.md")])
+
+    def test_should_open_the_note_nearest_the_top_when_follow_selection_finds_the_name_only_in_another_case(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.nearest).is_equal_to([str(several.notes / "Plan.md")])
+
+    def test_should_open_the_first_note_by_path_when_follow_selection_finds_equally_deep_notes_of_the_name(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.first_by_path).is_equal_to([str(several.notes / "Early" / "Idea.md")])
+
+    def test_should_open_the_first_note_by_path_when_follow_selection_finds_equally_deep_notes_in_another_case(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.first_by_path_in_another_case).is_equal_to([str(several.notes / "Early" / "Idea.md")])
+
+    def test_should_open_the_note_when_follow_selection_is_on_a_wikilink_ending_in_md_in_capitals(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.ending_in_capitals).is_equal_to([str(several.notes / "Docs" / "README.md")])
+
+    def test_should_make_no_note_when_follow_selection_finds_the_note_of_each_wikilink(
+        self, several: SeveralMatches
+    ) -> None:
+        assert_that(several.after).is_equal_to(several.before)
+
+
+class TestFollowAWikilinkToANoteOnlyBelowAFolderNamedWithALineBreak:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def existing(cls, server: TmuxServer, screen: Screen) -> Existing:
+        notes = server.work / "notes"
+        written(notes, f"{LINE_BREAK_NOTE_FOLDER}/{WIKILINK_NOTE}.md")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
+        return Existing(first_edit(server)[1:], str(notes / f"{WIKILINK_NOTE}.md"))
+
+    def test_should_make_the_note_at_the_top_when_follow_selection_finds_it_only_below_a_folder_named_with_a_line_break(
+        self, existing: Existing
+    ) -> None:
+        assert_that(existing.edit).is_equal_to([existing.note])
+
+
+@dataclass(frozen=True)
+class Embedded:
+    picture: str
+    opened: list[str]
+    files: list[str]
+
+
+class TestFollowAnEmbedOfAPicture:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def embedded(cls, server: TmuxServer, screen: Screen) -> Embedded:
+        notes = server.work / "notes"
+        picture = written(notes, ATTACHED_DIAGRAM, PICTURE)
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        opened = opened_by_following(server, screen, f"see ![[{DIAGRAM}]] here")
+        return Embedded(str(picture), opened, files_below(notes))
+
+    def test_should_open_the_picture_when_follow_selection_is_on_an_embed_of_it(self, embedded: Embedded) -> None:
+        assert_that(embedded.opened).is_equal_to([embedded.picture])
+
+    def test_should_make_no_note_when_follow_selection_is_on_an_embed_of_a_picture(self, embedded: Embedded) -> None:
+        assert_that(embedded.files).is_equal_to([ATTACHED_DIAGRAM])
+
+
+@dataclass(frozen=True)
+class Endings:
+    notes: Path
+    picture: str
+    opened: list[str]
+    text: list[str]
+    missing: list[str]
+    capitals: list[str]
+
+
+class TestFollowWikilinksToNamesWithAnEnding:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def endings(cls, server: TmuxServer, screen: Screen) -> Endings:
+        notes = server.work / "notes"
+        picture = written(notes, ATTACHED_DIAGRAM, PICTURE)
+        written(notes, f"{DIAGRAM}.md")
+        written(notes, "Data/data.csv", b"a,b\n1,2\n")
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        return Endings(
+            notes=notes,
+            picture=str(picture),
+            opened=opened_by_following(server, screen, f"see [[{DIAGRAM}]] here"),
+            text=edited_by_following(server, screen, "see [[DATA.CSV]] here"),
+            missing=edited_by_following(server, screen, "see [[missing.png]] here"),
+            capitals=edited_by_following(server, screen, "see [[Draft.MD]] here"),
+        )
+
+    def test_should_open_the_file_before_the_note_of_its_name_when_follow_selection_is_on_a_wikilink_to_a_picture(
+        self, endings: Endings
+    ) -> None:
+        assert_that(endings.opened).is_equal_to([endings.picture])
+
+    def test_should_open_the_text_file_in_the_editor_when_follow_selection_is_on_a_wikilink_to_it_in_another_case(
+        self, endings: Endings
+    ) -> None:
+        assert_that(endings.text).is_equal_to([str(endings.notes / "Data" / "data.csv")])
+
+    def test_should_make_a_note_of_the_name_when_follow_selection_is_on_a_wikilink_to_a_missing_file(
+        self, endings: Endings
+    ) -> None:
+        assert_that(endings.missing).is_equal_to([str(endings.notes / "missing.png.md")])
+
+    def test_should_make_the_note_with_one_ending_when_follow_selection_is_on_a_wikilink_ending_in_md_in_capitals(
+        self, endings: Endings
+    ) -> None:
+        assert_that(endings.capitals).is_equal_to([str(endings.notes / "Draft.md")])
 
 
 @dataclass(frozen=True)
