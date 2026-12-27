@@ -12,7 +12,7 @@ from assertpy import assert_that
 
 from tests.support import plugin, processes
 from tests.support.agent import FakeAgent, shows_prompt, start_in_shell, start_in_window
-from tests.support.claude_code import resume_command, resumed_by, start_session
+from tests.support.claude_code import prompt, resume_command, resumed_by, start_session
 from tests.support.screen import Screen
 from tests.support.tmux import SESSION, TmuxServer
 
@@ -77,6 +77,13 @@ LONG_NAME_SHORTENED = "the-orchard-before-the-autumn-fr…"
 SHORT_HEIGHT = "24"
 MANY_WORKSPACES = [f"w{number:02d}" for number in range(1, 26)]
 LISTED_ON_A_SHORT_CLIENT = 16
+ZOOM_COLUMN = 6
+BOOKMARK_KEY = "B"
+ZOOM_KEY = "z"
+QUIET_WINDOW = "quiet"
+FIRST_CONVERSATION = "quiet-1"
+SECOND_CONVERSATION = "quiet-2"
+CONVERSATION_NOTE = "@tamed_workspaces_resume"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -1002,6 +1009,133 @@ class TestAutosaveWhileAnotherHoldsTheLock:
 
     def test_should_take_the_lock_over_when_workspaces_autosave_finds_it_a_minute_old(self, held: Held) -> None:
         assert_that(held.saved_a_minute_later).contains("harvest", "orchard")
+
+
+def saved_row(server: TmuxServer, pane: str) -> list[str]:
+    place = server.display("#{session_name}\t#{window_index}\t#{pane_index}", pane).split("\t")
+    autosave = autosaved_by(server)
+    rows = rows_of(autosave) if autosave.exists() else []
+    return next((row for row in rows if [row[0], row[2], row[8]] == place), [])
+
+
+def saved_field(server: TmuxServer, pane: str, column: int) -> str | None:
+    row = saved_row(server, pane)
+    return row[column] if len(row) > column else None
+
+
+def modified_at(path: Path) -> int:
+    return path.stat().st_mtime_ns if path.exists() else 0
+
+
+def saved_since(server: TmuxServer, before: int, pane: str, column: int, value: str) -> bool:
+    return modified_at(autosaved_by(server)) != before and saved_field(server, pane, column) == value
+
+
+def saved_after(server: TmuxServer, pane: str, column: int, value: str) -> bool:
+    before = modified_at(autosaved_by(server))
+    return server.wait_until(lambda: saved_since(server, before, pane, column, value), AUTOSAVE_TIMEOUT)
+
+
+def saved_within_its_wait(server: TmuxServer) -> bool:
+    before = modified_at(autosaved_by(server))
+    time.sleep(WAITED_OUT)
+    return modified_at(autosaved_by(server)) != before
+
+
+@dataclass(frozen=True)
+class Marked:
+    resized: bool
+    bookmarked: bool
+    zoomed: bool
+    unbookmarked: bool
+
+
+class TestAutosaveAfterABookmarkOrAZoom:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def marked(cls, server: TmuxServer, screen: Screen) -> Marked:
+        pane = screen.shown_pane
+        below = server.tmux("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", pane)
+        server.wait_until(lambda: saved_row(server, below) != [], AUTOSAVE_TIMEOUT)
+        server.tmux("resize-pane", "-t", pane, "-D", "2")
+        resized = saved_within_its_wait(server)
+        press(screen, BOOKMARK_KEY)
+        server.wait_until(lambda: server.display("#{@tamed_bookmark}", pane) != "", WAIT_TIMEOUT)
+        bookmarked = saved_after(server, pane, BOOKMARK_COLUMN, server.display("#{@tamed_bookmark}", pane))
+        press(screen, ZOOM_KEY)
+        zoomed = saved_after(server, pane, ZOOM_COLUMN, "1")
+        press(screen, BOOKMARK_KEY)
+        unbookmarked = saved_after(server, pane, BOOKMARK_COLUMN, "")
+        return Marked(resized, bookmarked, zoomed, unbookmarked)
+
+    def test_should_start_no_autosave_when_a_pane_is_resized_without_z(self, marked: Marked) -> None:
+        assert_that(marked.resized).is_false()
+
+    def test_should_save_the_bookmark_when_tamed_bookmark_is_set_without_another_event(self, marked: Marked) -> None:
+        assert_that(marked.bookmarked).is_true()
+
+    def test_should_save_the_zoom_when_resize_pane_z_runs_without_another_event(self, marked: Marked) -> None:
+        assert_that(marked.zoomed).is_true()
+
+    def test_should_save_the_removal_when_tamed_bookmark_is_unset_without_another_event(self, marked: Marked) -> None:
+        assert_that(marked.unbookmarked).is_true()
+
+
+@dataclass(frozen=True)
+class Conversations:
+    started: bool
+    changed: bool
+    repeated: bool
+    taken_up_again: bool
+    note: str
+
+
+class TestAutosaveAfterAConversationStarts:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def conversations(cls, server: TmuxServer) -> Conversations:
+        fake = start_in_window(server, QUIET_WINDOW)
+        server.wait_until(lambda: saved_row(server, fake.pane) != [], AUTOSAVE_TIMEOUT)
+        fake.session(FIRST_CONVERSATION)
+        start_session(fake)
+        started = saved_after(server, fake.pane, RESUME_COLUMN, resume_command(FIRST_CONVERSATION))
+        fake.session(SECOND_CONVERSATION)
+        start_session(fake)
+        changed = saved_after(server, fake.pane, RESUME_COLUMN, resume_command(SECOND_CONVERSATION))
+        prompt(fake)
+        prompt(fake)
+        fake.print_and_wait()
+        repeated = saved_within_its_wait(server)
+        fake.hook("SessionEnd", "clear")
+        server.wait_until(lambda: fake.option("@agent_working") == "", WAIT_TIMEOUT)
+        start_session(fake)
+        taken_up_again = saved_after(server, fake.pane, RESUME_COLUMN, resume_command(SECOND_CONVERSATION))
+        return Conversations(started, changed, repeated, taken_up_again, fake.option(CONVERSATION_NOTE))
+
+    def test_should_save_the_conversation_when_agent_resume_is_set_without_another_event(
+        self, conversations: Conversations
+    ) -> None:
+        assert_that(conversations.started).is_true()
+
+    def test_should_save_the_new_conversation_when_agent_resume_changes_in_a_window_with_a_fixed_name(
+        self, conversations: Conversations
+    ) -> None:
+        assert_that(conversations.changed).is_true()
+
+    def test_should_start_no_autosave_when_a_working_agent_reports_the_same_conversation_again(
+        self, conversations: Conversations
+    ) -> None:
+        assert_that(conversations.repeated).is_false()
+
+    def test_should_save_the_conversation_when_agent_resume_is_set_again_in_a_pane_no_longer_marked(
+        self, conversations: Conversations
+    ) -> None:
+        assert_that(conversations.taken_up_again).is_true()
+
+    def test_should_note_the_saved_conversation_in_tamed_workspaces_resume_when_agent_resume_changes(
+        self, conversations: Conversations
+    ) -> None:
+        assert_that(conversations.note).is_equal_to(resume_command(SECOND_CONVERSATION))
 
 
 @dataclass(frozen=True)
