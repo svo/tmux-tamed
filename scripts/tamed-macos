@@ -76,21 +76,42 @@ stop_watcher() {
     [ -z "$(tmux show-options -gq "$1")" ] || tmux set-option -gu "$1"
 }
 
+end_watcher() {
+    watcher=$(tmux show-options -gqv @tamed_macos_watch)
+    case $watcher in
+    '' | *[!0123456789]*) return 0 ;;
+    esac
+    case $(ps -ww -o args= -p "$watcher") in
+    *'tamed-macos watch'*) kill "$watcher" ;;
+    esac
+}
+
+nap() {
+    sleep "$1" &
+    napping=$!
+    wait "$napping" || return
+    napping=
+}
+
 case $1 in
 load)
     if ! switched_on @tamed_macos; then
+        end_watcher
         stop_watcher @tamed_macos_watch
         exit 0
     fi
     stop_watcher @documents_access_watch
     command -v tccutil >/dev/null || exit 0
+    end_watcher
     tmux run-shell -b "$command watch"
     ;;
 watch)
+    napping=
+    trap '[ -z "$napping" ] || kill "$napping"; exit 0' TERM
     tmux set-option -g @tamed_macos_watch "$$" || exit 0
     reset=0
     looked=
-    while sleep "${2:-30}"; do
+    while nap "${2:-30}"; do
         [ "$(tmux show-options -gqv @tamed_macos_watch)" = "$$" ] || exit 0
         [ -n "$looked" ] || stop_watcher @documents_access_watch
         looked=1

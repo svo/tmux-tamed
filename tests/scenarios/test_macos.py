@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from assertpy import assert_that
 
-from tests.support import plugin
+from tests.support import plugin, processes
 from tests.support.screen import Screen
 from tests.support.tmux import MACOS_STUBS, TmuxServer
 
@@ -18,6 +18,8 @@ WAIT_TIMEOUT = 10.0
 INTERVAL = 1
 LOOKS_WITHOUT_ACTING = 3.5
 WATCHER_START = 3.0
+AT_ONCE = 3.0
+BYSTANDER = "sleep 600"
 TURNED_ON = "set -g @tamed_macos on"
 TURNED_OFF = "set -g @tamed_macos off"
 LEFT_UNSET = "set -gu @tamed_macos"
@@ -69,6 +71,26 @@ def running(pid: str) -> bool:
     except ProcessLookupError:
         return False
     return True
+
+
+def has_died(pid: int) -> bool:
+    state = processes.state_of(pid)
+    return state == "" or state.startswith("Z")
+
+
+def naps_of(pid: str) -> list[int]:
+    return processes.pids_matching("^sleep ", [int(pid)])
+
+
+def watching(server: TmuxServer) -> tuple[str, int]:
+    server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT)
+    earlier = watcher(server)
+    server.wait_until(lambda: naps_of(earlier) != [], WAIT_TIMEOUT)
+    return earlier, naps_of(earlier)[0]
+
+
+def ended_at_once(server: TmuxServer, pid: int) -> bool:
+    return server.wait_until(lambda: has_died(pid), AT_ONCE)
 
 
 def work_in_documents(server: TmuxServer) -> None:
@@ -178,6 +200,55 @@ class TestOneDocumentsWatcherPerServer:
         assert_that(replaced.later_running).is_true()
 
 
+@dataclass(frozen=True)
+class Superseded:
+    earlier_ended: bool
+    nap_ended: bool
+    later_running: bool
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestDocumentsWatcherAfterAReload:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def superseded(cls, server: TmuxServer) -> Superseded:
+        earlier, nap = watching(server)
+        plugin.load(server)
+        earlier_ended = ended_at_once(server, int(earlier))
+        nap_ended = ended_at_once(server, nap)
+        server.wait_until(lambda: watcher(server) not in ("", earlier), WAIT_TIMEOUT)
+        return Superseded(earlier_ended, nap_ended, running(watcher(server)))
+
+    def test_should_end_the_earlier_watcher_at_once_when_tamed_loads_again(self, superseded: Superseded) -> None:
+        assert_that(superseded.earlier_ended).is_true()
+
+    def test_should_end_the_earlier_watchers_sleep_at_once_when_tamed_loads_again(self, superseded: Superseded) -> None:
+        assert_that(superseded.nap_ended).is_true()
+
+    def test_should_keep_the_watcher_the_reload_starts_when_tamed_loads_again(self, superseded: Superseded) -> None:
+        assert_that(superseded.later_running).is_true()
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestDocumentsWatcherOptionNamingAnotherProcess:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def bystander_kept(cls, server: TmuxServer) -> bool:
+        server.wait_until(lambda: watcher(server) != "", WAIT_TIMEOUT)
+        bystander = server.tmux("new-window", "-d", "-P", "-F", "#{pane_pid}", BYSTANDER)
+        server.tmux("set-option", "-g", "@tamed_macos_watch", bystander)
+        plugin.load(server)
+        server.wait_until(lambda: watcher(server) not in ("", bystander), WAIT_TIMEOUT)
+        return not has_died(int(bystander))
+
+    def test_should_leave_the_process_alone_when_tamed_loads_again_and_tamed_macos_watch_names_no_watcher(
+        self, bystander_kept: bool
+    ) -> None:
+        assert_that(bystander_kept).is_true()
+
+
 @pytest.mark.server_stubs(str(MACOS_STUBS))
 @pytest.mark.server_settings(LEFT_UNSET)
 class TestMacosLoadWithTccutil:
@@ -232,27 +303,40 @@ class Stopped:
     option: str
 
 
+@dataclass(frozen=True)
+class TurnedOff:
+    ended: bool
+    nap_ended: bool
+    option: str
+
+
 @pytest.mark.server_stubs(str(MACOS_STUBS))
 @pytest.mark.server_settings(TURNED_ON)
 class TestMacosTurnedOffWhileItWatches:
     @pytest.fixture(scope="class")
     @classmethod
-    def stopped(cls, server: TmuxServer) -> Stopped:
-        earlier = start_quick_watcher(server)
+    def turned_off(cls, server: TmuxServer) -> TurnedOff:
+        earlier, nap = watching(server)
         server.tmux("set-option", "-g", "@tamed_macos", "off")
         plugin.load(server)
-        ended = server.wait_until(lambda: not running(earlier), WAIT_TIMEOUT)
-        return Stopped(ended, server.tmux("show-options", "-gq", "@tamed_macos_watch"))
+        ended = ended_at_once(server, int(earlier))
+        nap_ended = ended_at_once(server, nap)
+        return TurnedOff(ended, nap_ended, server.tmux("show-options", "-gq", "@tamed_macos_watch"))
 
-    def test_should_end_the_watcher_when_tamed_macos_is_turned_off_and_tamed_loads_again(
-        self, stopped: Stopped
+    def test_should_end_the_watcher_at_once_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, turned_off: TurnedOff
     ) -> None:
-        assert_that(stopped.ended).is_true()
+        assert_that(turned_off.ended).is_true()
+
+    def test_should_end_the_watchers_sleep_at_once_when_tamed_macos_is_turned_off_and_tamed_loads_again(
+        self, turned_off: TurnedOff
+    ) -> None:
+        assert_that(turned_off.nap_ended).is_true()
 
     def test_should_unset_tamed_macos_watch_when_tamed_macos_is_turned_off_and_tamed_loads_again(
-        self, stopped: Stopped
+        self, turned_off: TurnedOff
     ) -> None:
-        assert_that(stopped.option).is_empty()
+        assert_that(turned_off.option).is_empty()
 
 
 @pytest.mark.server_stubs(str(MACOS_STUBS))
