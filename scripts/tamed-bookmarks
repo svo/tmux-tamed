@@ -54,13 +54,31 @@ own_session() {
     '
 }
 
+fitted() {
+    case $width in
+    '' | *[!0123456789]*) room=0 ;;
+    *) room=$((width - 4)) ;;
+    esac
+    [ -z "$2" ] || [ "$room" -lt 16 ] || room=$((room - 4))
+    kept=$1
+    if [ "${#kept}" -gt "$room" ] && [ "$room" -gt 3 ]; then
+        while [ "${#kept}" -gt $((room - 3)) ]; do
+            kept=${kept%?}
+        done
+        kept=${kept%"${kept##*[! ]}"}…
+    fi
+    printf '%s' "$kept"
+}
+
 bookmarked() {
-    height=$(tmux display-message -p -c "$client" '#{client_height}')
     own=$(own_session)
+    place='#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}'
+    columns='#{w:#{q/h:session_name} › #{window_index}:#{?automatic-rename,#{q/h:pane_current_command},#{q/h:window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}}'
+    title='#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},#{pane_title},}'
     tmux list-panes -a -f '#{@tamed_bookmark}' \
-        -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{==:#{session_id},$own}$tab#{session_activity}$tab#{session_id}$tab#{session_name} › #{window_index}:#{?automatic-rename,#{pane_current_command},#{window_name}}#{?#{e|>:#{window_panes},1},.#{pane_index},}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},  #{pane_title},}" |
+        -F "#{@tamed_bookmark}$tab#{pane_id}$tab#{==:#{session_id},$own}$tab#{session_activity}$tab#{session_id}$tab$columns$tab$place$tab$title" |
         LC_ALL=C sort -t "$tab" -k1,1n -k2.2,2n -k3,3nr -k4,4nr -k5.2,5n |
-        awk -F "$tab" -v OFS="$unit" -v room="$((height - 7))" '
+        LC_ALL=C awk -F "$tab" -v OFS="$unit" -v room="$((height - 7))" -v width="$width" '
             function esc(text, out, run, size) {
                 out = ""
                 while (match(text, /#+/)) {
@@ -73,12 +91,41 @@ bookmarked() {
                 }
                 return out text
             }
+            function cost(text) {
+                return length(text) + gsub(/#/, "#", text)
+            }
+            function shorten(text, budget, ellipsis, cut, kept, following) {
+                if (cost(text) <= budget)
+                    return text
+                ellipsis = "…"
+                for (cut = budget - length(ellipsis); cut > 0; cut--) {
+                    following = substr(text, cut + 1, 1)
+                    kept = substr(text, 1, cut)
+                    if ((following < "\200" || following >= "\300") && cost(kept) <= budget - length(ellipsis)) {
+                        sub(/ +$/, "", kept)
+                        return kept == "" ? "" : kept ellipsis
+                    }
+                }
+                return ""
+            }
+            function fit(place, columns, title, lead, limit, budget, short) {
+                if (width !~ /^[0-9]+$/)
+                    return title == "" ? place : place "  " title
+                limit = width - 4 - (listed < 10 && width >= 20 ? 4 : 0)
+                budget = limit - length(lead)
+                title = shorten(title, budget - cost(place) - 2)
+                if (title != "")
+                    return place "  " title
+                short = shorten(place, budget)
+                return cost(place) <= budget || columns < limit || short == "" ? place : short
+            }
             seen[$2]++ { next }
             {
                 listed++
                 if (listed > room && hidden++)
                     next
-                row = $5 ":." $2 OFS (listed < 10 ? listed : "") OFS ($6 ~ /^-/ ? "#[default]" : "") esc($6)
+                lead = $7 ~ /^-/ ? "#[default]" : ""
+                row = $5 ":." $2 OFS (listed < 10 ? listed : "") OFS lead esc(fit($7, $6 + 0, $8, lead))
                 if (hidden)
                     held = row
                 else
@@ -126,6 +173,9 @@ menu)
     client=$2
     pane=$3
     leave=$(tree_closer "$pane")
+    read -r height width <<EOF
+$(tmux display-message -p -c "$client" '#{client_height} #{client_width}')
+EOF
     rows=$(bookmarked)
     set --
     while IFS=$unit read -r target key label; do
@@ -138,9 +188,9 @@ menu)
     done <<EOF
 $rows
 EOF
-    [ $# -gt 0 ] || set -- '-No bookmarked panes' '' ''
+    [ $# -gt 0 ] || set -- "$(fitted '-No bookmarked panes')" '' ''
     set -- "$@" '' \
-        '#{?@tamed_bookmark,Remove the bookmark from this pane,Bookmark this pane}' B \
+        "#{?@tamed_bookmark,$(fitted 'Remove the bookmark from this pane' B),$(fitted 'Bookmark this pane' B)}" B \
         "$leave ; run-shell -b \"##{q;d:@tamed_command}/tamed-bookmarks toggle #{q:client_name} #{pane_id}\"" \
         'Close' q "$leave"
     tmux display-menu -c "$client" -t "$pane" -T ' Bookmarks ' -x C -y C -- "$@"
