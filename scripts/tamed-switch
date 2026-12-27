@@ -60,7 +60,7 @@ create() {
     [ -n "$name" ] || return 0
     target=$(tmux list-sessions -F "#{session_id}$tab#{session_name}" | name=$name awk -F "$tab" '
         BEGIN {
-            typed = ENVIRON["name"]
+            typed = ENVIRON["name"] ""
             listed = typed
             gsub(/\\/, "&&", listed)
         }

@@ -44,6 +44,8 @@ SEMICOLON_FOLDER = "semi;"
 TYPED_IN_SEMICOLON_FOLDER = "colon-idea"
 BACKSLASHED_SESSION = "a\\b"
 LISTED_BACKSLASHED_SESSION = "a\\\\b"
+NUMBERED_SESSION = "1"
+NUMBER_WRITTEN_OTHERWISE = "01"
 SLASHED_PROJECT = "epsilon"
 
 
@@ -307,6 +309,39 @@ class TestSwitchToASessionWhoseNameHoldsABackslash:
         self, found: FoundByName
     ) -> None:
         assert_that(found.as_listed).is_equal_to(found.existing)
+
+
+@dataclass(frozen=True)
+class TypedBesideANumberedSession:
+    created: str
+    numbered: str
+    found: str
+
+
+class TestSwitchCreatesASessionForANumberWrittenUnlikeAnOpenOne:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedBesideANumberedSession:
+        numbered = server.tmux("new-session", "-d", "-P", "-F", "#{session_id}", "-s", NUMBERED_SESSION)
+        opened(screen)
+        screen.send(NUMBER_WRITTEN_OTHERWISE)
+        screen.wait_for_text(f"{PROMPT} {NUMBER_WRITTEN_OTHERWISE}", WAIT_TIMEOUT)
+        screen.send("M-Enter")
+        created = switched_to(server, screen, NUMBER_WRITTEN_OTHERWISE)
+        screen.wait_for_text_gone(PROMPT, WAIT_TIMEOUT)
+        return TypedBesideANumberedSession(
+            created, numbered, chosen_as_typed(server, screen, NUMBERED_SESSION, numbered)
+        )
+
+    def test_should_create_a_session_named_as_typed_when_a_session_of_the_same_number_is_open(
+        self, typed: TypedBesideANumberedSession
+    ) -> None:
+        assert_that(typed.created).is_equal_to(NUMBER_WRITTEN_OTHERWISE)
+
+    def test_should_switch_to_the_numbered_session_when_its_number_is_typed_as_it_is_named(
+        self, typed: TypedBesideANumberedSession
+    ) -> None:
+        assert_that(typed.found).is_equal_to(typed.numbered)
 
 
 class TestSwitchWithARootEndingInASlash:
