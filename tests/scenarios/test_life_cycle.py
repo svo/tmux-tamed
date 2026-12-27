@@ -9,7 +9,7 @@ from assertpy import assert_that
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WAITING_WINDOW, WINDOW, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE
-from tests.support.screen import STATUS_TIMEOUT, Screen
+from tests.support.screen import GRACE, STATUS_TIMEOUT, Screen
 from tests.support.tmux import TmuxServer
 
 SHORT_QUIET_SECONDS = 3
@@ -507,3 +507,75 @@ class TestWaitingMessageOfAnAgentWorkingAgainBeforeItShows:
         self, overtaken: OvertakenAnnouncement
     ) -> None:
         assert_that(overtaken.message).ends_with(ONE_OTHER)
+
+
+CLOSING_WINDOWS = ("closing", "after")
+CLOSED_WINDOW = "closed"
+MESSAGE_SEPARATOR = "›"
+NO_SUCH_PANE = "no such pane"
+
+
+@dataclass(frozen=True)
+class ClosedAnnouncement:
+    held: bool
+    next_signal_applied: bool
+    screen: str
+    bells: int
+
+
+def closed_before_its_message(server: TmuxServer, screen: Screen) -> ClosedAnnouncement:
+    closing, following = (agent.new_shell_window(server, name) for name in CLOSING_WINDOWS)
+    server.hold_front()
+    plugin.signal_by_title(server, closing, f"waiting {LABEL}")
+    with server.front_held() as held:
+        server.tmux("kill-pane", "-t", closing)
+        plugin.signal_by_title(server, following, "working")
+    applied = server.wait_until(lambda: server.display("#{@agent_working}", following) != "")
+    shown = screen.wait_for_text(MESSAGE_SEPARATOR, GRACE)
+    return ClosedAnnouncement(held, applied, shown, screen.settled_bells(0))
+
+
+class TestWaitingMessageOfAPaneClosedBeforeItShows:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def closed(cls, server: TmuxServer, screen: Screen) -> ClosedAnnouncement:
+        return closed_before_its_message(server, screen)
+
+    def test_should_hold_the_announcement_after_marking_the_pane_when_the_pane_is_about_to_close(
+        self, closed: ClosedAnnouncement
+    ) -> None:
+        assert_that(closed.held).is_true()
+
+    def test_should_apply_the_next_title_signal_when_the_pane_closes_before_its_message_shows(
+        self, closed: ClosedAnnouncement
+    ) -> None:
+        assert_that(closed.next_signal_applied).is_true()
+
+    def test_should_show_no_message_when_the_pane_closes_before_its_message_shows(
+        self, closed: ClosedAnnouncement
+    ) -> None:
+        assert_that(closed.screen).does_not_contain(MESSAGE_SEPARATOR)
+
+    def test_should_ring_no_bell_when_the_pane_closes_before_its_message_shows(
+        self, closed: ClosedAnnouncement
+    ) -> None:
+        assert_that(closed.bells).is_equal_to(0)
+
+
+def waiting_after_closing(server: TmuxServer) -> str:
+    closed = agent.new_shell_window(server, CLOSED_WINDOW)
+    server.tmux("kill-pane", "-t", closed)
+    plugin.run(server, "waiting", LABEL, pane=closed)
+    return server.tmux("show-messages")
+
+
+class TestWaitingForAPaneThatHasClosed:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def messages(cls, server: TmuxServer) -> str:
+        return waiting_after_closing(server)
+
+    def test_should_log_no_error_about_the_pane_when_waiting_runs_for_a_pane_that_has_closed(
+        self, messages: str
+    ) -> None:
+        assert_that(messages).does_not_contain(NO_SUCH_PANE)
