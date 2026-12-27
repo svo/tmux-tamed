@@ -306,7 +306,7 @@ EOF
     [ -n "$current" ] || exit 0
 
     rows=$(tmux list-sessions -O index \
-        -F "#{W:#{P:#{?@agent_waiting,#{@agent_waiting} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{W:#{P:#{?@agent_working,#{@agent_working} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{session_id}$tab#{?session_attached,(attached),}$tab#{session_name}" |
+        -F "#{W:#{P:#{?@agent_waiting,#{@agent_waiting} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{W:#{P:#{?@agent_working,#{@agent_working} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{session_id}$tab#{?session_attached,(attached),}$tab#{w:#{q/h:session_name}}$tab#{session_name}" |
         LC_ALL=C awk -F '\t' -v now="$(date +%s)" -v unit="$unit" -v limit="$((width - 4))" '
             function esc(text, out, run, size) {
                 out = ""
@@ -371,7 +371,7 @@ EOF
                 return length(lead) + cost(name) + (attached != "" || state != "" ? length(gap) : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? length(style) + 2 + length(state) + (title != "" ? cost(title) + 1 : 0) : 0)
             }
             function shown() {
-                return length(name) + (attached != "" || state != "" ? 2 : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? 2 + length(state) + (title != "" ? length(title) + 1 : 0) : 0)
+                return columns + (attached != "" || state != "" ? 2 : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? 2 + length(state) + (title != "" ? length(title) + 1 : 0) : 0)
             }
             function trimmed() {
                 return spent() > limit && shown() > limit - 1
@@ -414,7 +414,8 @@ EOF
                 gap = "  #[align=right]"
             }
             {
-                name = $5
+                name = $6
+                columns = $5
                 lead = name ~ /^-/ ? "#[default]" : ""
                 attached = $4
                 state = ""
