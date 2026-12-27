@@ -11,6 +11,7 @@ GRACE = 2.0
 STATUS_TIMEOUT = 10.0
 REDRAW_TIMEOUT = 3.0
 WIDTH_TIMEOUT = 5.0
+HEIGHT_TIMEOUT = 5.0
 CLICK_GAP = "0.2"
 
 
@@ -66,6 +67,14 @@ class Screen:
     def resize(self, width: str) -> None:
         self.outer.tmux("resize-window", "-t", self.pane, "-x", width)
         self.inner.wait_until(lambda: self.width == width, WIDTH_TIMEOUT)
+
+    @property
+    def height(self) -> str:
+        return self.inner.tmux("display-message", "-p", "-c", self.client, "#{client_height}")
+
+    def resize_height(self, height: str) -> None:
+        self.outer.tmux("resize-window", "-t", self.pane, "-y", height)
+        self.inner.wait_until(lambda: self.height == height, HEIGHT_TIMEOUT)
 
     def show(self, target: str) -> None:
         self.inner.tmux("switch-client", "-c", self.client, "-t", target)

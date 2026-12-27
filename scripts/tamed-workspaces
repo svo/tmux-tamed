@@ -84,13 +84,6 @@ server_workspace() {
     fi
 }
 
-selectable() {
-    case $1 in
-    -*) printf '#[default]%s\n' "$1" ;;
-    *) printf '%s\n' "$1" ;;
-    esac
-}
-
 date_of() {
     if date --version >/dev/null 2>&1; then
         date -d "@$1" "$2"
@@ -342,6 +335,56 @@ saved_names() {
     done
 }
 
+fit_to_client() {
+    read -r height width <<EOF
+$(tmux display-message -p -c "$client" -t "$1" '#{client_height} #{client_width}')
+EOF
+    LC_ALL=C awk -F "$unit" -v OFS="$unit" -v height="$height" -v width="$width" -v kept="$2" -v count="$3" '
+        function joined(name, details) {
+            return details == "" ? name : name " · " details
+        }
+        function shortened(name, limit, ellipsis, cut) {
+            if (length(name) <= limit)
+                return name
+            ellipsis = "…"
+            cut = substr(name, 1, limit - length(ellipsis))
+            sub(/ +$/, "", cut)
+            return cut == "" ? name : cut ellipsis
+        }
+        BEGIN {
+            listed = count + 0
+            if (height ~ /^[0-9]+$/) {
+                room = height - 3 - kept
+                if (room < 1)
+                    room = 1
+                if (listed > room)
+                    listed = room - 1
+            }
+        }
+        $2 != "r" && ++workspaces > listed {
+            next
+        }
+        {
+            lead = $1 ~ /^-/ ? "#[default]" : ""
+            text = joined($1, $3)
+            if (width ~ /^[0-9]+$/) {
+                limit = width - 4 - length(lead) - ($2 != "" && width >= 20 ? 4 : 0)
+                saved = $3
+                sub(/^[^,]*, /, "", saved)
+                if (length(text) > limit)
+                    text = joined($1, saved)
+                if (length(text) > limit)
+                    text = shortened($1, limit)
+            }
+            print $1, $2, lead text
+        }
+        END {
+            if (listed < count)
+                print "", "", "-and " (count - listed) " more"
+        }
+    '
+}
+
 run_action() {
     printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s"\n' "$1" "$2"
 }
@@ -411,9 +454,11 @@ menu)
     pane=$3
     leave=$(tree_closer "$pane")
     before=$(server_workspace)-before-restart.tsv
-    set --
+    entries=
+    kept=4
     if [ -f "$before" ]; then
-        set -- "$@" "Restore from before tmux restarted · $(describe "$before")" r "$leave ; $(run_action restore)" ''
+        entries="Restore from before tmux restarted${unit}r$unit$(describe "$before")$nl"
+        kept=6
     fi
     count=0
     names=$(saved_names)
@@ -421,9 +466,23 @@ menu)
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$(selectable "$name · $(describe "$saved/$name.tsv")")" "$key" "$leave ; $(run_action open " '$name'")"
+        entries="$entries$name$unit$key$unit$(describe "$saved/$name.tsv")$nl"
     done <<EOF
 $names
+EOF
+    rows=$(printf '%s' "$entries" | fit_to_client "$pane" "$kept" "$count")
+    set --
+    while IFS=$unit read -r name key text; do
+        [ -n "$text" ] || continue
+        if [ "$key" = r ]; then
+            set -- "$@" "$text" r "$leave ; $(run_action restore)" ''
+        elif [ -n "$name" ]; then
+            set -- "$@" "$text" "$key" "$leave ; $(run_action open " '$name'")"
+        else
+            set -- "$@" "$text" '' ''
+        fi
+    done <<EOF
+$rows
 EOF
     [ "$count" -gt 0 ] || set -- "$@" '-No saved workspaces' '' ''
     set -- "$@" '' 'Save as…' s "$leave ; $(run_action prompt)"
@@ -457,18 +516,30 @@ restore)
 choose-removal)
     pane=$3
     leave=$(tree_closer "$pane")
-    set --
+    entries=
     count=0
     names=$(saved_names)
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         count=$((count + 1))
         [ "$count" -le 9 ] && key=$count || key=
-        set -- "$@" "$(selectable "$name")" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+        entries="$entries$name$unit$key$unit$nl"
     done <<EOF
 $names
 EOF
     [ "$count" -gt 0 ] || exit 0
+    rows=$(printf '%s' "$entries" | fit_to_client "$pane" 2 "$count")
+    set --
+    while IFS=$unit read -r name key text; do
+        [ -n "$text" ] || continue
+        if [ -n "$name" ]; then
+            set -- "$@" "$text" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+        else
+            set -- "$@" "$text" '' ''
+        fi
+    done <<EOF
+$rows
+EOF
     set -- "$@" '' 'Close' q "$leave"
     tmux display-menu -c "$client" -t "$pane" -T ' Delete a workspace ' -x C -y C -- "$@"
     ;;

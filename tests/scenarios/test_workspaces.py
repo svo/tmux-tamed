@@ -55,6 +55,13 @@ TABBED_FOLDER = "with\ttab"
 SPLIT_FOLDER = "a\nb"
 FORGED_SESSION = "ghost"
 FORGED_ID = "forged-0d9e"
+NARROW_WIDTH = "43"
+INNER_DASHED = "a-b"
+LONG_NAME = "the-orchard-before-the-autumn-frost-came"
+LONG_NAME_SHORTENED = "the-orchard-before-the-autumn-fr…"
+SHORT_HEIGHT = "24"
+MANY_WORKSPACES = [f"w{number:02d}" for number in range(1, 26)]
+LISTED_ON_A_SHORT_CLIENT = 16
 
 
 def press(screen: Screen, key: str) -> None:
@@ -1126,3 +1133,101 @@ class TestAWorkspaceWhoseNameStartsWithADash:
         self, dashed: Dashed
     ) -> None:
         assert_that(dashed.exists).is_false()
+
+
+@dataclass(frozen=True)
+class NarrowMenu:
+    menu: str
+    sessions: list[str]
+    removal_menu: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestWorkspacesMenuOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def narrow(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        write_workspace(kept_from_before_restart_by(server), [Row("cellar", 0, "shell", server.work)])
+        for name, session in ((INNER_DASHED, "furrow"), ("evening", "dusk"), ("morning", "dawn"), (LONG_NAME, "barn")):
+            write_workspace(saved_folder(server) / f"{name}.tsv", [Row(session, 0, "shell", server.work)])
+        screen.resize(NARROW_WIDTH)
+        menu = open_menu(screen)
+        screen.send("1")
+        server.wait_until(lambda: "furrow" in sessions(server), WAIT_TIMEOUT)
+        restored = sessions(server)
+        open_menu(screen)
+        screen.send("d")
+        return NarrowMenu(menu, restored, screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT))
+
+    def test_should_keep_the_start_of_the_name_when_workspaces_menu_lists_a_workspace_on_a_narrow_client(
+        self, narrow: NarrowMenu
+    ) -> None:
+        assert_that(narrow.menu).contains(
+            f"evening · saved {saved_when(SAVED_AT)}", f"morning · saved {saved_when(SAVED_AT)}"
+        )
+
+    def test_should_keep_the_start_of_the_offer_when_workspaces_menu_offers_a_restore_on_a_narrow_client(
+        self, narrow: NarrowMenu
+    ) -> None:
+        assert_that(narrow.menu).contains("Restore from before tmux restarted")
+
+    def test_should_shorten_the_end_of_a_long_name_when_workspaces_menu_lists_it_on_a_narrow_client(
+        self, narrow: NarrowMenu
+    ) -> None:
+        assert_that(narrow.menu).contains(LONG_NAME_SHORTENED)
+
+    def test_should_restore_the_workspace_when_workspaces_menu_row_of_a_name_with_an_inner_dash_is_chosen_on_a_narrow_client(
+        self, narrow: NarrowMenu
+    ) -> None:
+        assert_that(narrow.sessions).contains("furrow")
+
+    def test_should_shorten_the_end_of_a_long_name_when_workspaces_choose_removal_lists_it_on_a_narrow_client(
+        self, narrow: NarrowMenu
+    ) -> None:
+        assert_that(narrow.removal_menu).contains(LONG_NAME_SHORTENED)
+
+
+def listed_in(menu: str) -> list[str]:
+    return [name for name in MANY_WORKSPACES if f"{name} · " in menu]
+
+
+@dataclass(frozen=True)
+class ShortMenu:
+    menu: str
+    removal_menu: str
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestWorkspacesMenuOnAShortClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def short(cls, server: TmuxServer, screen: Screen) -> ShortMenu:
+        for name in MANY_WORKSPACES:
+            write_workspace(saved_folder(server) / f"{name}.tsv", [Row(f"s{name}", 0, "shell", server.work)])
+        screen.resize_height(SHORT_HEIGHT)
+        menu = open_menu(screen)
+        screen.send("d")
+        return ShortMenu(menu, screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT))
+
+    def test_should_show_close_when_workspaces_menu_lists_more_workspaces_than_the_client_has_lines(
+        self, short: ShortMenu
+    ) -> None:
+        assert_that(short.menu).contains("Close")
+
+    def test_should_say_how_many_more_when_workspaces_menu_leaves_workspaces_out(self, short: ShortMenu) -> None:
+        assert_that(short.menu).contains("and 9 more")
+
+    def test_should_list_the_first_workspaces_when_workspaces_menu_leaves_workspaces_out(
+        self, short: ShortMenu
+    ) -> None:
+        assert_that(listed_in(short.menu)).is_equal_to(MANY_WORKSPACES[:LISTED_ON_A_SHORT_CLIENT])
+
+    def test_should_show_close_when_workspaces_choose_removal_lists_more_workspaces_than_the_client_has_lines(
+        self, short: ShortMenu
+    ) -> None:
+        assert_that(short.removal_menu).contains("Close")
+
+    def test_should_say_how_many_more_when_workspaces_choose_removal_leaves_workspaces_out(
+        self, short: ShortMenu
+    ) -> None:
+        assert_that(short.removal_menu).contains("and 7 more")
