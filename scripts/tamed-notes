@@ -111,6 +111,7 @@ load)
 daily)
     exec >/dev/null 2>&1
     starts "$@"
+    editor_ready "$client" || exit 0
     today || {
         say "$client" "Could not create $(shortened "$note")"
         exit 0
@@ -164,9 +165,9 @@ find)
     trap 'rm -f "$chosen"' EXIT
     tmux display-popup -c "$client" -E -w 90% -h 85% -T ' Notes ' -- "$0" choose "$chosen"
     choice=$(cat "$chosen")
+    [ -n "$choice" ] && editor_ready "$client" || exit 0
     line=
     case $choice in
-    '') exit 0 ;;
     *"$tab"*)
         name=${choice%%"$tab"*}
         if [ -z "$name" ]; then

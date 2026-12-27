@@ -65,6 +65,7 @@ under_cursor() {
 }
 
 edit() {
+    editor_ready "$client" || return 0
     edit_in_popup "$client" "$1" "${2:++$2}" "$(shortened "$1")" "${1%/*}"
     recorded "$notes" "$1"
 }
@@ -86,6 +87,7 @@ wikilink() {
         found=$notes/$found
     else
         name=$(note_name "$client" "$name") || return 0
+        editor_ready "$client" || return 0
         found=$notes/$name.md
         prepare_notes "$notes" && mkdir -p "${found%/*}" && : >>"$found" || return 1
     fi

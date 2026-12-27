@@ -47,6 +47,7 @@ NEWER_TIME = 2_000_000_000
 NEWEST_NOTE = "zulu"
 OLDEST_NOTE = "alpha"
 MISSING_EDITOR = "no-such-editor"
+NO_EDITOR = f"{MISSING_EDITOR} is not installed"
 STYLED_NOTES = "#[x]notes"
 SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
@@ -225,18 +226,34 @@ class TestDailyNoteOpenedAgainUnchanged:
         assert_that(reopened.edits).is_equal_to([["+", *reopened.created]] * 2)
 
 
+@dataclass(frozen=True)
+class Uneditable:
+    shown: str
+    notes: list[Path]
+    folder: bool
+
+
 @pytest.mark.server_environment(VISUAL=MISSING_EDITOR)
 @pytest.mark.server_settings(LONG_MESSAGES)
 class TestDailyNoteWithoutTheEditor:
     @pytest.fixture(scope="class")
     @classmethod
-    def shown(cls, server: TmuxServer, screen: Screen) -> str:
-        use_notes(server, server.work / "notes")
+    def uneditable(cls, server: TmuxServer, screen: Screen) -> Uneditable:
+        notes = use_notes(server, server.work / "notes")
         press(screen, DAILY_KEY)
-        return screen.wait_for_text(f"{MISSING_EDITOR} is not installed", WAIT_TIMEOUT)
+        shown = screen.wait_for_text(NO_EDITOR, WAIT_TIMEOUT)
+        return Uneditable(shown, daily_notes(notes), notes.exists())
 
-    def test_should_say_that_the_editor_is_missing_when_notes_daily_cannot_find_it(self, shown: str) -> None:
-        assert_that(shown).contains(f"{MISSING_EDITOR} is not installed")
+    def test_should_say_that_the_editor_is_missing_when_notes_daily_cannot_find_it(
+        self, uneditable: Uneditable
+    ) -> None:
+        assert_that(uneditable.shown).contains(NO_EDITOR)
+
+    def test_should_make_no_daily_note_when_notes_daily_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+        assert_that(uneditable.notes).is_empty()
+
+    def test_should_make_no_notes_folder_when_notes_daily_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+        assert_that(uneditable.folder).is_false()
 
 
 @dataclass(frozen=True)
@@ -512,6 +529,30 @@ class TestFindAcrossProjects:
 
     def test_should_leave_out_a_folder_when_notes_list_reads_tamed_project_skip(self, projects: Projects) -> None:
         assert_that(projects.skipped).contains(NO_MATCH)
+
+
+@pytest.mark.server_environment(VISUAL=MISSING_EDITOR)
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestFindWithoutTheEditor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def uneditable(cls, server: TmuxServer, screen: Screen) -> Uneditable:
+        notes = use_notes(server, server.work / "notes")
+        open_finder(screen)
+        screen.send(TYPED_NOTE)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("Enter")
+        shown = screen.wait_for_text(NO_EDITOR, WAIT_TIMEOUT)
+        return Uneditable(shown, sorted(notes.glob("*.md")), notes.exists())
+
+    def test_should_say_that_the_editor_is_missing_when_notes_find_cannot_find_it(self, uneditable: Uneditable) -> None:
+        assert_that(uneditable.shown).contains(NO_EDITOR)
+
+    def test_should_make_no_note_when_notes_find_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+        assert_that(uneditable.notes).is_empty()
+
+    def test_should_make_no_notes_folder_when_notes_find_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+        assert_that(uneditable.folder).is_false()
 
 
 @pytest.mark.server_without("rg")
