@@ -101,11 +101,12 @@ load)
     command=$(tool_command notes)
     status=0
     bind_tool_key prefix "$(setting @tamed_notes_daily_key N)" "Open today's daily note" notes tmux-notes \
-        run-shell -b "$command daily #{q:client_name}" || status=1
+        run-shell "$command daily #{q:client_name}" || status=1
     bind_tool_key prefix "$(setting @tamed_notes_find_key J)" 'Find a note by name or text, or create one' notes tmux-notes \
         run-shell -b "$command find #{q:client_name}" || status=1
     bind_tool_key copy-mode-vi "$(setting @tamed_notes_clip_key C)" "Clip the selection or line to today's daily note" notes tmux-notes \
         if -F '#{!:#{selection_present}}' 'send -X select-line' '\;' send -X pipe-and-cancel "$command clip #{q:client_name} #{pane_id}" || status=1
+    fit_editors || status=1
     exit "$status"
     ;;
 daily)
@@ -116,8 +117,7 @@ daily)
         say "$client" "Could not create $(shortened "$note")"
         exit 0
     }
-    edit_in_popup "$client" "$note" + "$title" "$notes"
-    recorded "$notes" "$note"
+    edit_in_pane "$client" '' "$notes" "$note" + "$title" "$notes"
     ;;
 clip)
     exec >/dev/null 2>&1
@@ -195,7 +195,15 @@ find)
     "$notes"/*) start=$notes ;;
     *) start=${file%/*} ;;
     esac
-    edit_in_popup "$client" "$file" "${line:++$line}" "$heading" "$start"
+    edit_in_pane "$client" '' "$notes" "$file" "${line:++$line}" "$heading" "$start"
+    ;;
+edit)
+    notes=$2
+    file=$3
+    shift 3
+    "$@"
+    exec >/dev/null 2>&1
+    tmux set-option -pu -t "$TMUX_PANE" @tamed_editor_file
     recorded "$notes" "$file"
     ;;
 choose)

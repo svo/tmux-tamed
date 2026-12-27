@@ -12,7 +12,12 @@ from tests.support import plugin
 from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
+PREFIX = "C-b"
+DAILY_KEY = "N"
+COPY_MODE_KEY = "["
+IN_MODE = "#{pane_in_mode}"
 FOLLOW_KEY = "O"
+FLOATING = "1"
 CHOSEN_FOLLOW_KEY = "Z"
 CLICK_KEY = "MouseUp1Pane"
 WAIT_TIMEOUT = 10.0
@@ -36,6 +41,7 @@ NO_OPENER = "xdg-open is not installed"
 NO_EDITOR = "vi is not installed"
 LOOSE_NOTE = "Loose.md"
 STYLED_FOLDER = "#[x]src"
+LINKED_FOLDER = "linked"
 GIT = shutil.which("git") or "git"
 MOUSE = "set -g mouse on"
 REMAIN = "set -g remain-on-exit on"
@@ -135,6 +141,28 @@ def click_a_link_to_a_file(server: TmuxServer, screen: Screen, name: str) -> Edi
     show_hyperlink(server, screen.shown_pane, folder, name)
     screen.click(LINKED)
     return Edited([resolved(path) for path in first_edit(server)[1:]], resolved(str(file)))
+
+
+def floating_panes(server: TmuxServer) -> list[str]:
+    return server.tmux("list-panes", "-a", "-f", "#{pane_floating_flag}", "-F", "#{pane_id}").split()
+
+
+def follow_and_close(server: TmuxServer, screen: Screen, text: str) -> int:
+    status = follow_selection(server, screen, text)
+    server.wait_until(lambda: floating_panes(server) == [], WAIT_TIMEOUT)
+    return status
+
+
+def editor_pane(server: TmuxServer) -> str:
+    server.wait_until(lambda: server.editor_panes() != [], WAIT_TIMEOUT)
+    panes = server.editor_panes()
+    return panes[0] if panes else ""
+
+
+def pane_value(server: TmuxServer, pane: str, fmt: str) -> str:
+    if not pane:
+        return ""
+    return server.run("display-message", "-p", "-t", pane, fmt, check=False).stdout.removesuffix("\n")
 
 
 def follow_the_link_under_the_cursor(server: TmuxServer, screen: Screen) -> None:
@@ -254,6 +282,66 @@ class TestFollowAWikilink:
 
 
 @dataclass(frozen=True)
+class InANote:
+    note: str
+    first: str
+    second: str
+    edit: list[str]
+    floating: str
+    shown: str
+    panes: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAWikilinkInAnOpenNote:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def in_a_note(cls, server: TmuxServer, screen: Screen) -> InANote:
+        notes = server.work / "notes"
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        server.hold_editor()
+        screen.send(PREFIX, DAILY_KEY)
+        first = editor_pane(server)
+        screen.send(f"see [[{WIKILINK_NOTE}]] next")
+        server.wait_until(lambda: WIKILINK_NOTE in server.tmux("capture-pane", "-p", "-t", first), WAIT_TIMEOUT)
+        screen.send(PREFIX, COPY_MODE_KEY)
+        server.wait_until(lambda: pane_value(server, first, IN_MODE) == "1", WAIT_TIMEOUT)
+        put_cursor_on(server, first, WIKILINK_NOTE)
+        screen.send(FOLLOW_KEY)
+        server.wait_until(lambda: len(server.editor_panes()) > 1, WAIT_TIMEOUT)
+        second = server.editor_panes()[-1]
+        return InANote(
+            str(notes / f"{WIKILINK_NOTE}.md"),
+            first,
+            second,
+            server.edited()[-1][1:],
+            pane_value(server, second, "#{pane_floating_flag}"),
+            screen.shown_pane,
+            server.tmux("list-panes", "-a", "-F", "#{pane_id}").split(),
+        )
+
+    def test_should_open_the_linked_note_when_follow_cursor_is_on_a_wikilink_in_an_open_note(
+        self, in_a_note: InANote
+    ) -> None:
+        assert_that(in_a_note.edit).is_equal_to([in_a_note.note])
+
+    def test_should_float_the_linked_note_over_the_open_note_when_follow_cursor_opens_it(
+        self, in_a_note: InANote
+    ) -> None:
+        assert_that(in_a_note.floating).is_equal_to(FLOATING)
+
+    def test_should_give_the_linked_note_the_keys_when_follow_cursor_opens_it_from_an_open_note(
+        self, in_a_note: InANote
+    ) -> None:
+        assert_that(in_a_note.shown).is_equal_to(in_a_note.second)
+
+    def test_should_keep_the_open_note_open_when_follow_cursor_opens_the_note_it_links_to(
+        self, in_a_note: InANote
+    ) -> None:
+        assert_that(in_a_note.panes).contains(in_a_note.first)
+
+
+@dataclass(frozen=True)
 class Unchanged:
     messages: str
     status: int
@@ -268,9 +356,9 @@ class TestFollowANoteLeftUnchanged:
         notes = server.work / "notes"
         note = str(notes / f"{WIKILINK_NOTE}.md")
         server.tmux("set-option", "-g", NOTES_DIR, str(notes))
-        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] here")
-        follow_selection(server, screen, f"see [[{WIKILINK_NOTE}]] again")
-        status = follow_selection(server, screen, note)
+        follow_and_close(server, screen, f"see [[{WIKILINK_NOTE}]] here")
+        follow_and_close(server, screen, f"see [[{WIKILINK_NOTE}]] again")
+        status = follow_and_close(server, screen, note)
         return Unchanged(server.tmux("show-messages"), status, [edit[1:] for edit in server.edited()], note)
 
     def test_should_say_nothing_when_follow_selection_opens_the_note_of_a_wikilink_again(
@@ -338,6 +426,41 @@ class TestFollowAPathToANoteWithoutTheEditor:
         self, commits: list[str]
     ) -> None:
         assert_that(commits).is_empty()
+
+
+@dataclass(frozen=True)
+class OpenAlready:
+    editor: str
+    shown: str
+    editors: int
+
+
+class TestFollowAFileOpenAlready:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def open_already(cls, server: TmuxServer, screen: Screen) -> OpenAlready:
+        folder = server.work / "project"
+        target = folder / "docs" / "todo.md"
+        target.parent.mkdir(parents=True)
+        target.write_text("one\n", encoding="utf-8")
+        (server.work / LINKED_FOLDER).symlink_to(folder)
+        pressed_in = screen.shown_pane
+        server.hold_editor()
+        follow_selection(server, screen, str(target))
+        editor = editor_pane(server)
+        server.tmux("select-pane", "-t", pressed_in)
+        follow_selection(server, screen, str(server.work / LINKED_FOLDER / "docs" / "todo.md"))
+        return OpenAlready(editor, screen.shown_pane, len(server.edited()))
+
+    def test_should_go_to_the_editor_when_follow_selection_names_a_file_open_already_through_a_linked_folder(
+        self, open_already: OpenAlready
+    ) -> None:
+        assert_that(open_already.shown).is_equal_to(open_already.editor)
+
+    def test_should_start_no_second_editor_when_follow_selection_names_a_file_open_already(
+        self, open_already: OpenAlready
+    ) -> None:
+        assert_that(open_already.editors).is_equal_to(1)
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,7 @@ import shlex
 import shutil
 import stat
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -12,12 +12,14 @@ from assertpy import assert_that
 
 from tests.support import plugin
 from tests.support.screen import Screen
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import WIDTH, TmuxServer
 
 PREFIX = "C-b"
 DAILY_KEY = "N"
 FIND_KEY = "J"
 CLIP_KEY = "C"
+COPY_MODE_KEY = "["
+IN_MODE = "#{pane_in_mode}"
 CHOSEN_DAILY_KEY = "Y"
 CHOSEN_FIND_KEY = "U"
 WAIT_TIMEOUT = 10.0
@@ -51,6 +53,17 @@ NO_EDITOR = f"{MISSING_EDITOR} is not installed"
 STYLED_NOTES = "#[x]notes"
 SLOW_RIPGREP = Path(__file__).resolve().parents[1] / "support" / "slow"
 GIT = shutil.which("git") or "git"
+REMAIN_ON_EXIT = "set -g remain-on-exit on"
+TYPED_IN_THE_NOTE = "typed-in-the-note"
+TYPED_AHEAD = "typed-ahead"
+NARROW = "100"
+ONE_COLUMN = "1"
+SIZE_ERROR = "too big or too small"
+FLOATING = "1"
+CENTRED = ("-1", "0", "1")
+ACROSS = "#{e|-:#{pane_left},#{e|-:#{e|-:#{window_width},#{pane_left}},#{pane_width}}}"
+DOWN = "#{e|-:#{pane_top},#{e|-:#{e|-:#{window_height},#{pane_top}},#{pane_height}}}"
+GEOMETRY = "#{window_width} #{pane_floating_flag} #{pane_left} #{pane_top} #{pane_width} #{pane_height}"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -101,6 +114,35 @@ def wait_for_commit(server: TmuxServer, folder: Path) -> list[str]:
 def open_finder(screen: Screen) -> None:
     press(screen, FIND_KEY)
     screen.wait_for_text(NOTES_PROMPT, WAIT_TIMEOUT)
+
+
+def editor_pane(server: TmuxServer) -> str:
+    server.wait_until(lambda: server.editor_panes() != [], WAIT_TIMEOUT)
+    panes = server.editor_panes()
+    return panes[0] if panes else ""
+
+
+def pane_value(server: TmuxServer, pane: str, fmt: str) -> str:
+    if not pane:
+        return ""
+    return server.run("display-message", "-p", "-t", pane, fmt, check=False).stdout.removesuffix("\n")
+
+
+def all_panes(server: TmuxServer) -> list[str]:
+    return server.tmux("list-panes", "-a", "-F", "#{pane_id}").split()
+
+
+def floating_panes(server: TmuxServer) -> list[str]:
+    return server.tmux("list-panes", "-a", "-f", "#{pane_floating_flag}", "-F", "#{pane_id}").split()
+
+
+def wait_for_editors_to_close(server: TmuxServer) -> None:
+    server.wait_until(lambda: floating_panes(server) == [], WAIT_TIMEOUT)
+
+
+def type_into_the_editor(server: TmuxServer, screen: Screen, line: str) -> None:
+    screen.send(line, "Enter")
+    server.wait_until(lambda: line in server.typed(), WAIT_TIMEOUT)
 
 
 @dataclass(frozen=True)
@@ -155,6 +197,293 @@ class TestDailyNoteInANewFolder:
 
     def test_should_commit_the_new_note_when_notes_daily_has_created_it(self, daily: Daily) -> None:
         assert_that(daily.commits).is_equal_to([f"Add Daily/{daily.name}"])
+
+
+@dataclass(frozen=True)
+class InAPane:
+    pressed_in: str
+    editor: str
+    new_panes: list[str]
+    floating: str
+    shown: str
+    across: str
+    down: str
+    held: str
+    titled: str
+    border: str
+    note: str
+    commits_while_open: list[str]
+    commits: list[str]
+    panes_after: list[str]
+    shown_after: str
+
+
+@pytest.mark.server_settings(REMAIN_ON_EXIT)
+class TestDailyNoteInAPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def in_a_pane(cls, server: TmuxServer, screen: Screen) -> InAPane:
+        notes = use_notes(server, server.work / "notes")
+        pressed_in = screen.shown_pane
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        note = daily_notes(notes)[0]
+        border = screen.wait_for_text(f" {note.stem} ", WAIT_TIMEOUT)
+        new_panes = [pane for pane in all_panes(server) if pane != pressed_in]
+        opened = InAPane(
+            pressed_in,
+            editor,
+            new_panes,
+            pane_value(server, editor, "#{pane_floating_flag}"),
+            screen.shown_pane,
+            pane_value(server, editor, ACROSS),
+            pane_value(server, editor, DOWN),
+            pane_value(server, editor, "#{@tamed_editor_file}"),
+            pane_value(server, editor, "#{@tamed_editor_title}"),
+            border,
+            str(note),
+            commits(notes),
+            [],
+            [],
+            "",
+        )
+        type_into_the_editor(server, screen, TYPED_IN_THE_NOTE)
+        made = wait_for_commit(server, notes)
+        wait_for_editors_to_close(server)
+        return replace(opened, commits=made, panes_after=all_panes(server), shown_after=screen.shown_pane)
+
+    def test_should_give_the_editor_a_pane_when_notes_daily_opens_the_note(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.new_panes).is_equal_to([in_a_pane.editor])
+
+    def test_should_float_the_editor_over_the_window_when_notes_daily_opens_the_note(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.floating).is_equal_to(FLOATING)
+
+    def test_should_give_the_editor_the_keys_when_notes_daily_opens_the_note(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.shown).is_equal_to(in_a_pane.editor)
+
+    def test_should_centre_the_editor_across_the_window_when_notes_daily_opens_the_note(
+        self, in_a_pane: InAPane
+    ) -> None:
+        assert_that(in_a_pane.across).is_in(*CENTRED)
+
+    def test_should_centre_the_editor_down_the_window_when_notes_daily_opens_the_note(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.down).is_in(*CENTRED)
+
+    def test_should_keep_the_real_path_of_the_note_in_tamed_editor_file_when_notes_daily_opens_it(
+        self, in_a_pane: InAPane
+    ) -> None:
+        assert_that(in_a_pane.held).is_equal_to(str(Path(in_a_pane.note).resolve()))
+
+    def test_should_name_the_note_in_tamed_editor_title_when_notes_daily_opens_it(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.titled).is_equal_to(Path(in_a_pane.note).stem)
+
+    def test_should_show_the_name_of_the_note_on_the_border_when_notes_daily_opens_it(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.border).contains(f" {Path(in_a_pane.note).stem} ")
+
+    def test_should_commit_nothing_while_the_editor_is_open_when_notes_daily_has_created_the_note(
+        self, in_a_pane: InAPane
+    ) -> None:
+        assert_that(in_a_pane.commits_while_open).is_empty()
+
+    def test_should_commit_the_note_when_notes_edit_has_closed_the_editor(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.commits).is_equal_to([f"Add Daily/{Path(in_a_pane.note).name}"])
+
+    def test_should_close_the_pane_with_the_editor_when_remain_on_exit_is_on(self, in_a_pane: InAPane) -> None:
+        assert_that(in_a_pane.panes_after).does_not_contain(in_a_pane.editor)
+
+    def test_should_give_the_keys_back_to_the_pane_they_came_from_when_the_editor_closes(
+        self, in_a_pane: InAPane
+    ) -> None:
+        assert_that(in_a_pane.shown_after).is_equal_to(in_a_pane.pressed_in)
+
+
+@dataclass(frozen=True)
+class TypedAfterTheKey:
+    typed: list[str]
+    underneath: str
+
+
+class TestDailyNoteTypedIntoRightAfterTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed_after(cls, server: TmuxServer, screen: Screen) -> TypedAfterTheKey:
+        use_notes(server, server.work / "notes")
+        pressed_in = screen.shown_pane
+        server.hold_editor()
+        screen.send(PREFIX, DAILY_KEY, TYPED_AHEAD, "Enter")
+        server.wait_until(lambda: server.typed() != [], WAIT_TIMEOUT)
+        wait_for_editors_to_close(server)
+        return TypedAfterTheKey(server.typed(), server.tmux("capture-pane", "-p", "-t", pressed_in))
+
+    def test_should_hand_the_keys_typed_after_the_daily_key_to_the_editor_when_notes_daily_opens_the_note(
+        self, typed_after: TypedAfterTheKey
+    ) -> None:
+        assert_that(typed_after.typed).is_equal_to([TYPED_AHEAD])
+
+    def test_should_type_nothing_into_the_pane_underneath_when_keys_follow_the_daily_key(
+        self, typed_after: TypedAfterTheKey
+    ) -> None:
+        assert_that(typed_after.underneath).does_not_contain(TYPED_AHEAD)
+
+
+@dataclass(frozen=True)
+class OpenAlready:
+    editor: str
+    shown: str
+    editors: int
+
+
+class TestDailyNoteOpenAlready:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def open_already(cls, server: TmuxServer, screen: Screen) -> OpenAlready:
+        use_notes(server, server.work / "notes")
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        server.tmux("new-window")
+        press(screen, DAILY_KEY)
+        server.wait_until(lambda: screen.shown_pane == editor, WAIT_TIMEOUT)
+        return OpenAlready(editor, screen.shown_pane, len(server.edited()))
+
+    def test_should_go_to_the_editor_when_notes_daily_finds_the_note_open_in_another_window(
+        self, open_already: OpenAlready
+    ) -> None:
+        assert_that(open_already.shown).is_equal_to(open_already.editor)
+
+    def test_should_start_no_second_editor_when_notes_daily_finds_the_note_open(
+        self, open_already: OpenAlready
+    ) -> None:
+        assert_that(open_already.editors).is_equal_to(1)
+
+
+@dataclass(frozen=True)
+class Resized:
+    opened: str
+    narrowed: str
+    widened: str
+    messages: str
+
+
+class TestDailyNoteThroughAResize:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def resized(cls, server: TmuxServer, screen: Screen) -> Resized:
+        use_notes(server, server.work / "notes")
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        opened = pane_value(server, editor, GEOMETRY)
+        screen.resize(NARROW)
+        server.wait_until(lambda: pane_value(server, editor, GEOMETRY).startswith(f"{NARROW} "), WAIT_TIMEOUT)
+        narrowed = pane_value(server, editor, GEOMETRY)
+        screen.resize(WIDTH)
+        server.wait_until(lambda: pane_value(server, editor, GEOMETRY) == opened, WAIT_TIMEOUT)
+        widened = pane_value(server, editor, GEOMETRY)
+        screen.resize(ONE_COLUMN)
+        server.wait_until(lambda: pane_value(server, editor, "#{window_width}") == ONE_COLUMN, WAIT_TIMEOUT)
+        screen.resize(WIDTH)
+        server.wait_until(lambda: pane_value(server, editor, GEOMETRY) == opened, WAIT_TIMEOUT)
+        return Resized(opened, narrowed, widened, server.tmux("show-messages"))
+
+    def test_should_shrink_the_editor_with_its_window_when_the_window_narrows(self, resized: Resized) -> None:
+        assert_that(resized.narrowed).is_not_equal_to(resized.opened)
+
+    def test_should_give_the_editor_its_share_and_place_back_when_the_window_grows_again(
+        self, resized: Resized
+    ) -> None:
+        assert_that(resized.widened).is_equal_to(resized.opened)
+
+    def test_should_show_no_error_when_the_window_is_one_column_wide_while_the_editor_is_open(
+        self, resized: Resized
+    ) -> None:
+        assert_that(resized.messages).does_not_contain(SIZE_ERROR)
+
+
+def resize_and_back(server: TmuxServer, screen: Screen, editor: str) -> None:
+    screen.resize(NARROW)
+    server.wait_until(lambda: pane_value(server, editor, "#{window_width}") == NARROW, WAIT_TIMEOUT)
+    screen.resize(WIDTH)
+    server.wait_until(lambda: pane_value(server, editor, "#{window_width}") == WIDTH, WAIT_TIMEOUT)
+
+
+@dataclass(frozen=True)
+class OverAZoomedPane:
+    border: str
+    title: str
+    opened: str
+    widened: str
+    zoomed: str
+
+
+class TestDailyNoteOverAZoomedPaneThroughAResize:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def over_a_zoomed_pane(cls, server: TmuxServer, screen: Screen) -> OverAZoomedPane:
+        notes = use_notes(server, server.work / "notes")
+        pressed_in = screen.shown_pane
+        server.tmux("split-window", "-d", "-t", pressed_in)
+        server.tmux("resize-pane", "-Z", "-t", pressed_in)
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        title = daily_notes(notes)[0].stem
+        border = screen.wait_for_text(f" {title} ", WAIT_TIMEOUT)
+        opened = pane_value(server, editor, GEOMETRY)
+        resize_and_back(server, screen, editor)
+        server.wait_until(lambda: pane_value(server, editor, GEOMETRY) == opened, WAIT_TIMEOUT)
+        widened = pane_value(server, editor, GEOMETRY)
+        return OverAZoomedPane(border, title, opened, widened, pane_value(server, pressed_in, "#{window_zoomed_flag}"))
+
+    def test_should_show_the_editor_over_a_zoomed_pane_when_notes_daily_opens_the_note(
+        self, over_a_zoomed_pane: OverAZoomedPane
+    ) -> None:
+        assert_that(over_a_zoomed_pane.border).contains(f" {over_a_zoomed_pane.title} ")
+
+    def test_should_give_the_editor_its_share_back_over_a_zoomed_pane_when_the_window_grows_again(
+        self, over_a_zoomed_pane: OverAZoomedPane
+    ) -> None:
+        assert_that(over_a_zoomed_pane.widened).is_equal_to(over_a_zoomed_pane.opened)
+
+    def test_should_keep_the_window_zoomed_when_the_editor_gets_its_share_back(
+        self, over_a_zoomed_pane: OverAZoomedPane
+    ) -> None:
+        assert_that(over_a_zoomed_pane.zoomed).is_equal_to("1")
+
+
+@dataclass(frozen=True)
+class ZoomedThroughAResize:
+    opened: str
+    zoomed: str
+    unzoomed: str
+
+
+class TestDailyNoteZoomedThroughAResize:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def zoomed_through(cls, server: TmuxServer, screen: Screen) -> ZoomedThroughAResize:
+        use_notes(server, server.work / "notes")
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        opened = pane_value(server, editor, GEOMETRY)
+        server.run("resize-pane", "-Z", "-t", editor, check=False)
+        resize_and_back(server, screen, editor)
+        zoomed = pane_value(server, editor, "#{window_zoomed_flag}")
+        server.run("resize-pane", "-Z", "-t", editor, check=False)
+        server.wait_until(lambda: pane_value(server, editor, GEOMETRY) == opened, WAIT_TIMEOUT)
+        return ZoomedThroughAResize(opened, zoomed, pane_value(server, editor, GEOMETRY))
+
+    def test_should_keep_the_editor_zoomed_when_the_window_is_resized_meanwhile(
+        self, zoomed_through: ZoomedThroughAResize
+    ) -> None:
+        assert_that(zoomed_through.zoomed).is_equal_to("1")
+
+    def test_should_give_the_editor_its_share_and_place_back_when_it_is_unzoomed_after_a_resize(
+        self, zoomed_through: ZoomedThroughAResize
+    ) -> None:
+        assert_that(zoomed_through.unzoomed).is_equal_to(zoomed_through.opened)
 
 
 @dataclass(frozen=True)
@@ -216,7 +545,9 @@ class TestDailyNoteOpenedAgainUnchanged:
         notes = use_notes(server, server.work / "notes")
         command = shlex.join([str(plugin.tool_path("notes")), "daily", screen.client])
         server.run("run-shell", command, check=False)
+        wait_for_editors_to_close(server)
         status = server.run("run-shell", command, check=False).returncode
+        wait_for_editors_to_close(server)
         return Reopened(status, [edit[1:] for edit in server.edited()], [str(note) for note in daily_notes(notes)])
 
     def test_should_succeed_when_notes_daily_opens_a_note_left_unchanged(self, reopened: Reopened) -> None:
@@ -329,6 +660,45 @@ class TestClipToTheDailyNote:
         assert_that(clipped.commits[0]).starts_with("Clip 1 line to Daily/")
 
 
+def clip_commits(folder: Path) -> list[str]:
+    return [subject for subject in commits(folder) if subject.startswith("Clip ")]
+
+
+@dataclass(frozen=True)
+class ClippedInANote:
+    text: str
+    commits: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestClipFromAnOpenNote:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def clipped_in_a_note(cls, server: TmuxServer, screen: Screen) -> ClippedInANote:
+        notes = use_notes(server, server.work / "notes")
+        server.hold_editor()
+        press(screen, DAILY_KEY)
+        editor = editor_pane(server)
+        screen.send(CLIPPED)
+        server.wait_until(lambda: CLIPPED in server.tmux("capture-pane", "-p", "-t", editor), WAIT_TIMEOUT)
+        press(screen, COPY_MODE_KEY)
+        server.wait_until(lambda: pane_value(server, editor, IN_MODE) == "1", WAIT_TIMEOUT)
+        server.tmux("send-keys", "-t", editor, "-X", "search-backward-text", CLIPPED)
+        screen.send(CLIP_KEY)
+        server.wait_until(lambda: clip_commits(notes) != [], WAIT_TIMEOUT)
+        return ClippedInANote(daily_notes(notes)[0].read_text(encoding="utf-8"), clip_commits(notes))
+
+    def test_should_clip_the_line_to_the_daily_note_when_notes_clip_runs_in_the_open_note(
+        self, clipped_in_a_note: ClippedInANote
+    ) -> None:
+        assert_that(clipped_in_a_note.text).contains(f"```\n{CLIPPED}\n```\n")
+
+    def test_should_commit_the_clip_when_notes_clip_runs_in_the_open_note(
+        self, clipped_in_a_note: ClippedInANote
+    ) -> None:
+        assert_that(clipped_in_a_note.commits).is_length(1)
+
+
 @dataclass(frozen=True)
 class Found:
     edit: list[str]
@@ -427,6 +797,7 @@ def create_typed_with_its_enter(server: TmuxServer, screen: Screen, note: Path) 
     screen.send(TYPED_NOTE, "Enter")
     server.wait_until(lambda: len(server.edited()) > before, WAIT_TIMEOUT)
     screen.wait_for_text_gone(NOTES_PROMPT, WAIT_TIMEOUT)
+    wait_for_editors_to_close(server)
     note.unlink(missing_ok=True)
     return [edit[1:] for edit in server.edited()[before:]][:1]
 

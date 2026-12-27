@@ -2,7 +2,10 @@
 
 [ -n "$FAKE_EDITED_FILE" ] || exit 0
 {
-    printf '%s' "$PWD"
+    printf '%s\037%s' "$TMUX_PANE" "$PWD"
     printf '\037%s' "$@"
     printf '\n'
 } >>"$FAKE_EDITED_FILE"
+[ -n "$FAKE_TYPED_FILE" ] && [ -e "$FAKE_TYPED_FILE" ] || exit 0
+IFS= read -r typed
+printf '%s\n' "$typed" >>"$FAKE_TYPED_FILE"

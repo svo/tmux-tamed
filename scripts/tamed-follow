@@ -66,8 +66,7 @@ under_cursor() {
 
 edit() {
     editor_ready "$client" || return 0
-    edit_in_popup "$client" "$1" "${2:++$2}" "$(shortened "$1")" "${1%/*}"
-    recorded "$notes" "$1"
+    edit_in_pane "$client" "$pane" "$notes" "$1" "${2:++$2}" "$(shortened "$1")" "${1%/*}"
 }
 
 binary() {
@@ -225,6 +224,7 @@ load)
         if -F "#{&&:#{!=:#{mouse_hyperlink},},#{&&:#{!=:#{@tamed_follow_link},$click},#{!=:#{@tamed_follow_link},#{e|-:#{client_activity},1} #{mouse_hyperlink}}}}" \
         "set-option -pF @tamed_follow_link '$click' ; run-shell -b \"$command link #{q:client_name} #{pane_id} #{q/s:mouse_hyperlink}\"" \
         '\;' send-keys -M || status=1
+    fit_editors || status=1
     exit "$status"
     ;;
 selection)
