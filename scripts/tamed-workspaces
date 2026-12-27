@@ -65,6 +65,7 @@ client=$2
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
 deferred="$unit#{pane_id}$unit"
 folder_field="#{?#{m:*[[:cntrl:]]*,#{pane_current_path}},$deferred,#{s/^.*[[#:cntrl#:]].*\$/$deferred/:pane_current_path}}"
+picker='#{m/r:^(tree|client|buffer|options)-mode$,#{pane_mode}}'
 
 valid() {
     case $1 in
@@ -108,9 +109,14 @@ agent() {
     printf '%s\n' "#{?#{||:#{||:#{@agent_waiting},#{@agent_working}},#{&&:#{@agent_suspended},#{!:#{m:*|#{pane_id}|*,|$gone}}}},#{@agent_resume},}"
 }
 
+zoomed() {
+    picking=$(tmux list-windows -a -f "$picker" -F '#{window_id}' | tr '\n' '|')
+    printf '%s\n' "#{?#{m:*|#{window_id}|*,|$picking},0,#{window_zoomed_flag}}"
+}
+
 save() {
     rows=$(tmux list-panes -a -f '#{!:#{pane_floating_flag}}' \
-        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab#{window_zoomed_flag}$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab$folder_field$tab#{@tamed_bookmark}$tab$(agent)$tab$remote_agent")
+        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab$(zoomed)$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab$folder_field$tab#{@tamed_bookmark}$tab$(agent)$tab$remote_agent")
     [ -n "$rows" ] || return 1
     while :; do
         case $rows in
@@ -476,12 +482,14 @@ load)
         run-shell "$command menu #{q:client_name} #{pane_id}" '\;' run-shell -bC 'switch-client -T root' || status=1
     autosave="run-shell -b \"$command autosave\""
     new_conversation='#{&&:#{==:#{hook_argument_0},@agent_resume},#{||:#{!=:#{@agent_resume},#{@tamed_workspaces_resume}},#{!:#{||:#{@agent_waiting},#{@agent_working}}}}}'
+    not_a_mode_rename='#{!:#{&&:#{automatic-rename},#{||:#{==:#{hook_old_name},[tmux]},#{==:#{hook_new_name},[tmux]}}}}'
     set --
-    for event in session-created session-closed session-renamed window-linked window-unlinked window-renamed after-split-window after-kill-pane pane-exited client-detached; do
+    for event in session-created session-closed session-renamed window-linked window-unlinked after-split-window after-kill-pane pane-exited client-detached; do
         [ $# -eq 0 ] || set -- "$@" ';'
         set -- "$@" set-hook -g "${event}[43]" "$autosave"
     done
-    set -- "$@" ';' set-hook -g 'after-set-option[43]' \
+    set -- "$@" ';' set-hook -g 'window-renamed[43]' "if -F '$not_a_mode_rename' { $autosave }" \
+        ';' set-hook -g 'after-set-option[43]' \
         "if -F '#{==:#{hook_argument_0},@tamed_bookmark}' { $autosave } ; if -F '$new_conversation' { set-option -p -F @tamed_workspaces_resume '#{@agent_resume}' ; $autosave }" \
         ';' set-hook -g 'after-resize-pane[43]' "if -F '#{hook_flag_Z}' { $autosave }"
     tmux "$@" || status=1
