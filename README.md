@@ -194,7 +194,7 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `O` in copy mode with vi keys | Follows the selection, or the link, path or word under the cursor | `@tamed_follow_key` |
 | A click on a terminal hyperlink | Follows the link | `@tamed_follow_click_key` |
 
-`prefix ?` lists them with a note each.
+`prefix ?`, tmux's own list of keys, shows the prefix keys and the click among tmux's keys, each with its note. tmux puts the prefix in front of every row, so with its default prefix the click's row reads `C-b MouseUp1Pane`, although a click needs none. That list leaves out copy mode, and so does the palette, so `C` and `O` are in neither: `tmux list-keys -N -P '' -T copy-mode-vi` lists them with their notes, without the prefix that tmux would put in front of them too.
 
 A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes`, `tmux-follow` or `tmux-workspace`, counts as the tool's own.
 
