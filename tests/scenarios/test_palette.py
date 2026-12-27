@@ -39,6 +39,14 @@ HELD_MARK = "held-"
 ROOT_TABLE = "root"
 PICK_OPTION = "@tamed_palette_pick_"
 STALE_NAME = "stale-pick"
+LONG_NOTE = "Rename the window to bilby, after the marsupial of the desert"
+LONG_KEY = "Z"
+LONG_ROW = f"{LONG_NOTE}  {PREFIX} {LONG_KEY}"
+LONG_QUERY = "'bilby"
+NARROW_WIDTH = "80"
+SHORTEST_HEIGHT = "6"
+TOO_SHORT_HEIGHT = "5"
+TOO_SHORT = "The terminal is too short to list the key bindings"
 
 
 def window_name(server: TmuxServer) -> str:
@@ -288,3 +296,51 @@ class TestPaletteLeavesOutKeysItCannotRun:
 
     def test_should_leave_out_its_own_type_ahead_key_when_the_palette_lists_the_keys(self, listed: Listed) -> None:
         assert_that(listed.palette_type_ahead).contains(NO_MATCH)
+
+
+@pytest.mark.server_settings(f"bind-key -N '{LONG_NOTE}' {LONG_KEY} rename-window bilby")
+class TestPaletteOnTheShortestClientItFits:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> str:
+        screen.resize(NARROW_WIDTH)
+        screen.resize_height(SHORTEST_HEIGHT)
+        opened(screen)
+        screen.send(LONG_QUERY)
+        return screen.wait_for_capture(lambda capture: ONE_MATCH in capture and LONG_ROW in capture, POPUP_TIMEOUT)
+
+    def test_should_show_the_row_enter_would_run_when_the_client_is_six_lines_high(self, shown: str) -> None:
+        assert_that(shown).contains(LONG_NOTE)
+
+    def test_should_show_the_key_at_the_end_of_a_long_row_when_the_client_is_eighty_columns_wide(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).contains(LONG_ROW)
+
+
+@dataclass(frozen=True)
+class Refused:
+    shown: str
+    pane: str
+
+
+@pytest.mark.server_settings("set -g display-time 10000")
+class TestPaletteOnAClientTooShortForARow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def refused(cls, server: TmuxServer, screen: Screen) -> Refused:
+        pane = server.display("#{pane_id}", SESSION)
+        screen.resize(NARROW_WIDTH)
+        screen.resize_height(TOO_SHORT_HEIGHT)
+        screen.send(PREFIX, PALETTE_KEY)
+        shown = screen.wait_for_text(TOO_SHORT, POPUP_TIMEOUT)
+        screen.send(HELD_TEXT, "Enter")
+        return Refused(shown, held_in(server, pane))
+
+    def test_should_say_the_terminal_is_too_short_when_the_client_is_five_lines_high(self, refused: Refused) -> None:
+        assert_that(refused.shown).contains(TOO_SHORT)
+
+    def test_should_hand_the_keys_typed_next_to_the_pane_when_the_client_is_too_short_for_the_palette(
+        self, refused: Refused
+    ) -> None:
+        assert_that(refused.pane).contains(HELD_MARK)
