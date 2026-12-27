@@ -20,5 +20,5 @@ project_folders() {
             sed 's|/\.git$||' | LC_ALL=C sort | while IFS= read -r folder; do
                 printf '%s\t%s\n' "$folder" "${folder#"$root"/}"
             done
-    done
+    done | awk -F '\t' '!seen[$1]++'
 }

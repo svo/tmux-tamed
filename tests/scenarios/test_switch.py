@@ -47,6 +47,11 @@ LISTED_BACKSLASHED_SESSION = "a\\\\b"
 NUMBERED_SESSION = "1"
 NUMBER_WRITTEN_OTHERWISE = "01"
 SLASHED_PROJECT = "epsilon"
+SOLO_PROJECT = "solo"
+LAST_PROJECT = "zeta"
+LATER_ROOT = "later"
+INNER_ROOT = "nested"
+INNER_PROJECT = "beta"
 
 
 def press(screen: Screen, key: str) -> None:
@@ -60,6 +65,10 @@ def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
 def make_project(folder: Path) -> Path:
     (folder / ".git").mkdir(parents=True)
     return folder
+
+
+def project_row(name: str) -> str:
+    return f"+ {name} "
 
 
 def switched_to(server: TmuxServer, screen: Screen, name: str) -> str:
@@ -361,6 +370,45 @@ class TestSwitchWithARootEndingInASlash:
         self, session: str
     ) -> None:
         assert_that(session).is_equal_to(SLASHED_PROJECT)
+
+
+class TestSwitchWithASessionStartedInAProjectFolderWrittenWithASlash:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        projects = server.work / PROJECTS
+        solo = make_project(projects / SOLO_PROJECT)
+        make_project(projects / LAST_PROJECT)
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION, "-c", f"{solo}/")
+        server.tmux("set-option", "-g", "@tamed_project_roots", str(projects))
+        opened(screen)
+        return screen.wait_for_text(project_row(LAST_PROJECT), WAIT_TIMEOUT)
+
+    def test_should_leave_out_the_project_when_a_session_started_in_its_folder_written_with_a_slash(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(SOLO_PROJECT))
+
+
+class TestSwitchWithOverlappingRoots:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, server: TmuxServer, screen: Screen) -> str:
+        projects = server.work / PROJECTS
+        make_project(projects / INNER_ROOT / INNER_PROJECT)
+        make_project(server.work / LATER_ROOT / LAST_PROJECT)
+        roots = [projects, projects / INNER_ROOT, projects, server.work / LATER_ROOT]
+        server.tmux("set-option", "-g", "@tamed_project_roots", ":".join(str(root) for root in roots))
+        opened(screen)
+        return screen.wait_for_text(project_row(LAST_PROJECT), WAIT_TIMEOUT)
+
+    def test_should_name_a_project_after_its_folders_below_the_first_root_when_a_later_root_holds_it_too(
+        self, shown: str
+    ) -> None:
+        assert_that(shown).does_not_contain(project_row(INNER_PROJECT))
+
+    def test_should_list_a_project_once_when_tamed_project_roots_names_its_root_twice(self, shown: str) -> None:
+        assert_that(shown.count(project_row(NESTED_PROJECT))).is_equal_to(1)
 
 
 @dataclass(frozen=True)
