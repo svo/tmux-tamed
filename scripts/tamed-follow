@@ -308,11 +308,19 @@ locate() {
             dir=$(tmux display-message -p -t "$pane" '#{?pane_current_path,#{pane_current_path},#{?pane_start_path,#{pane_start_path},#{session_path}}}/')
             dir=${dir%/}
         }
-        located=$dir/$1
-        [ ! -e "$located" ] || return 0
-        [ -n "${root+asked}" ] || root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
-        [ -n "$root" ] && [ -e "$root/$1" ] || return 1
-        located=$root/$1
+        case $1 in
+        [ab]/ | [ab]/. | [ab]/..) ;;
+        [ab]/*) set -- "$1" "${1#??}" ;;
+        esac
+        for relative in "$@"; do
+            located=$dir/$relative
+            [ ! -e "$located" ] || return 0
+            [ -n "${root+asked}" ] || root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+            [ -n "$root" ] && [ -e "$root/$relative" ] || continue
+            located=$root/$relative
+            return 0
+        done
+        return 1
         ;;
     esac
     [ -e "$located" ]
@@ -331,15 +339,34 @@ reading() {
         return
         ;;
     esac
+    case ${path##*:} in
+    "$path" | *[!0-9-]* | -* | *- | *-*-*) ;;
+    *-*) path=${path%-*} ;;
+    esac
     for _ in 1 2; do
         last=${path##*:}
         case $last in
-        '' | *[!0-9]*) return 1 ;;
+        '' | *[!0-9]*) break ;;
         esac
-        [ "$last" != "$path" ] || return 1
+        [ "$last" != "$path" ] || break
         path=${path%:*}
         line=$last
         locate "$path" && return 0
+    done
+    path=${1%%:*}
+    rest=${1#*:}
+    while [ "${rest%%:*}" != "$rest" ]; do
+        part=${rest%%:*}
+        case $part in
+        '' | *[!0-9]*) ;;
+        *)
+            line=$part
+            [ -n "$path" ] && locate "$path"
+            return
+            ;;
+        esac
+        path=$path:$part
+        rest=${rest#*:}
     done
     return 1
 }
