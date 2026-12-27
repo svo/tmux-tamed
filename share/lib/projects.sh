@@ -16,7 +16,7 @@ project_roots() {
 
 project_folders() {
     project_roots | while IFS= read -r root; do
-        find -H "$root" -mindepth 2 -maxdepth 3 -name .git -prune -print 2>/dev/null |
+        LC_ALL=C find -H "$root" -mindepth 2 -maxdepth 3 -name .git -prune ! -path '*[[:cntrl:]]*' -print 2>/dev/null |
             sed 's|/\.git$||' | LC_ALL=C sort | while IFS= read -r folder; do
                 printf '%s\t%s\n' "$folder" "${folder#"$root"/}"
             done
