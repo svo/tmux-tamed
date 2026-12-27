@@ -36,7 +36,7 @@ choose)
             { print $1, $2, ($3 != "" ? $3 : $4) "  \033[2m" ($1 == "prefix" ? prefix " " : "") $2 "\033[0m" }
         ' |
         LC_ALL=C sort -f -t "$tab" -k3,3 |
-        fzf --ansi --delimiter "$tab" --with-nth 3.. --accept-nth 1,2 --tiebreak begin,index \
+        fzf --exact --ansi --delimiter "$tab" --with-nth 3.. --accept-nth 1,2 --tiebreak begin,index \
             --layout reverse --prompt 'Command: ' --info inline-right \
             --header 'Enter runs the key binding, Esc closes')
     [ -n "$chosen" ] || exit 0
