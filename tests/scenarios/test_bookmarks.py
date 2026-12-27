@@ -61,6 +61,19 @@ LAST_WINDOW = "six"
 FURTHER_WINDOWS = ("six", "seven")
 ONE_MORE = "and 1 more"
 TWO_MORE = "and 2 more"
+CLOSE = "Close"
+ENTER = "Enter"
+MENU_BORDER = "│"
+NARROW_WIDTH = "40"
+NARROWEST_WIDTH = "22"
+SESSION_WINDOW = "w"
+AGENT_WINDOW = "agent"
+AGENT_TITLE = "✳ Investigate flaky integration tests"
+NOTES_WINDOW = "notes"
+ACCENTED_TITLE = "é" * 16
+DASHED_TITLE = "Deploy the staging cluster"
+WIDE_SESSION = "語" * 10
+LONG_SESSION = "orchard-before-the-autumn-frost"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -151,6 +164,26 @@ def short_menu(screen: Screen) -> str:
     screen.resize_height(SHORT_HEIGHT)
     press(screen, MENU_KEY)
     return screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+
+
+def session_pane(server: TmuxServer, name: str) -> str:
+    return server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", name, "-n", SESSION_WINDOW)
+
+
+def entitled(server: TmuxServer, pane: str, title: str) -> str:
+    server.tmux("select-pane", "-t", pane, "-T", title)
+    return pane
+
+
+def narrow_menu(screen: Screen, width: str) -> str:
+    screen.resize(width)
+    press(screen, MENU_KEY)
+    return screen.wait_for_text(CLOSE, WAIT_TIMEOUT)
+
+
+def menu_row(menu: str, start: str) -> str:
+    found = re.search(rf"{MENU_BORDER} ({re.escape(start)}.*?)(?: +\(\w\))? *{MENU_BORDER}", menu)
+    return found.group(1) if found else ""
 
 
 @dataclass(frozen=True)
@@ -339,6 +372,92 @@ class TestBookmarksMenuWithTwoBookmarksPastItsHeight:
 
     def test_should_count_the_two_left_out_when_bookmarks_menu_has_room_for_all_but_two(self, menu: str) -> None:
         assert_that(menu).contains(TWO_MORE)
+
+
+class TestBookmarksMenuOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> str:
+        shown = entitled(server, screen.shown_pane, AGENT_TITLE)
+        server.tmux("rename-window", "-t", shown, AGENT_WINDOW)
+        panes = (
+            shown,
+            entitled(server, window_pane(server, NOTES_WINDOW), ACCENTED_TITLE),
+            entitled(server, session_pane(server, DASHED_SESSION), DASHED_TITLE),
+            session_pane(server, WIDE_SESSION),
+            session_pane(server, LONG_SESSION),
+        )
+        for step, pane in enumerate(panes):
+            server.tmux("set-option", "-p", "-t", pane, "@tamed_bookmark", str(HELD_SECOND + step))
+        return narrow_menu(screen, NARROW_WIDTH)
+
+    def test_should_keep_the_start_of_the_session_name_when_a_bookmarks_row_is_wider_than_the_client(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, f"{SESSION} › 0:")).is_equal_to(f"{SESSION} › 0:{AGENT_WINDOW}  ✳ Investi…")
+
+    def test_should_shorten_the_title_between_characters_when_a_bookmarks_row_holds_multibyte_characters(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, f"{SESSION} › 1:")).is_equal_to(f"{SESSION} › 1:{NOTES_WINDOW}  ééééé…")
+
+    def test_should_keep_the_start_of_a_session_name_starting_with_a_dash_when_its_bookmarks_row_is_too_wide(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, f"{DASHED_SESSION} › ")).is_equal_to(f"{DASHED_SESSION} › 0:{SESSION_WINDOW}  Depl…")
+
+    def test_should_keep_the_whole_name_when_a_bookmarks_row_of_wide_characters_fits_the_client(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, WIDE_SESSION[:1])).starts_with(f"{WIDE_SESSION} › 0:{SESSION_WINDOW}")
+
+    def test_should_cut_the_end_of_the_name_when_a_bookmarks_row_name_alone_is_wider_than_the_client(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, LONG_SESSION[:8])).is_equal_to(f"{LONG_SESSION[:29]}…")
+
+    def test_should_keep_the_start_of_the_toggle_row_when_bookmarks_menu_opens_on_a_narrow_client(
+        self, menu: str
+    ) -> None:
+        assert_that(menu_row(menu, "Remove")).is_equal_to("Remove the bookmark from this…")
+
+
+@dataclass(frozen=True)
+class ChosenOnANarrowClient:
+    menu: str
+    bookmark: str
+    pane_mode: str
+
+
+class TestBookmarksMenuWithoutBookmarksOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def chosen(cls, server: TmuxServer, screen: Screen) -> ChosenOnANarrowClient:
+        pane = screen.shown_pane
+        menu = narrow_menu(screen, NARROWEST_WIDTH)
+        screen.send(ENTER)
+        server.wait_until(lambda: bookmark_of(server, pane) != "", WAIT_TIMEOUT)
+        return ChosenOnANarrowClient(menu, bookmark_of(server, pane), server.display("#{pane_in_mode}", pane))
+
+    def test_should_keep_the_start_of_the_no_bookmarks_row_when_bookmarks_menu_opens_on_a_narrow_client(
+        self, chosen: ChosenOnANarrowClient
+    ) -> None:
+        assert_that(menu_row(chosen.menu, "No")).is_equal_to("No bookmarked…")
+
+    def test_should_keep_the_start_of_the_bookmark_row_when_bookmarks_menu_opens_on_a_narrow_client(
+        self, chosen: ChosenOnANarrowClient
+    ) -> None:
+        assert_that(menu_row(chosen.menu, "Bookmark")).is_equal_to("Bookmark th…")
+
+    def test_should_bookmark_the_pane_when_enter_is_pressed_in_bookmarks_menu_without_bookmarks_on_a_narrow_client(
+        self, chosen: ChosenOnANarrowClient
+    ) -> None:
+        assert_that(chosen.bookmark).matches(r"^\d+$")
+
+    def test_should_close_the_tree_when_enter_is_pressed_in_bookmarks_menu_without_bookmarks_on_a_narrow_client(
+        self, chosen: ChosenOnANarrowClient
+    ) -> None:
+        assert_that(chosen.pane_mode).is_equal_to(IN_NO_MODE)
 
 
 @dataclass(frozen=True)
