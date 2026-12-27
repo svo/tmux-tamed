@@ -93,6 +93,7 @@ SOLO_SESSION = "solo"
 GONE_CLIENT = "gone"
 PICKER_TIMEOUT = 5.0
 LEAVE_TIMEOUT = 2.0
+PRESSES_TIMEOUT = 5.0
 UNHURRIED_QUIET = "600"
 ALPHA = "Alpha"
 ASK = "Ask"
@@ -895,6 +896,33 @@ class TestNavigationWithOneWaitingAgent:
 
     def test_should_stay_on_the_pane_when_next_runs_from_the_only_waiting_pane(self, lone_agent: LoneAgent) -> None:
         assert_that(lone_agent.from_agent.shown).is_equal_to(lone_agent.agent)
+
+
+@dataclass(frozen=True)
+class PressedTwice:
+    second_longest: str
+    landed: str
+
+
+def press_the_next_key_twice(server: TmuxServer, screen: Screen, expected: str) -> str:
+    screen.send(PREFIX, NEXT_KEY, PREFIX, NEXT_KEY)
+    server.wait_until(lambda: pane_shown(server, screen) == expected, PRESSES_TIMEOUT)
+    return pane_shown(server, screen)
+
+
+class TestNextKeyPressedTwiceInARow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def pressed(cls, server: TmuxServer, screen: Screen) -> PressedTwice:
+        fakes = tuple(agent.start_in_session(server, name) for name in AGENT_SESSIONS)
+        wait_in_turn(server, fakes)
+        second_longest = fakes[1].pane
+        return PressedTwice(second_longest, press_the_next_key_twice(server, screen, second_longest))
+
+    def test_should_reach_the_second_longest_waiting_agent_when_the_next_key_is_pressed_twice_in_a_row(
+        self, pressed: PressedTwice
+    ) -> None:
+        assert_that(pressed.landed).is_equal_to(pressed.second_longest)
 
 
 class TestNextKeyFromAnOpenPicker:

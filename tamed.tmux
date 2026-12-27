@@ -159,7 +159,7 @@ bind_chosen_key "$menu_key" 'Choose a session from a menu with waiting agents fi
     run-shell "TMUX_PANE=#{pane_id} $tamed sessions #{q:client_name}" '\;' run-shell -bC 'switch-client -T root' || exit_status=1
 
 bind_chosen_key "$next_key" 'Go to the next waiting agent' \
-    run-shell -b "TMUX_PANE=#{pane_id} $tamed next #{q:client_name}" || exit_status=1
+    run-shell "TMUX_PANE=#{pane_id} $tamed next #{q:client_name}" || exit_status=1
 
 for tool in $tools; do
     "$root/scripts/tamed-$tool" load || exit_status=1
