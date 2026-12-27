@@ -62,7 +62,6 @@ command=$(tool_command workspaces)
 saved=${XDG_DATA_HOME:-$HOME/.local/share}/tmux/workspaces
 state=${XDG_STATE_HOME:-$HOME/.local/state}/tmux
 client=$2
-agent='#{?#{||:#{@agent_waiting},#{@agent_working}},#{@agent_resume},}'
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
 deferred="$unit#{pane_id}$unit"
 folder_field="#{?#{m:*[[:cntrl:]]*,#{pane_current_path}},$deferred,#{s/^.*[[#:cntrl#:]].*\$/$deferred/:pane_current_path}}"
@@ -100,9 +99,18 @@ octal_folder() {
     printf '%s' "$(tmux display-message -p -t "$1" '#{pane_current_path}')" | od -An -v -to1 | tr -dc 01234567 | sed 's/.../\\0&/g'
 }
 
+agent() {
+    gone=$(tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
+        case $(ps -o stat= -p "$pid") in
+        '' | *Z*) printf '%s|' "$pane" ;;
+        esac
+    done)
+    printf '%s\n' "#{?#{||:#{||:#{@agent_waiting},#{@agent_working}},#{&&:#{@agent_suspended},#{!:#{m:*|#{pane_id}|*,|$gone}}}},#{@agent_resume},}"
+}
+
 save() {
     rows=$(tmux list-panes -a -f '#{!:#{pane_floating_flag}}' \
-        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab#{window_zoomed_flag}$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab$folder_field$tab#{@tamed_bookmark}$tab$agent$tab$remote_agent")
+        -F "#{session_name}$tab#{session_last_attached}$tab#{window_index}$tab#{window_name}$tab#{automatic-rename}$tab#{window_active}$tab#{window_zoomed_flag}$tab#{window_layout}$tab#{pane_index}$tab#{pane_active}$tab$folder_field$tab#{@tamed_bookmark}$tab$(agent)$tab$remote_agent")
     [ -n "$rows" ] || return 1
     while :; do
         case $rows in
@@ -250,7 +258,7 @@ restore_from() {
     spare=0
     renumbered=0
     moved=
-    live=$nl$(tmux list-panes -a -F "$agent$nl$remote_agent")$nl
+    live=$nl$(tmux list-panes -a -F "$(agent)$nl$remote_agent")$nl
     restored=0
     skipped=0
     agents=0
