@@ -263,9 +263,12 @@ check)
     else
         set -- -a
     fi
-    tmux list-panes "$@" -f "$marked" -F '#{pane_id}' | sort -u | while read -r pane; do
-        TMUX_PANE=$pane "$self" observe check
-    done
+    tmux list-panes "$@" -f "$marked" -F '#{pane_id}' | sort -u | {
+        while read -r pane; do
+            TMUX_PANE=$pane "$self" observe check &
+        done
+        wait
+    }
     ;;
 next)
     client=$2

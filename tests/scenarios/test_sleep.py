@@ -1,3 +1,5 @@
+import os
+import signal
 import time
 from dataclasses import dataclass
 from typing import Self
@@ -5,7 +7,7 @@ from typing import Self
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code, plugin
+from tests.support import agent, claude_code, plugin, processes
 from tests.support.agent import EPOCH, WINDOW, FakeAgent
 from tests.support.screen import GRACE, Screen
 from tests.support.tmux import TmuxServer
@@ -28,6 +30,12 @@ WAKE_SOON_AFTER_THE_OUTPUT_AT = 1.2
 WAKE_BEFORE_THE_OUTPUT_SECONDS = 1
 MARKED_AT_ONCE_WITHIN = 19.0
 AT_ONCE_DEADLINE = 30.0
+STALE_WINDOW = "stale"
+LATER_WINDOW = "later"
+STALE_KILLED_AT = plugin.CHECK_DELAY + 2.0
+WAKE_BEFORE_THE_SHORT_PERIOD_AT = SHORT_QUIET_SECONDS - 1.0
+LATER_WINDOW_AT = SHORT_QUIET_SECONDS + 1.0
+REAPED_TIMEOUT = 5.0
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,16 @@ class LaterOutput:
 
 
 @dataclass(frozen=True)
+class CheckedBesideAWake:
+    output: int
+    parked_before: str
+    remaining: dict[str, str]
+    working_when_forgotten: str
+    marked_after_wake: float
+    waiting: str
+
+
+@dataclass(frozen=True)
 class Timeline:
     fake: FakeAgent
     clock: float
@@ -74,13 +92,19 @@ class Timeline:
 
     @classmethod
     def start(cls, server: TmuxServer) -> Self:
-        fake = agent.start_in_window(server, WINDOW)
+        return cls.working(agent.start_in_window(server, WINDOW))
+
+    @classmethod
+    def working(cls, fake: FakeAgent) -> Self:
         claude_code.prompt(fake)
         output = int(fake.print_and_wait())
         return cls(fake, time.monotonic(), output)
 
+    def left(self, offset: float) -> float:
+        return max(0.0, self.clock + offset - time.monotonic())
+
     def at(self, offset: float) -> None:
-        time.sleep(max(0.0, self.clock + offset - time.monotonic()))
+        time.sleep(self.left(offset))
 
     def read(self, name: str) -> str:
         return self.fake.option(name)
@@ -100,8 +124,7 @@ class Timeline:
         return int(self.fake.print_and_wait(2))
 
     def wait_for_waiting(self, deadline: float) -> float:
-        timeout = max(0.0, self.clock + deadline - time.monotonic())
-        self.fake.server.wait_until(lambda: self.read("@agent_working") == "", timeout)
+        self.fake.server.wait_until(lambda: self.read("@agent_working") == "", self.left(deadline))
         return time.time()
 
 
@@ -122,6 +145,50 @@ def marked_at_once(timeline: Timeline) -> MarkedAtOnce:
     waiting = timeline.read("@agent_waiting")
     working = timeline.read("@agent_working")
     return MarkedAtOnce(timeline.output, marked_after_output, waiting, working)
+
+
+def has_died(pid: int) -> bool:
+    state = processes.state_of(pid)
+    return state == "" or state.startswith("Z")
+
+
+def parked(server: TmuxServer) -> FakeAgent:
+    stale = agent.start_in_shell(server, STALE_WINDOW)
+    claude_code.stop(stale)
+    stale.suspend_until_parked()
+    return stale
+
+
+def kill_while_parked(stale: FakeAgent) -> None:
+    server = stale.server
+    os.kill(stale.pid, signal.SIGKILL)
+    server.wait_until(lambda: has_died(stale.pid), REAPED_TIMEOUT)
+    server.tmux("send-keys", "-t", stale.pane, "Enter")
+    server.wait_until(lambda: processes.state_of(stale.pid) == "", REAPED_TIMEOUT)
+
+
+def check_beside_a_wake(server: TmuxServer) -> CheckedBesideAWake:
+    waking = agent.start_in_window(server, WINDOW)
+    stale = parked(server)
+    timeline = Timeline.working(waking)
+    timeline.at(STALE_KILLED_AT)
+    kill_while_parked(stale)
+    wake = timeline.wake(WAKE_BEFORE_THE_SHORT_PERIOD_AT)
+    timeline.at(LATER_WINDOW_AT)
+    parked_before = stale.option("@agent_suspended")
+    server.tmux("new-window", "-d", "-n", LATER_WINDOW)
+    server.wait_until(lambda: stale.marks() == {}, timeline.left(SHORT_WAKE_DEADLINE))
+    working_when_forgotten = timeline.read("@agent_working")
+    remaining = stale.marks()
+    marked_after_wake = timeline.wait_for_waiting(SHORT_WAKE_DEADLINE) - wake
+    return CheckedBesideAWake(
+        timeline.output,
+        parked_before,
+        remaining,
+        working_when_forgotten,
+        marked_after_wake,
+        timeline.read("@agent_waiting"),
+    )
 
 
 class TestSleep:
@@ -291,3 +358,36 @@ class TestQuietAfterAWake:
 
     def test_should_stop_working_when_its_last_output_came_after_the_wake(self, marked: MarkedAtOnce) -> None:
         assert_that(marked.working).is_empty()
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {SHORT_QUIET_SECONDS}")
+class TestCheckWhileAPaneWaitsOutAWake:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def checked(cls, server: TmuxServer) -> CheckedBesideAWake:
+        return check_beside_a_wake(server)
+
+    def test_should_keep_the_stale_parked_record_until_a_check_when_the_parked_agent_was_killed(
+        self, checked: CheckedBesideAWake
+    ) -> None:
+        assert_that(checked.parked_before).is_not_empty()
+
+    def test_should_forget_a_stale_parked_pane_when_another_pane_waits_out_a_wake_during_a_check(
+        self, checked: CheckedBesideAWake
+    ) -> None:
+        assert_that(checked.remaining).is_empty()
+
+    def test_should_forget_a_stale_parked_pane_while_another_pane_still_waits_out_its_wake_when_a_check_runs(
+        self, checked: CheckedBesideAWake
+    ) -> None:
+        assert_that(checked.working_when_forgotten).matches(EPOCH)
+
+    def test_should_wait_the_full_quiet_period_after_the_wake_when_a_check_runs_during_it(
+        self, checked: CheckedBesideAWake
+    ) -> None:
+        assert_that(checked.marked_after_wake).is_greater_than_or_equal_to(SHORT_QUIET_SECONDS)
+
+    def test_should_mark_the_pane_waiting_from_its_last_output_when_a_check_ran_during_the_quiet_period_after_the_wake(
+        self, checked: CheckedBesideAWake
+    ) -> None:
+        assert_that(checked.waiting).is_equal_to(str(checked.output))
