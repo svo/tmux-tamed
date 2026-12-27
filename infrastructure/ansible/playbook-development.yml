@@ -42,6 +42,11 @@
         pkg: netcat-traditional
       become: true
 
+    - name: Install file for the media check of following a hyperlink
+      ansible.builtin.apt:
+        pkg: file
+      become: true
+
     - name: Update ~/.profile with default
       ansible.builtin.blockinfile:
         create: true

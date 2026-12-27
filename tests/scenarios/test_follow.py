@@ -1,7 +1,9 @@
+import io
 import re
 import shlex
 import shutil
 import subprocess
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +43,11 @@ OUTSIDE = "../outside"
 NOT_A_NOTE = f"Not a note name: {OUTSIDE}"
 NO_OPENER = "xdg-open is not installed"
 NO_EDITOR = "vi is not installed"
+PICTURE = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+PACKAGE = b"xar!\x00\x1c\x00\x01" + bytes(range(256))
+PACKAGE_NAME = "setup.pkg"
+WITHHELD_PACKAGE = f"Not opening the hyperlinked file ~/Downloads/{PACKAGE_NAME}"
+needs_file = pytest.mark.skipif(shutil.which("file") is None, reason="a hyperlink to media opens once file says so")
 LOOSE_NOTE = "Loose.md"
 STYLED_FOLDER = "#[x]src"
 LINKED_FOLDER = "linked"
@@ -156,6 +163,33 @@ def click_a_link_to_a_file(server: TmuxServer, screen: Screen, name: str) -> Edi
     show_hyperlink(server, screen.shown_pane, folder, name)
     screen.click(LINKED)
     return Edited([resolved(path) for path in first_edit(server)[1:]], resolved(str(file)))
+
+
+def downloaded(server: TmuxServer, name: str, data: bytes) -> Path:
+    file = server.home / "Downloads" / name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(data)
+    return file
+
+
+def behind_a_picture() -> bytes:
+    held = io.BytesIO(PICTURE)
+    with zipfile.ZipFile(held, "a") as archive:
+        archive.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
+    return held.getvalue()
+
+
+def opened_by_link(server: TmuxServer, screen: Screen, target: Path) -> list[str]:
+    already = len(server.opened())
+    link = shlex.join([str(plugin.tool_path("follow")), "link", screen.client, screen.shown_pane, str(target)])
+    server.run("run-shell", link, check=False)
+    return server.opened()[already:]
+
+
+def opened_by_selection(server: TmuxServer, screen: Screen, target: Path) -> list[str]:
+    already = len(server.opened())
+    follow_selection(server, screen, str(target))
+    return server.opened()[already:]
 
 
 def floating_panes(server: TmuxServer) -> list[str]:
@@ -732,6 +766,191 @@ class TestFollowAFolderNamedWithStyleMarkup:
         self, paths: list[str]
     ) -> None:
         assert_that(paths[1:]).contains(paths[0])
+
+
+@dataclass(frozen=True)
+class Withheld:
+    file: str
+    opened: list[str]
+    shown: str
+    selected: list[str]
+
+
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestFollowALinkToAPackage:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def withheld(cls, server: TmuxServer, screen: Screen) -> Withheld:
+        package = downloaded(server, PACKAGE_NAME, PACKAGE)
+        opened = opened_by_link(server, screen, package)
+        shown = screen.wait_for_text(WITHHELD_PACKAGE, WAIT_TIMEOUT)
+        return Withheld(str(package), opened, shown, opened_by_selection(server, screen, package))
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_names_a_file_that_is_not_media(
+        self, withheld: Withheld
+    ) -> None:
+        assert_that(withheld.opened).is_empty()
+
+    def test_should_name_the_file_it_leaves_unopened_when_follow_link_names_a_file_that_is_not_media(
+        self, withheld: Withheld
+    ) -> None:
+        assert_that(withheld.shown).contains(WITHHELD_PACKAGE)
+
+    def test_should_hand_the_file_to_the_opener_when_follow_selection_names_a_file_that_is_not_media(
+        self, withheld: Withheld
+    ) -> None:
+        assert_that(withheld.selected).is_equal_to([withheld.file])
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAHyperlinkToAPackageFromTheCursor:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        package = downloaded(server, PACKAGE_NAME, PACKAGE)
+        pane = screen.shown_pane
+        show_hyperlink(server, pane, server.work, f"file://{package}")
+        server.tmux("copy-mode", "-t", pane)
+        put_cursor_on(server, pane, LINKED)
+        screen.send(FOLLOW_KEY)
+        screen.wait_for_text(WITHHELD_PACKAGE, WAIT_TIMEOUT)
+        return server.opened()
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_cursor_is_on_a_hyperlink_to_a_file_that_is_not_media(
+        self, opened: list[str]
+    ) -> None:
+        assert_that(opened).is_empty()
+
+
+class TestFollowALinkToAnArchiveBehindAPictureHeader:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        return opened_by_link(server, screen, downloaded(server, "payload.jar", behind_a_picture()))
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_names_a_picture_with_another_extension(
+        self, opened: list[str]
+    ) -> None:
+        assert_that(opened).is_empty()
+
+
+class TestFollowALinkToAPackageNamedAsAPicture:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        return opened_by_link(server, screen, downloaded(server, "holiday.png", PACKAGE))
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_names_a_package_named_as_a_picture(
+        self, opened: list[str]
+    ) -> None:
+        assert_that(opened).is_empty()
+
+
+@dataclass(frozen=True)
+class Pictures:
+    named: str
+    named_opened: list[str]
+    capitals: str
+    capitals_opened: list[str]
+
+
+@needs_file
+class TestFollowALinkToAPicture:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def pictures(cls, server: TmuxServer, screen: Screen) -> Pictures:
+        named = downloaded(server, "shot.png", PICTURE)
+        capitals = downloaded(server, "PHOTO.PNG", PICTURE)
+        return Pictures(
+            str(named),
+            opened_by_link(server, screen, named),
+            str(capitals),
+            opened_by_link(server, screen, capitals),
+        )
+
+    def test_should_hand_the_file_to_the_opener_when_follow_link_names_a_picture_named_as_one(
+        self, pictures: Pictures
+    ) -> None:
+        assert_that(pictures.named_opened).is_equal_to([pictures.named])
+
+    def test_should_hand_the_file_to_the_opener_when_follow_link_names_a_picture_with_its_extension_in_capitals(
+        self, pictures: Pictures
+    ) -> None:
+        assert_that(pictures.capitals_opened).is_equal_to([pictures.capitals])
+
+
+@pytest.mark.server_without("file")
+class TestFollowALinkToAPictureWithoutFile:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def opened(cls, server: TmuxServer, screen: Screen) -> list[str]:
+        return opened_by_link(server, screen, downloaded(server, "shot.png", PICTURE))
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_names_a_picture_and_file_is_missing(
+        self, opened: list[str]
+    ) -> None:
+        assert_that(opened).is_empty()
+
+
+@dataclass(frozen=True)
+class Attachments:
+    attachment: str
+    opened: list[str]
+    left_through_dots: list[str]
+    left_through_a_linked_folder: list[str]
+    left_through_a_linked_file: list[str]
+    shortcut: str
+    reached_through_a_linked_folder: list[str]
+
+
+class TestFollowALinkToAFileInTheNotes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def attachments(cls, server: TmuxServer, screen: Screen) -> Attachments:
+        notes = server.home / "Notes"
+        server.tmux("set-option", "-g", NOTES_DIR, str(notes))
+        attachment = notes / "Attachments" / "drawing.sketch"
+        attachment.parent.mkdir(parents=True)
+        attachment.write_bytes(PACKAGE)
+        package = downloaded(server, PACKAGE_NAME, PACKAGE)
+        (notes / "outside").symlink_to(package.parent)
+        (notes / "linked.pkg").symlink_to(package)
+        shortcut = server.home / "shortcut"
+        shortcut.symlink_to(attachment.parent)
+        return Attachments(
+            str(attachment),
+            opened_by_link(server, screen, attachment),
+            opened_by_link(server, screen, notes / ".." / "Downloads" / PACKAGE_NAME),
+            opened_by_link(server, screen, notes / "outside" / PACKAGE_NAME),
+            opened_by_link(server, screen, notes / "linked.pkg"),
+            str(shortcut / attachment.name),
+            opened_by_link(server, screen, shortcut / attachment.name),
+        )
+
+    def test_should_hand_the_file_to_the_opener_when_follow_link_names_a_file_in_the_notes_that_is_not_media(
+        self, attachments: Attachments
+    ) -> None:
+        assert_that(attachments.opened).is_equal_to([attachments.attachment])
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_leaves_the_notes_through_two_dots(
+        self, attachments: Attachments
+    ) -> None:
+        assert_that(attachments.left_through_dots).is_empty()
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_leaves_the_notes_through_a_linked_folder(
+        self, attachments: Attachments
+    ) -> None:
+        assert_that(attachments.left_through_a_linked_folder).is_empty()
+
+    def test_should_not_hand_the_file_to_the_opener_when_follow_link_names_a_link_in_the_notes_to_a_file_elsewhere(
+        self, attachments: Attachments
+    ) -> None:
+        assert_that(attachments.left_through_a_linked_file).is_empty()
+
+    def test_should_hand_the_file_to_the_opener_when_follow_link_reaches_the_notes_through_a_linked_folder(
+        self, attachments: Attachments
+    ) -> None:
+        assert_that(attachments.reached_through_a_linked_folder).is_equal_to([attachments.shortcut])
 
 
 @pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
