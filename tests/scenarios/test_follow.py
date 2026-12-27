@@ -92,6 +92,19 @@ TOO_LONG_LINE = (
 )
 TOO_LONG = "Too long to follow from the cursor: select it and press O"
 ODD_TEMPORARY = "t m'p #1; $(touch pwned)"
+ARTICLE = "https://en.wikipedia.org/wiki/Tmux_(software)"
+UNPAIRED = "https://example.com/search?q=$(canaryhit"
+TWO_LINKS = f"see [the page]({UNPAIRED}) and [the article]({ARTICLE}) now"
+TITLED = "https://example.com/docs/page"
+TITLED_LINE = f'read [the page]({TITLED} "Its title") now'
+ESCAPED_NAME = "My Folder/My File.txt"
+ESCAPED = "My%20Folder/My%20File.txt"
+ESCAPED_LINE = f"read [the file]({ESCAPED}:{FILE_LINE}) now"
+PERCENT_NAME = "100%.txt"
+DOUBLY_ESCAPED_NAME = "100%20.txt"
+ESCAPED_ADDRESS = "https://example.com/a%20b"
+ESCAPED_FOREIGN = "FTP://HOST/a%20b"
+NOT_FOLLOWING_FOREIGN = f"Not following FTP links: {ESCAPED_FOREIGN}"
 
 
 def run_in_pane(server: TmuxServer, pane: str, folder: Path, command: str, shown: str) -> None:
@@ -466,6 +479,176 @@ class TestFollowALinkWithoutAnOpener:
 
     def test_should_say_that_xdg_open_is_missing_when_follow_cursor_finds_no_opener(self, shown: str) -> None:
         assert_that(shown).contains(NO_OPENER)
+
+
+def follow_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> None:
+    pane = screen.shown_pane
+    show_line(server, pane, server.work, line)
+    put_cursor_on(server, pane, shown)
+    screen.send(FOLLOW_KEY)
+
+
+def opened_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> list[str]:
+    already = len(server.opened())
+    follow_from_the_cursor(server, screen, line, shown)
+    server.wait_until(lambda: len(server.opened()) > already, WAIT_TIMEOUT)
+    return server.opened()[already:]
+
+
+def edited_from_the_cursor(server: TmuxServer, screen: Screen, line: str, shown: str) -> list[str]:
+    already = len(server.edited())
+    follow_from_the_cursor(server, screen, line, shown)
+    server.wait_until(lambda: len(server.edited()) > already, WAIT_TIMEOUT)
+    server.wait_until(lambda: floating_panes(server) == [], WAIT_TIMEOUT)
+    edits = server.edited()[already:]
+    return [part if part.startswith("+") else resolved(part) for part in edits[0][1:]] if edits else []
+
+
+@dataclass(frozen=True)
+class Bracketed:
+    selected: list[str]
+    on_the_last_bracket: list[str]
+    unpaired: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAMarkdownLinkWithBracketsInItsTarget:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def bracketed(cls, server: TmuxServer, screen: Screen) -> Bracketed:
+        return Bracketed(
+            selected=opened_by_following(server, screen, f"[the article]({ARTICLE})"),
+            on_the_last_bracket=opened_from_the_cursor(server, screen, TWO_LINKS, ") now"),
+            unpaired=opened_from_the_cursor(server, screen, TWO_LINKS, "page]"),
+        )
+
+    def test_should_open_the_whole_address_when_follow_selection_is_on_a_markdown_link_whose_target_holds_brackets(
+        self, bracketed: Bracketed
+    ) -> None:
+        assert_that(bracketed.selected).is_equal_to([ARTICLE])
+
+    def test_should_open_the_whole_address_when_follow_cursor_is_on_the_last_bracket_of_a_link_whose_target_holds_some(
+        self, bracketed: Bracketed
+    ) -> None:
+        assert_that(bracketed.on_the_last_bracket).is_equal_to([ARTICLE])
+
+    def test_should_end_the_target_at_its_first_bracket_when_follow_cursor_is_on_a_link_whose_brackets_do_not_pair_up(
+        self, bracketed: Bracketed
+    ) -> None:
+        assert_that(bracketed.unpaired).is_equal_to([UNPAIRED])
+
+
+@dataclass(frozen=True)
+class Titled:
+    double_quoted: list[str]
+    single_quoted: list[str]
+    on_the_title: list[str]
+
+
+@pytest.mark.server_settings(VI_KEYS)
+class TestFollowAMarkdownLinkWithATitle:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def titled(cls, server: TmuxServer, screen: Screen) -> Titled:
+        return Titled(
+            double_quoted=opened_by_following(server, screen, f'see [the page]({TITLED} "Its title") now'),
+            single_quoted=opened_by_following(server, screen, f"see [the page]({TITLED} 'Its title') now"),
+            on_the_title=opened_from_the_cursor(server, screen, TITLED_LINE, "title"),
+        )
+
+    def test_should_leave_out_a_title_in_double_quotes_when_follow_selection_is_on_a_markdown_link_with_one(
+        self, titled: Titled
+    ) -> None:
+        assert_that(titled.double_quoted).is_equal_to([TITLED])
+
+    def test_should_leave_out_a_title_in_single_quotes_when_follow_selection_is_on_a_markdown_link_with_one(
+        self, titled: Titled
+    ) -> None:
+        assert_that(titled.single_quoted).is_equal_to([TITLED])
+
+    def test_should_leave_out_the_title_when_follow_cursor_is_on_the_title_of_a_markdown_link(
+        self, titled: Titled
+    ) -> None:
+        assert_that(titled.on_the_title).is_equal_to([TITLED])
+
+
+@dataclass(frozen=True)
+class Escaped:
+    file: str
+    percent: str
+    doubly: str
+    spaces: list[str]
+    percent_sign: list[str]
+    lone_percent: list[str]
+    from_the_cursor: list[str]
+    address: list[str]
+    file_link: list[str]
+    foreign: str
+
+
+@pytest.mark.server_settings(VI_KEYS, LONG_MESSAGES)
+class TestFollowAMarkdownLinkWithPercentEscapes:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def escaped(cls, server: TmuxServer, screen: Screen) -> Escaped:
+        work = server.work
+        file = written(work, ESCAPED_NAME)
+        percent = written(work, PERCENT_NAME)
+        doubly = written(work, DOUBLY_ESCAPED_NAME)
+        spaces = edited_by_following(server, screen, f"see [the file]({work}/{ESCAPED}) here")
+        percent_sign = edited_by_following(server, screen, f"see [the file]({work}/100%25.txt) here")
+        lone_percent = edited_by_following(server, screen, f"see [the file]({work}/{PERCENT_NAME}) here")
+        from_the_cursor = edited_from_the_cursor(server, screen, ESCAPED_LINE, "Folder")
+        address = opened_by_following(server, screen, f"see [the page]({ESCAPED_ADDRESS}) here")
+        file_link = edited_by_following(server, screen, f"see [the file](file://{work}/100%2520.txt) here")
+        follow_selection(server, screen, f"see [the page]({ESCAPED_FOREIGN}) here")
+        return Escaped(
+            file=str(file),
+            percent=str(percent),
+            doubly=str(doubly),
+            spaces=spaces,
+            percent_sign=percent_sign,
+            lone_percent=lone_percent,
+            from_the_cursor=from_the_cursor,
+            address=address,
+            file_link=file_link,
+            foreign=screen.wait_for_text(NOT_FOLLOWING_FOREIGN, WAIT_TIMEOUT),
+        )
+
+    def test_should_open_the_file_named_with_spaces_when_follow_selection_is_on_a_markdown_link_escaping_them(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.spaces).is_equal_to([escaped.file])
+
+    def test_should_open_the_file_named_with_a_percent_sign_when_follow_selection_is_on_a_link_escaping_it(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.percent_sign).is_equal_to([escaped.percent])
+
+    def test_should_keep_a_percent_sign_when_follow_selection_is_on_a_markdown_link_where_it_starts_no_escape(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.lone_percent).is_equal_to([escaped.percent])
+
+    def test_should_open_the_file_at_its_line_when_follow_cursor_is_on_a_markdown_link_escaping_its_spaces(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.from_the_cursor).is_equal_to([f"+{FILE_LINE}", resolved(escaped.file)])
+
+    def test_should_keep_the_escapes_of_a_web_address_when_follow_selection_is_on_a_markdown_link_to_it(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.address).is_equal_to([ESCAPED_ADDRESS])
+
+    def test_should_decode_a_file_link_once_when_follow_selection_is_on_a_markdown_link_to_it(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.file_link).is_equal_to([escaped.doubly])
+
+    def test_should_name_another_kind_of_link_as_written_when_follow_selection_is_on_a_markdown_link_to_it(
+        self, escaped: Escaped
+    ) -> None:
+        assert_that(escaped.foreign).contains(NOT_FOLLOWING_FOREIGN)
 
 
 @dataclass(frozen=True)
