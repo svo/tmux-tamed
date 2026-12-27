@@ -65,10 +65,6 @@ def press(screen: Screen, key: str) -> None:
     screen.send(PREFIX, key)
 
 
-def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
-    return server.tmux("display-message", "-p", "-c", screen.client, fmt)
-
-
 def window_pane(server: TmuxServer, name: str) -> str:
     return server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-n", name, "-t", f"{SESSION}:")
 
@@ -248,9 +244,9 @@ class TestBookmarksMenuGoesToABookmarkedPane:
         press(screen, MENU_KEY)
         menu = screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
         screen.send("1")
-        server.wait_until(lambda: client_format(server, screen, "#{session_name}") == OTHER_SESSION, WAIT_TIMEOUT)
+        server.wait_until(lambda: screen.client_format("#{session_name}") == OTHER_SESSION, WAIT_TIMEOUT)
         server.wait_until(lambda: server.display("#{pane_in_mode}", start) == IN_NO_MODE, WAIT_TIMEOUT)
-        return Chosen(client_format(server, screen, "#{session_name}"), server.display("#{pane_in_mode}", start), menu)
+        return Chosen(screen.client_format("#{session_name}"), server.display("#{pane_in_mode}", start), menu)
 
     def test_should_list_the_bookmarked_pane_when_bookmarks_menu_opens(self, chosen: Chosen) -> None:
         assert_that(chosen.menu).contains(OTHER_SESSION)
@@ -295,11 +291,9 @@ class TestNumberTypedTogetherWithTheBookmarksMenuKey:
         server.tmux("set-option", "-p", "-t", first, "@tamed_bookmark", STAMP)
         server.tmux("set-option", "-p", "-t", second, "@tamed_bookmark", LATER_STAMP)
         screen.send(PREFIX, MENU_KEY, "2")
-        server.wait_until(lambda: client_format(server, screen, "#{pane_id}") == second, WAIT_TIMEOUT)
-        server.wait_until(lambda: client_format(server, screen, "#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
-        return ChosenAhead(
-            second, client_format(server, screen, "#{pane_id}"), client_format(server, screen, "#{client_key_table}")
-        )
+        server.wait_until(lambda: screen.client_format("#{pane_id}") == second, WAIT_TIMEOUT)
+        server.wait_until(lambda: screen.client_format("#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+        return ChosenAhead(second, screen.client_format("#{pane_id}"), screen.client_format("#{client_key_table}"))
 
     def test_should_go_to_the_second_bookmark_when_a_number_is_typed_together_with_the_bookmarks_menu_key(
         self, chosen: ChosenAhead
@@ -327,7 +321,7 @@ class TestClickOnARowOfTheBookmarksMenu:
         pane = screen.shown_pane
         press(screen, MENU_KEY)
         screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
-        server.wait_until(lambda: client_format(server, screen, "#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+        server.wait_until(lambda: screen.client_format("#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
         screen.click(BOOKMARK_THIS_PANE)
         menu = screen.wait_for_text_gone(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
         server.wait_until(lambda: bookmark_of(server, pane) != "", CLICK_TIMEOUT)
@@ -362,8 +356,8 @@ class TestBookmarksMenuGoesToASessionNamedWithADash:
         press(screen, MENU_KEY)
         menu = screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
         screen.send("1")
-        server.wait_until(lambda: client_format(server, screen, "#{session_name}") == DASHED_SESSION, WAIT_TIMEOUT)
-        return ChosenWithADash(menu, client_format(server, screen, "#{session_name}"))
+        server.wait_until(lambda: screen.client_format("#{session_name}") == DASHED_SESSION, WAIT_TIMEOUT)
+        return ChosenWithADash(menu, screen.client_format("#{session_name}"))
 
     def test_should_show_the_whole_session_name_when_bookmarks_menu_lists_a_session_named_with_a_dash(
         self, chosen: ChosenWithADash

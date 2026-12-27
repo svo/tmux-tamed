@@ -122,10 +122,6 @@ def key_table_of(server: TmuxServer, screen: Screen) -> str:
     return server.tmux("display-message", "-p", "-c", screen.client, "#{client_key_table}")
 
 
-def session_of(server: TmuxServer, screen: Screen) -> str:
-    return server.tmux("display-message", "-p", "-c", screen.client, "#{session_name}")
-
-
 def saved_folder(server: TmuxServer) -> Path:
     return server.home / ".local" / "share" / "tmux" / "workspaces"
 
@@ -1961,7 +1957,7 @@ class TestNumberTypedTogetherWithTheDeleteKeyOfTheWorkspacesMenu:
         screen.send("d", "1")
         removal_menu = screen.wait_for_text(REMOVAL_MENU, WAIT_TIMEOUT)
         server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE, WAIT_TIMEOUT)
-        return RemovalTypedAhead(removal_menu, session_of(server, screen), key_table_of(server, screen))
+        return RemovalTypedAhead(removal_menu, screen.client_format("#{session_name}"), key_table_of(server, screen))
 
     def test_should_open_the_delete_menu_when_a_number_is_typed_together_with_the_delete_key_of_workspaces_menu(
         self, typed: RemovalTypedAhead

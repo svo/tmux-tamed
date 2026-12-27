@@ -559,14 +559,6 @@ def shared_tie(server: TmuxServer, screen: Screen, shell: str, second: int, fake
     return SharedTie(sessions, browse_sessions(server, screen))
 
 
-def shown_to(server: TmuxServer, screen: Screen, fmt: str) -> str:
-    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", fmt)
-
-
-def pane_shown(server: TmuxServer, screen: Screen) -> str:
-    return shown_to(server, screen, "#{pane_id}")
-
-
 def mode_of(server: TmuxServer, pane: str) -> str:
     return server.display("#{pane_mode}", pane)
 
@@ -580,10 +572,10 @@ def capture_of(server: TmuxServer, pane: str) -> str:
 
 
 def follow_the_next_key(server: TmuxServer, screen: Screen) -> str:
-    before = pane_shown(server, screen)
+    before = screen.shown_pane
     screen.send(PREFIX, NEXT_KEY)
-    server.wait_until(lambda: pane_shown(server, screen) != before)
-    return pane_shown(server, screen)
+    server.wait_until(lambda: screen.shown_pane != before)
+    return screen.shown_pane
 
 
 def split_window(server: TmuxServer) -> str:
@@ -657,7 +649,7 @@ def an_agent_zoomed_beside_a_shell(server: TmuxServer) -> FakeAgent:
 def hop(server: TmuxServer, screen: Screen, expected: str) -> Hop:
     zoomed = zoom_of(server, expected)
     landed = follow_the_next_key(server, screen)
-    return Hop(landed, (zoomed, shown_to(server, screen, "#{window_zoomed_flag}")))
+    return Hop(landed, (zoomed, screen.client_format("#{window_zoomed_flag}")))
 
 
 def pick_from_the_menu_key(server: TmuxServer, screen: Screen, shell: str, hidden: str) -> ZoomedPick:
@@ -667,9 +659,9 @@ def pick_from_the_menu_key(server: TmuxServer, screen: Screen, shell: str, hidde
     opened = mode_of(server, shell)
     screen.send(FIRST_ENTRY)
     screen.send("Enter")
-    server.wait_until(lambda: pane_shown(server, screen) != shell)
-    landed = pane_shown(server, screen)
-    after = shown_to(server, screen, "#{window_zoomed_flag}")
+    server.wait_until(lambda: screen.shown_pane != shell)
+    landed = screen.shown_pane
+    after = screen.client_format("#{window_zoomed_flag}")
     server.wait_until(lambda: mode_of(server, shell) != opened, LEAVE_TIMEOUT)
     return ZoomedPick(hidden, landed, (zoomed, after), (opened, mode_of(server, shell)))
 
@@ -906,8 +898,8 @@ class PressedTwice:
 
 def press_the_next_key_twice(server: TmuxServer, screen: Screen, expected: str) -> str:
     screen.send(PREFIX, NEXT_KEY, PREFIX, NEXT_KEY)
-    server.wait_until(lambda: pane_shown(server, screen) == expected, PRESSES_TIMEOUT)
-    return pane_shown(server, screen)
+    server.wait_until(lambda: screen.shown_pane == expected, PRESSES_TIMEOUT)
+    return screen.shown_pane
 
 
 class TestNextKeyPressedTwiceInARow:
@@ -1180,8 +1172,8 @@ class TypedTogether:
     table: str
 
 
-def key_table_of(server: TmuxServer, screen: Screen) -> str:
-    return shown_to(server, screen, "#{client_key_table}")
+def key_table_of(screen: Screen) -> str:
+    return screen.client_format("#{client_key_table}")
 
 
 class TestNumberTypedTogetherWithTheSessionsMenuKey:
@@ -1191,8 +1183,8 @@ class TestNumberTypedTogetherWithTheSessionsMenuKey:
         server.tmux("new-session", "-d", "-s", SPARE_SESSION)
         screen.send(PREFIX, MENU_KEY, "1")
         screen.wait_for_text(CLOSE)
-        server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE)
-        return TypedTogether(shown_to(server, screen, "#{session_name}"), key_table_of(server, screen))
+        server.wait_until(lambda: key_table_of(screen) == ROOT_TABLE)
+        return TypedTogether(screen.client_format("#{session_name}"), key_table_of(screen))
 
     def test_should_stay_in_the_session_when_a_number_is_typed_together_with_the_sessions_menu_key(
         self, typed: TypedTogether
@@ -1236,11 +1228,11 @@ def click_the_row_of(server: TmuxServer, screen: Screen, session: str) -> Clicke
     shell = screen.shown_pane
     screen.send(PREFIX, MENU_KEY)
     screen.wait_for_text(CLOSE)
-    server.wait_until(lambda: key_table_of(server, screen) == ROOT_TABLE)
+    server.wait_until(lambda: key_table_of(screen) == ROOT_TABLE)
     screen.click(f"{MENU_BORDER} {session}")
     closed = screen.wait_for_text_gone(CLOSE)
-    server.wait_until(lambda: shown_to(server, screen, "#{session_name}") != tmux.SESSION, LEAVE_TIMEOUT)
-    return ClickedRow(closed, shown_to(server, screen, "#{session_name}"), mode_of(server, shell))
+    server.wait_until(lambda: screen.client_format("#{session_name}") != tmux.SESSION, LEAVE_TIMEOUT)
+    return ClickedRow(closed, screen.client_format("#{session_name}"), mode_of(server, shell))
 
 
 @pytest.mark.server_settings(MOUSE_ON)

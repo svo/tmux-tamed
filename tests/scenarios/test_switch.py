@@ -88,10 +88,6 @@ def press(screen: Screen, key: str) -> None:
     screen.send(PREFIX, key)
 
 
-def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
-    return server.tmux("display-message", "-p", "-c", screen.client, fmt)
-
-
 def make_project(folder: Path) -> Path:
     (folder / ".git").mkdir(parents=True)
     return folder
@@ -102,8 +98,8 @@ def project_row(name: str) -> str:
 
 
 def switched_to(server: TmuxServer, screen: Screen, name: str) -> str:
-    server.wait_until(lambda: client_format(server, screen, "#{session_name}") == name, WAIT_TIMEOUT)
-    return client_format(server, screen, "#{session_name}")
+    server.wait_until(lambda: screen.client_format("#{session_name}") == name, WAIT_TIMEOUT)
+    return screen.client_format("#{session_name}")
 
 
 def opened(screen: Screen) -> None:
@@ -237,9 +233,7 @@ class TestSwitchCreatesASessionForAProject:
         screen.wait_for_capture(lambda capture: ONE_MATCH in capture and HOME_PROJECT in capture, WAIT_TIMEOUT)
         screen.send("Enter")
         session = switched_to(server, screen, HOME_PROJECT)
-        return CreatedForAProject(
-            listed, session, client_format(server, screen, "#{session_path}"), str(expected.resolve())
-        )
+        return CreatedForAProject(listed, session, screen.client_format("#{session_path}"), str(expected.resolve()))
 
     def test_should_name_a_nested_project_by_its_folders_when_tamed_project_roots_is_set(
         self, created: CreatedForAProject
@@ -306,7 +300,7 @@ class TestSwitchCreatesASessionInAFolderHoldingStyleMarkup:
         screen.wait_for_capture(lambda capture: ONE_MATCH in capture and STYLED_PROJECT in capture, WAIT_TIMEOUT)
         screen.send("Enter")
         switched_to(server, screen, STYLED_SESSION)
-        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(styled)))
+        return Placed(screen.client_format("#{session_path}"), resolved(str(styled)))
 
     def test_should_start_the_session_in_a_project_folder_holding_style_markup_when_switch_choose_creates_it(
         self, placed: Placed
@@ -322,14 +316,14 @@ class TestSwitchCreatesASessionAsTypedInAFolderEndingInASemicolon:
         here.mkdir()
         server.tmux("new-window", "-c", argument(str(here)))
         server.wait_until(
-            lambda: resolved(client_format(server, screen, "#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
+            lambda: resolved(screen.client_format("#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
         )
         opened(screen)
         screen.send(TYPED_IN_SEMICOLON_FOLDER)
         screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
         screen.send("M-Enter")
         switched_to(server, screen, TYPED_IN_SEMICOLON_FOLDER)
-        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(here)))
+        return Placed(screen.client_format("#{session_path}"), resolved(str(here)))
 
     def test_should_start_the_session_in_the_panes_folder_when_switch_choose_runs_in_a_folder_ending_in_a_semicolon(
         self, placed: Placed
@@ -345,14 +339,14 @@ class TestSwitchCreatesASessionAsTypedInAFolderHoldingALineBreak:
         here.mkdir()
         server.tmux("new-window", "-c", str(here))
         server.wait_until(
-            lambda: resolved(client_format(server, screen, "#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
+            lambda: resolved(screen.client_format("#{pane_current_path}")) == resolved(str(here)), WAIT_TIMEOUT
         )
         opened(screen)
         screen.send(TYPED_IN_LINE_BREAK_FOLDER)
         screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
         screen.send("M-Enter")
         switched_to(server, screen, TYPED_IN_LINE_BREAK_FOLDER)
-        return Placed(client_format(server, screen, "#{session_path}"), resolved(str(here)))
+        return Placed(screen.client_format("#{session_path}"), resolved(str(here)))
 
     def test_should_start_the_session_in_the_panes_folder_when_switch_choose_runs_in_a_folder_holding_a_line_break(
         self, placed: Placed
@@ -373,9 +367,9 @@ def chosen_as_typed(server: TmuxServer, screen: Screen, name: str, expected: str
     screen.send(name)
     screen.wait_for_text(f"{PROMPT} {name}", WAIT_TIMEOUT)
     screen.send("M-Enter")
-    server.wait_until(lambda: client_format(server, screen, "#{session_id}") == expected, WAIT_TIMEOUT)
+    server.wait_until(lambda: screen.client_format("#{session_id}") == expected, WAIT_TIMEOUT)
     screen.wait_for_text_gone(PROMPT, WAIT_TIMEOUT)
-    return client_format(server, screen, "#{session_id}")
+    return screen.client_format("#{session_id}")
 
 
 class TestSwitchToASessionWhoseNameHoldsABackslash:

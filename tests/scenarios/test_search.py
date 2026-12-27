@@ -194,10 +194,6 @@ class TreeDepartures:
     to_a_closed_pane: Departure
 
 
-def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
-    return server.tmux("display-message", "-p", "-c", screen.client, fmt)
-
-
 def background_pane(server: TmuxServer, command: str, *size: str) -> str:
     return server.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", OTHER_SESSION, *size, command)
 
@@ -271,10 +267,6 @@ def jumped_in(server: TmuxServer, screen: Screen, lines: str, last: str, query: 
     return cursor_of(server, pane)
 
 
-def pane_shown(server: TmuxServer, screen: Screen) -> str:
-    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", "#{pane_id}")
-
-
 def mode_of(server: TmuxServer, pane: str) -> str:
     return server.display("#{pane_mode}", pane)
 
@@ -318,7 +310,7 @@ def leave_tree(
     open_tree(server, screen, left, keys)
     open_search(screen, query)
     enter(screen)
-    return Departure(target, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+    return Departure(target, screen.shown_pane, mode_of(server, left), zoom_of(server, left))
 
 
 def escape_from_tree(server: TmuxServer, screen: Screen, left: str, query: str) -> Departure:
@@ -326,7 +318,7 @@ def escape_from_tree(server: TmuxServer, screen: Screen, left: str, query: str) 
     open_search(screen, query)
     screen.send("Escape")
     screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
-    return Departure(left, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+    return Departure(left, screen.shown_pane, mode_of(server, left), zoom_of(server, left))
 
 
 def jump_to_a_closed_pane(server: TmuxServer, screen: Screen, left: str, gone: str, query: str) -> Departure:
@@ -334,7 +326,7 @@ def jump_to_a_closed_pane(server: TmuxServer, screen: Screen, left: str, gone: s
     open_search(screen, query)
     server.tmux("kill-pane", "-t", gone)
     enter(screen)
-    return Departure(left, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+    return Departure(left, screen.shown_pane, mode_of(server, left), zoom_of(server, left))
 
 
 def jump_under_tree(server: TmuxServer, screen: Screen, pane: str, query: str) -> UnderTheTree:
@@ -358,11 +350,11 @@ class TestSearchGoesToTheChosenLine:
         )
         open_search(screen, MATCH)
         screen.send("Enter")
-        server.wait_until(lambda: client_format(server, screen, "#{pane_in_mode}") == IN_COPY_MODE, JUMP_TIMEOUT)
+        server.wait_until(lambda: screen.client_format("#{pane_in_mode}") == IN_COPY_MODE, JUMP_TIMEOUT)
         return Jumped(
-            client_format(server, screen, "#{session_name}"),
-            client_format(server, screen, "#{pane_in_mode}"),
-            client_format(server, screen, "#{copy_cursor_line}"),
+            screen.client_format("#{session_name}"),
+            screen.client_format("#{pane_in_mode}"),
+            screen.client_format("#{copy_cursor_line}"),
         )
 
     def test_should_go_to_the_session_of_the_match_when_search_choose_returns_it(self, jumped: Jumped) -> None:
@@ -663,7 +655,7 @@ class TestSearchIntoAPaneHiddenByAZoom:
         wait_for_row(server, hidden, LAST_SURROUNDING)
         open_search(screen, HIDDEN_QUERY)
         enter(screen)
-        return ZoomedJump(hidden, pane_shown(server, screen), zoom_of(server, hidden), cursor_of(server, hidden).line)
+        return ZoomedJump(hidden, screen.shown_pane, zoom_of(server, hidden), cursor_of(server, hidden).line)
 
     def test_should_keep_the_window_zoomed_when_search_choose_goes_to_a_pane_hidden_by_the_zoom(
         self, jumped: ZoomedJump

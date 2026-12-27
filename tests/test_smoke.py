@@ -7,8 +7,10 @@ from assertpy import assert_that
 from tests.support import agent, claude_code, fake_agent, plugin, processes, tmux
 from tests.support.agent import EPOCH, WAIT_TIMEOUT, FakeAgent
 from tests.support.claude_code import LABEL
+from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
+DETACHED_SESSION = "detached"
 GIVEN_SESSION = "given-session"
 GIVEN_SPLIT = "given-split"
 GIVEN_SHELL = "given-shell"
@@ -41,6 +43,14 @@ class WrapperObservations:
     erases_given_words: bool
     shows_usual_footer: bool
     erases_usual_footer: bool
+
+
+@dataclass(frozen=True)
+class ScreenObservations:
+    pane: str
+    session: str
+    shown_pane: str
+    shown_session: str
 
 
 def hook_command(wrapper: Path) -> str:
@@ -107,6 +117,14 @@ def wrappers(server: TmuxServer) -> WrapperObservations:
         shows_usual_footer,
         erases_usual_footer,
     )
+
+
+@pytest.fixture(scope="class")
+def shown_after_a_detached_session(server: TmuxServer, screen: Screen) -> ScreenObservations:
+    pane = server.display("#{pane_id}", tmux.SESSION)
+    session = server.display("#{session_id}", tmux.SESSION)
+    server.tmux("new-session", "-d", "-s", DETACHED_SESSION)
+    return ScreenObservations(pane, session, screen.shown_pane, screen.shown_session)
 
 
 class TestLoadedPlugin:
@@ -187,3 +205,15 @@ class TestFakeAgentThroughAGivenWrapper:
 
     def test_should_erase_the_usual_footer_when_busy_is_turned_off_again(self, wrappers: WrapperObservations) -> None:
         assert_that(wrappers.erases_usual_footer).is_true()
+
+
+class TestScreenAfterADetachedSession:
+    def test_should_name_the_pane_the_client_shows_when_a_detached_session_was_created_after_it(
+        self, shown_after_a_detached_session: ScreenObservations
+    ) -> None:
+        assert_that(shown_after_a_detached_session.shown_pane).is_equal_to(shown_after_a_detached_session.pane)
+
+    def test_should_name_the_session_the_client_shows_when_a_detached_session_was_created_after_it(
+        self, shown_after_a_detached_session: ScreenObservations
+    ) -> None:
+        assert_that(shown_after_a_detached_session.shown_session).is_equal_to(shown_after_a_detached_session.session)

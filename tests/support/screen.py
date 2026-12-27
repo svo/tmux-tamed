@@ -56,9 +56,12 @@ class Screen:
     def terminal_pid(self) -> int:
         return int(self.outer.display("#{pid}"))
 
+    def client_format(self, fmt: str) -> str:
+        return self.inner.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{self.client}}}", "-F", fmt)
+
     @property
     def shown_pane(self) -> str:
-        return self.inner.tmux("display-message", "-p", "-c", self.client, "#{pane_id}")
+        return self.client_format("#{pane_id}")
 
     @property
     def width(self) -> str:
@@ -81,7 +84,7 @@ class Screen:
 
     @property
     def shown_session(self) -> str:
-        return self.inner.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{self.client}}}", "-F", "#{session_id}")
+        return self.client_format("#{session_id}")
 
     def restart_status_timer(self) -> None:
         self.show(self.shown_session)
