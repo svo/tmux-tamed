@@ -4,7 +4,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import HEIGHT, WIDTH, TmuxServer
+from tests.support.tmux import HEIGHT, SESSION, WIDTH, TmuxServer
 
 PREFIX = "C-b"
 SEARCH_KEY = "F"
@@ -84,6 +84,31 @@ LAST_FIRST_ROW = "long line 00300"
 STARTING_QUERY = "long 00001"
 STARTING_LINES = "printf 'long line %05d\\n' $(seq 1 10); sleep 600"
 LAST_STARTING = "long line 00010"
+SLEEPING = "sleep 600"
+JOINED_LINE = "x" * 150
+HIDDEN_LINE = "elderberry behind the zoom"
+HIDDEN_QUERY = "elderberry"
+HIDDEN_LINES = f"seq 1 60; printf '%s\\n' '{JOINED_LINE}' '{HIDDEN_LINE}'; seq 61 80; sleep 600"
+ZOOMED = "1"
+UNZOOMED = "0"
+TREE_KEY = "w"
+PICKERS_UNDER_THE_TREE = ("D", "=", "C", TREE_KEY)
+COPIED_TEXT = "copied"
+TREE_MODE = "tree-mode"
+COPY_MODE = "copy-mode"
+NO_MODE = ""
+TREE_TIMEOUT = 5.0
+FAR_LINE = "apricot in another window"
+FAR_QUERY = "apricot"
+NEIGHBOUR_LINE = "bilberry beside the tree"
+NEIGHBOUR_QUERY = "bilberry"
+UNDER_LINE = "cranberry under the tree"
+UNDER_QUERY = "cranberry"
+BEHIND_LINE = "damson behind a zoom"
+BEHIND_QUERY = "damson"
+GONE_LINE = "quince in a pane that closes"
+GONE_QUERY = "quince"
+LAST_PRINTED = "40"
 
 
 @dataclass(frozen=True)
@@ -97,6 +122,41 @@ class Jumped:
 class Cursor:
     line: str
     column: str
+
+
+@dataclass(frozen=True)
+class ZoomedJump:
+    hidden: str
+    shown: str
+    zoomed: str
+    cursor_line: str
+
+
+@dataclass(frozen=True)
+class Departure:
+    target: str
+    shown: str
+    mode: str
+    zoomed: str
+
+
+@dataclass(frozen=True)
+class UnderTheTree:
+    mode: str
+    cursor_line: str
+    zoomed: str
+    mode_under_copy_mode: str
+
+
+@dataclass(frozen=True)
+class TreeDepartures:
+    to_another_window: Departure
+    over_pickers: Departure
+    to_a_neighbour: Departure
+    over_a_zoom: Departure
+    under_the_tree: UnderTheTree
+    escaped: Departure
+    to_a_closed_pane: Departure
 
 
 def client_format(server: TmuxServer, screen: Screen, fmt: str) -> str:
@@ -141,6 +201,83 @@ def jumped_in(server: TmuxServer, screen: Screen, lines: str, last: str, query: 
     open_search(screen, query)
     enter(screen)
     return cursor_of(server, pane)
+
+
+def pane_shown(server: TmuxServer, screen: Screen) -> str:
+    return server.tmux("list-clients", "-f", f"#{{==:#{{client_name}},{screen.client}}}", "-F", "#{pane_id}")
+
+
+def mode_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{pane_mode}", pane)
+
+
+def zoom_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{window_zoomed_flag}", pane)
+
+
+def printing(line: str) -> str:
+    return f"seq 1 30; printf '%s\\n' '{line}'; seq 31 {LAST_PRINTED}; sleep 600"
+
+
+def split_window(server: TmuxServer, first: str, second: str) -> tuple[str, str]:
+    left = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", first)
+    beside = server.tmux("split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-t", left, second)
+    return left, beside
+
+
+def zoomed_away_from(server: TmuxServer, lines: str) -> str:
+    shown = background_pane(server, SLEEPING, *SCREEN_SIZE)
+    hidden = server.tmux("split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-t", shown, lines)
+    server.tmux("resize-pane", "-Z", "-t", shown)
+    return hidden
+
+
+def open_picker(server: TmuxServer, screen: Screen, pane: str, key: str) -> None:
+    before = mode_of(server, pane)
+    screen.send(PREFIX, key)
+    server.wait_until(lambda: mode_of(server, pane) != before, TREE_TIMEOUT)
+
+
+def open_tree(server: TmuxServer, screen: Screen, pane: str, keys: tuple[str, ...] = (TREE_KEY,)) -> None:
+    screen.show(pane)
+    for key in keys:
+        open_picker(server, screen, pane, key)
+
+
+def leave_tree(
+    server: TmuxServer, screen: Screen, left: str, target: str, query: str, keys: tuple[str, ...] = (TREE_KEY,)
+) -> Departure:
+    open_tree(server, screen, left, keys)
+    open_search(screen, query)
+    enter(screen)
+    return Departure(target, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+
+
+def escape_from_tree(server: TmuxServer, screen: Screen, left: str, query: str) -> Departure:
+    open_tree(server, screen, left)
+    open_search(screen, query)
+    screen.send("Escape")
+    screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+    return Departure(left, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+
+
+def jump_to_a_closed_pane(server: TmuxServer, screen: Screen, left: str, gone: str, query: str) -> Departure:
+    open_tree(server, screen, left)
+    open_search(screen, query)
+    server.tmux("kill-pane", "-t", gone)
+    enter(screen)
+    return Departure(left, pane_shown(server, screen), mode_of(server, left), zoom_of(server, left))
+
+
+def jump_under_tree(server: TmuxServer, screen: Screen, pane: str, query: str) -> UnderTheTree:
+    open_tree(server, screen, pane)
+    open_search(screen, query)
+    enter(screen)
+    mode = mode_of(server, pane)
+    line = cursor_of(server, pane).line
+    zoomed = zoom_of(server, pane)
+    server.tmux("send-keys", "-t", pane, "-X", "cancel")
+    return UnderTheTree(mode, line, zoomed, mode_of(server, pane))
 
 
 class TestSearchGoesToTheChosenLine:
@@ -380,3 +517,150 @@ class TestSearchForAWordThatStartsTheFirstRowOfAPane:
 
     def test_should_keep_the_cursor_on_the_first_row_when_the_row_starts_with_the_word(self, jumped: Cursor) -> None:
         assert_that(jumped.line).is_equal_to(FIRST_ROW)
+
+
+class TestSearchIntoAPaneHiddenByAZoom:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def jumped(cls, server: TmuxServer, screen: Screen) -> ZoomedJump:
+        hidden = zoomed_away_from(server, HIDDEN_LINES)
+        wait_for_row(server, hidden, LAST_SURROUNDING)
+        open_search(screen, HIDDEN_QUERY)
+        enter(screen)
+        return ZoomedJump(hidden, pane_shown(server, screen), zoom_of(server, hidden), cursor_of(server, hidden).line)
+
+    def test_should_keep_the_window_zoomed_when_search_choose_goes_to_a_pane_hidden_by_the_zoom(
+        self, jumped: ZoomedJump
+    ) -> None:
+        assert_that(jumped.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_show_the_hidden_pane_when_search_choose_goes_to_a_pane_hidden_by_the_zoom(
+        self, jumped: ZoomedJump
+    ) -> None:
+        assert_that(jumped.shown).is_equal_to(jumped.hidden)
+
+    def test_should_put_the_cursor_on_the_chosen_line_when_the_zoom_joins_a_wrapped_line_above_it(
+        self, jumped: ZoomedJump
+    ) -> None:
+        assert_that(jumped.cursor_line).is_equal_to(HIDDEN_LINE)
+
+
+class TestSearchOpenedOverAWindowTree:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def departures(cls, server: TmuxServer, screen: Screen) -> TreeDepartures:
+        far = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", printing(FAR_LINE))
+        left, _ = split_window(server, SLEEPING, SLEEPING)
+        stacked, _ = split_window(server, SLEEPING, SLEEPING)
+        server.tmux("set-buffer", COPIED_TEXT)
+        beside_neighbour, neighbour = split_window(server, SLEEPING, printing(NEIGHBOUR_LINE))
+        beside_hidden, hidden = split_window(server, SLEEPING, printing(BEHIND_LINE))
+        server.tmux("resize-pane", "-Z", "-t", beside_hidden)
+        under, _ = split_window(server, printing(UNDER_LINE), SLEEPING)
+        escaped, _ = split_window(server, SLEEPING, SLEEPING)
+        beside_gone, _ = split_window(server, SLEEPING, SLEEPING)
+        gone = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", printing(GONE_LINE))
+        for pane in (far, neighbour, hidden, under, gone):
+            wait_for_row(server, pane, LAST_PRINTED)
+        return TreeDepartures(
+            leave_tree(server, screen, left, far, FAR_QUERY),
+            leave_tree(server, screen, stacked, far, FAR_QUERY, PICKERS_UNDER_THE_TREE),
+            leave_tree(server, screen, beside_neighbour, neighbour, NEIGHBOUR_QUERY),
+            leave_tree(server, screen, beside_hidden, hidden, BEHIND_QUERY),
+            jump_under_tree(server, screen, under, UNDER_QUERY),
+            escape_from_tree(server, screen, escaped, FAR_QUERY),
+            jump_to_a_closed_pane(server, screen, beside_gone, gone, GONE_QUERY),
+        )
+
+    def test_should_close_the_tree_in_the_pane_left_when_search_choose_goes_to_another_window(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_another_window.mode).is_equal_to(NO_MODE)
+
+    def test_should_remove_the_zoom_the_tree_added_when_search_choose_goes_to_another_window(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_another_window.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_go_to_the_chosen_pane_when_search_choose_is_opened_over_a_window_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_another_window.shown).is_equal_to(departures.to_another_window.target)
+
+    def test_should_close_every_picker_stacked_in_the_pane_left_when_search_choose_goes_to_another_window(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_pickers.mode).is_equal_to(NO_MODE)
+
+    def test_should_remove_the_zoom_the_first_picker_added_when_search_choose_leaves_a_stack_of_pickers(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_pickers.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_close_the_tree_when_search_choose_goes_to_another_pane_of_its_window(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_neighbour.mode).is_equal_to(NO_MODE)
+
+    def test_should_leave_the_window_unzoomed_when_search_choose_goes_to_another_pane_of_the_window_of_the_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_neighbour.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_show_the_other_pane_when_search_choose_goes_to_another_pane_of_the_window_of_the_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_neighbour.shown).is_equal_to(departures.to_a_neighbour.target)
+
+    def test_should_close_the_tree_when_search_choose_leaves_a_window_zoomed_before_the_tree_opened(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_a_zoom.mode).is_equal_to(NO_MODE)
+
+    def test_should_keep_the_zoom_set_before_the_tree_opened_when_search_choose_goes_to_a_pane_hidden_by_it(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_a_zoom.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_show_the_hidden_pane_when_search_choose_leaves_a_tree_opened_over_a_zoom(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.over_a_zoom.shown).is_equal_to(departures.over_a_zoom.target)
+
+    def test_should_show_the_pane_under_the_tree_in_copy_mode_when_search_choose_goes_to_a_line_of_it(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.under_the_tree.mode).is_equal_to(COPY_MODE)
+
+    def test_should_put_the_cursor_on_the_chosen_line_when_search_choose_goes_to_a_line_of_the_pane_under_the_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.under_the_tree.cursor_line).is_equal_to(UNDER_LINE)
+
+    def test_should_remove_the_zoom_the_tree_added_when_search_choose_goes_to_a_line_of_the_pane_under_it(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.under_the_tree.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_leave_no_tree_under_copy_mode_when_search_choose_goes_to_a_line_of_the_pane_under_the_tree(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.under_the_tree.mode_under_copy_mode).is_equal_to(NO_MODE)
+
+    def test_should_keep_the_tree_open_when_search_open_is_closed_with_escape(self, departures: TreeDepartures) -> None:
+        assert_that(departures.escaped.mode).is_equal_to(TREE_MODE)
+
+    def test_should_keep_the_zoom_of_the_tree_when_search_open_is_closed_with_escape(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.escaped.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_remove_the_zoom_the_tree_added_when_search_choose_picks_a_line_of_a_pane_that_has_closed(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_closed_pane.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_stay_on_the_pane_left_when_search_choose_picks_a_line_of_a_pane_that_has_closed(
+        self, departures: TreeDepartures
+    ) -> None:
+        assert_that(departures.to_a_closed_pane.shown).is_equal_to(departures.to_a_closed_pane.target)
