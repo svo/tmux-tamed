@@ -53,6 +53,8 @@ FIRST_ROW = "1"
 TYPED_ELSEWHERE = "zqz"
 PANE_NOT_FOUND = "Can't find pane: "
 SHARED_ROW = re.compile(rf"\S+ › \d+:{SHARED_WINDOW}")
+ZOOMED = "1"
+UNZOOMED = "0"
 
 
 def bookmark_of(server: TmuxServer, pane: str) -> str:
@@ -126,6 +128,16 @@ def open_menu_for(server: TmuxServer, screen: Screen) -> None:
 def choose_the_first_row(server: TmuxServer, screen: Screen, pane: str) -> None:
     screen.send(FIRST_ROW)
     server.wait_until(lambda: shown_to(server, screen, "#{pane_id}") == pane, WAIT_TIMEOUT)
+
+
+def split_window(server: TmuxServer) -> tuple[str, str]:
+    first = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:")
+    beside = server.tmux("split-window", "-d", "-h", "-P", "-F", "#{pane_id}", "-t", first)
+    return first, beside
+
+
+def zoom_of(server: TmuxServer, pane: str) -> str:
+    return server.display("#{window_zoomed_flag}", pane)
 
 
 @dataclass(frozen=True)
@@ -520,6 +532,82 @@ class TestBookmarkOfAPaneClosedWhileTheMenuIsOpen:
         self, closed: ClosedMeanwhile
     ) -> None:
         assert_that(closed.shown).contains(f"{PANE_NOT_FOUND}{closed.pane}")
+
+
+@dataclass(frozen=True)
+class Arrival:
+    bookmark: str
+    shown: str
+    zoomed: str
+
+
+def arrival_at(server: TmuxServer, screen: Screen, opened_from: str, bookmark: str) -> Arrival:
+    server.tmux("set-option", "-p", "-t", bookmark, "@tamed_bookmark", STAMP)
+    screen.show(opened_from)
+    press(screen, MENU_KEY)
+    screen.wait_for_text(BOOKMARK_THIS_PANE, WAIT_TIMEOUT)
+    choose_the_first_row(server, screen, bookmark)
+    arrival = Arrival(bookmark, shown_to(server, screen, "#{pane_id}"), zoom_of(server, bookmark))
+    server.tmux("set-option", "-pu", "-t", bookmark, "@tamed_bookmark")
+    return arrival
+
+
+@dataclass(frozen=True)
+class ZoomedArrivals:
+    elsewhere: Arrival
+    beside: Arrival
+
+
+class TestBookmarkBehindAZoomedPane:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def arrivals(cls, server: TmuxServer, screen: Screen) -> ZoomedArrivals:
+        start = screen.shown_pane
+        zoomed_elsewhere, hidden_elsewhere = split_window(server)
+        server.tmux("resize-pane", "-Z", "-t", zoomed_elsewhere)
+        zoomed_here, hidden_here = split_window(server)
+        server.tmux("resize-pane", "-Z", "-t", zoomed_here)
+        return ZoomedArrivals(
+            arrival_at(server, screen, start, hidden_elsewhere), arrival_at(server, screen, zoomed_here, hidden_here)
+        )
+
+    def test_should_keep_the_window_zoomed_when_bookmarks_menu_goes_to_a_pane_hidden_by_the_zoom(
+        self, arrivals: ZoomedArrivals
+    ) -> None:
+        assert_that(arrivals.elsewhere.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_show_the_hidden_pane_when_bookmarks_menu_goes_to_a_pane_hidden_by_the_zoom(
+        self, arrivals: ZoomedArrivals
+    ) -> None:
+        assert_that(arrivals.elsewhere.shown).is_equal_to(arrivals.elsewhere.bookmark)
+
+    def test_should_keep_the_window_zoomed_when_bookmarks_menu_goes_to_a_pane_beside_the_zoomed_pane_it_opened_over(
+        self, arrivals: ZoomedArrivals
+    ) -> None:
+        assert_that(arrivals.beside.zoomed).is_equal_to(ZOOMED)
+
+    def test_should_move_the_zoom_onto_the_bookmark_when_bookmarks_menu_goes_to_a_pane_beside_the_zoomed_one(
+        self, arrivals: ZoomedArrivals
+    ) -> None:
+        assert_that(arrivals.beside.shown).is_equal_to(arrivals.beside.bookmark)
+
+
+class TestBookmarkBesideThePaneOfTheTree:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def arrival(cls, server: TmuxServer, screen: Screen) -> Arrival:
+        opened_from, bookmark = split_window(server)
+        return arrival_at(server, screen, opened_from, bookmark)
+
+    def test_should_leave_the_window_unzoomed_when_bookmarks_menu_goes_to_another_pane_of_the_window_of_the_tree(
+        self, arrival: Arrival
+    ) -> None:
+        assert_that(arrival.zoomed).is_equal_to(UNZOOMED)
+
+    def test_should_make_the_bookmark_the_shown_pane_when_bookmarks_menu_goes_to_another_pane_of_the_window_of_the_tree(
+        self, arrival: Arrival
+    ) -> None:
+        assert_that(arrival.shown).is_equal_to(arrival.bookmark)
 
 
 @dataclass(frozen=True)
