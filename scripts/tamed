@@ -179,9 +179,13 @@ answered)
     polls=0
     while sleep $((polls < 60 ? 1 : 5)); do
         polls=$((polls + 1))
-        read -r waiting token depth pattern <<EOF
-$(tmux display-message -p -t "$TMUX_PANE" '#{?@agent_waiting,1,0} #{@agent_asking}')
-EOF
+        asked=$(tmux display-message -p -t "$TMUX_PANE" '#{?@agent_waiting,1,0} #{@agent_asking}')
+        waiting=${asked%% *}
+        asked=${asked#* }
+        token=${asked%% *}
+        asked=${asked#* }
+        depth=${asked%% *}
+        pattern=${asked#* }
         [ "$waiting" = 1 ] && [ "$token" = "$2" ] || exit 0
         tmux capture-pane -p -t "$TMUX_PANE" | pattern=$pattern awk -v depth="$depth" '
             { row[NR] = $0 }
