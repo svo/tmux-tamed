@@ -22,7 +22,7 @@ class ToolKey:
 
 
 PALETTE = ToolKey("palette", "P", "Run a key binding from a searchable list", "choose")
-SEARCH = ToolKey("search", "F", "Search the text of every pane")
+SEARCH = ToolKey("search", "F", "Search the text of every pane", "choose")
 SWITCH = ToolKey("switch", "O", "Switch to a session, or create one for a project folder", "choose")
 BOOKMARK = ToolKey("bookmarks", "B", "Bookmark or unbookmark the active pane", "toggle")
 BOOKMARKS_MENU = ToolKey("bookmarks", "b", "Choose a bookmarked pane from a menu", "menu")
