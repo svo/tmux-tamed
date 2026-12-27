@@ -42,11 +42,14 @@ STALE_NAME = "stale-pick"
 LONG_NOTE = "Rename the window to bilby, after the marsupial of the desert"
 LONG_KEY = "Z"
 LONG_ROW = f"{LONG_NOTE}  {PREFIX} {LONG_KEY}"
-LONG_QUERY = "'bilby"
+LONG_QUERY = "bilby"
 NARROW_WIDTH = "80"
 SHORTEST_HEIGHT = "6"
 TOO_SHORT_HEIGHT = "5"
 TOO_SHORT = "The terminal is too short to list the key bindings"
+PREFIX_NOTE = f"Name the window {PREFIX_NAME}"
+LETTERS_IN_ORDER = "qka"
+PART_OF_A_WORD = "okka"
 
 
 def window_name(server: TmuxServer) -> str:
@@ -82,12 +85,12 @@ def shown_after(screen: Screen, query: str, text: str) -> str:
     return screen.wait_for_text(text, POPUP_TIMEOUT)
 
 
-def matches_of(screen: Screen, query: str) -> str:
+def matches_of(screen: Screen, query: str, count: str = NO_MATCH) -> str:
     opened(screen)
     screen.send(query)
-    shown = screen.wait_for_capture(lambda capture: query in capture and NO_MATCH in capture, POPUP_TIMEOUT)
-    screen.send("C-u", "Escape")
-    screen.wait_for_text_gone(PROMPT, POPUP_TIMEOUT)
+    shown = screen.wait_for_capture(lambda capture: query in capture and count in capture, POPUP_TIMEOUT)
+    screen.send("C-u")
+    closed(screen)
     return shown
 
 
@@ -296,6 +299,28 @@ class TestPaletteLeavesOutKeysItCannotRun:
 
     def test_should_leave_out_its_own_type_ahead_key_when_the_palette_lists_the_keys(self, listed: Listed) -> None:
         assert_that(listed.palette_type_ahead).contains(NO_MATCH)
+
+
+@dataclass(frozen=True)
+class Matched:
+    letters_in_order: str
+    part_of_a_word: str
+
+
+@pytest.mark.server_settings(f"bind-key -N '{PREFIX_NOTE}' Y rename-window {PREFIX_NAME}")
+class TestPaletteMatchesWordsAsTyped:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def matched(cls, screen: Screen) -> Matched:
+        return Matched(matches_of(screen, LETTERS_IN_ORDER), matches_of(screen, PART_OF_A_WORD, ONE_MATCH))
+
+    def test_should_list_no_row_when_the_typed_word_holds_only_letters_of_a_note_in_order(
+        self, matched: Matched
+    ) -> None:
+        assert_that(matched.letters_in_order).contains(NO_MATCH)
+
+    def test_should_list_the_row_when_the_typed_word_is_part_of_a_word_of_its_note(self, matched: Matched) -> None:
+        assert_that(matched.part_of_a_word).contains(PREFIX_NOTE)
 
 
 @pytest.mark.server_settings(f"bind-key -N '{LONG_NOTE}' {LONG_KEY} rename-window bilby")
