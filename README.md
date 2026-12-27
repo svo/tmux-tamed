@@ -54,8 +54,10 @@ git clone https://github.com/svo/tmux-tamed ~/.tmux/plugins/tmux-tamed
 and run its entry point from `~/.tmux.conf`, after any options:
 
 ```
-run-shell ~/.tmux/plugins/tmux-tamed/tamed.tmux
+run-shell '~/.tmux/plugins/tmux-tamed/tamed.tmux'
 ```
+
+Keep the single quotes. As it reads the file, tmux puts the home folder in place of a `~` that is not between single quotes, and `run-shell` hands the command to `sh`, which would split the path at a space in the home folder's name, so tamed would not load. Between single quotes the `~` reaches `sh`, which expands it as one word.
 
 tamed finds its own folder, so its hooks and keys work wherever it is. Sourcing `~/.tmux.conf` again adds nothing twice. On a tmux server older than 3.8, tamed changes nothing and shows `tamed needs tmux 3.8 or later, found tmux <version>`. When it loads as the server starts, before any client is attached, the message waits up to a minute for the first client. The version is the running server's, so after upgrading tmux, restart the server with `tmux kill-server` before tamed can load.
 

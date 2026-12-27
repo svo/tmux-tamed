@@ -1,6 +1,7 @@
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Self
 
 import pytest
@@ -109,6 +110,7 @@ CROWDED_CLIENT = "120"
 ROOM_BESIDE_THE_NAMES = "160"
 JUST_SHORT_OF_THE_ROOM = "159"
 UNHURRIED_QUIET = "600"
+HOME_WITH_A_SPACE = "home with a space"
 
 
 def quoted(value: str) -> str:
@@ -994,3 +996,37 @@ class TestLoadedAtStart:
         self, started: Started
     ) -> None:
         assert_that(started.waiting).is_equal_to(started.last_output)
+
+
+@dataclass(frozen=True)
+class LoadedByTheReadme:
+    command: str
+    cloned_command: str
+    subscriptions: int
+
+
+@pytest.mark.loaded_at_start(plugin.readme_entry_line())
+class TestLoadedByTheReadmesLineInAHomeWithASpace:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def home(cls, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        home = tmp_path_factory.mktemp("home") / HOME_WITH_A_SPACE
+        plugin.clone_as_the_readme_does(home)
+        return home
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def loaded(cls, server: TmuxServer) -> LoadedByTheReadme:
+        subscriptions = wait_for_subscription(server)
+        cloned_command = server.home / plugin.README_CLONE / plugin.tracked_name(plugin.SCRIPT)
+        return LoadedByTheReadme(server.display("#{@tamed_command}"), str(cloned_command), subscriptions)
+
+    def test_should_load_tamed_when_the_readmes_run_shell_line_runs_in_a_home_with_a_space(
+        self, loaded: LoadedByTheReadme
+    ) -> None:
+        assert_that(loaded.command).is_equal_to(loaded.cloned_command)
+
+    def test_should_subscribe_the_first_session_when_the_readmes_run_shell_line_runs_in_a_home_with_a_space(
+        self, loaded: LoadedByTheReadme
+    ) -> None:
+        assert_that(loaded.subscriptions).is_equal_to(1)
