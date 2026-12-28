@@ -1,14 +1,22 @@
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from itertools import takewhile
 
 import pytest
 from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import WINDOW, FakeAgent
-from tests.support.screen import BLACK_TEXT, LIGHT_BACKGROUND, Screen, foreground_before, styled_line
+from tests.support.screen import (
+    BLACK_TEXT,
+    LIGHT_BACKGROUND,
+    Screen,
+    colours_before,
+    foreground_before,
+    styled_line,
+)
 from tests.support.tmux import TmuxServer
 
 AGENT_SESSIONS = ("alpha", "beta", "gamma")
@@ -129,15 +137,72 @@ JOBS_WINDOW_ROW = f'{JOBS_WINDOW}-: "{claude_code.titled(LIMA)}"'
 SOLO_WINDOW_ROW = f'{SOLO_SESSION} ({SOLO_TITLE} waiting 0m)*: "{claude_code.titled(SOLO_TITLE)}"'
 LONE_SESSION_ROW = f"{LONE_SESSION}: 1 windows ({LONE_TITLE} working 0m)"
 CREW_WINDOW_ROW = f"{CREW_WINDOW}*"
-MIXED_NOTE = f"({ALPHA} waiting 0m +1, 2 working)"
+BRANCH = "├"
+LAST_BRANCH = "└"
+NESTED_MARKS = (BRANCH, LAST_BRANCH)
+MIXED_BLOCK = (
+    (MIXED_SESSION, f"({ALPHA} waiting 0m)"),
+    (BRANCH, f"({ASK} waiting 0m)"),
+    (BRANCH, f"({LIMA} working 0m)"),
+    (LAST_BRANCH, f"({KILO} working 0m)"),
+)
+CREW_BLOCK = ((CREW_SESSION, f"({OSCAR} working 0m)"), (LAST_BRANCH, f"({PAPA} working 0m)"))
+SOLO_BLOCK = ((SOLO_SESSION, f"({SOLO_TITLE} waiting 0m)"),)
+LONE_BLOCK = ((LONE_SESSION, f"({LONE_TITLE} working 0m)"),)
+WAITING_PAST_THE_LIMIT = f"(waiting 0m){MORE}"
+WORKING_PAST_THE_LIMIT = f"(working 0m){MORE}"
+NARROWEST_ROWS_BENEATH = ((BRANCH, WAITING_PAST_THE_LIMIT), (LAST_BRANCH, WORKING_PAST_THE_LIMIT))
+NARROWEST_BLOCKS = {
+    "21": ((MIXED_SESSION, ""), *NARROWEST_ROWS_BENEATH),
+    **dict.fromkeys(("22", "23", "24"), ((MIXED_SESSION, WAITING_PAST_THE_LIMIT), *NARROWEST_ROWS_BENEATH)),
+}
 FRONTEND_SESSION = "frontend-shop"
 FRONTEND_TITLE = "Fix login"
-FRONTEND_NOTE = f"({FRONTEND_TITLE} waiting 0m)"
 EXACT_FIT_SESSION = "checkout"
 EXACT_FIT_TITLE = "Fix"
-EXACT_FIT_NOTE = f"({EXACT_FIT_TITLE} waiting 0m, 1 working)"
-WIDER_NARROW_WIDTH = "90"
+FILLING_TITLE = "Update the API"
+PASSING_TITLE = "Update the APIs"
+FILLING_ROW = (LAST_BRANCH, f"({FILLING_TITLE} working 0m)")
+PASSING_ROW = (LAST_BRANCH, f"(Update the{ELLIPSIS} working 0m)")
+SHORTENED_ROW = (BRANCH, f"(Investigate flak{ELLIPSIS} waiting 0m)")
 NARROWEST_WIDTHS = ("21", "22", "23", "24")
+QUEUE_SESSION = "queue"
+WRITE = "Write"
+TEST = "Test"
+LINT = "Lint"
+SHIP = "Ship"
+TWICE_SESSION = "twice"
+ECHO = "Echo"
+AGAIN_AT = "5"
+BUILD_SESSION = "build"
+PACK = "Pack"
+MAKE = "Make"
+OWN_WINDOW = "own"
+READ = "Read"
+PLAN = "Plan"
+WAITING = claude_code.start_session
+WORKING = claude_code.prompt
+QUEUE_AGENTS = ((WRITE, 120, WORKING), (TEST, 60, WAITING), (LINT, 180, WAITING), (SHIP, 300, WORKING))
+BUILD_AGENTS = ((PACK, 120, WORKING), (MAKE, 240, WORKING))
+OWN_AGENTS = ((READ, 30, WAITING), (PLAN, 30, WORKING))
+ECHO_WAITING_FOR = 90
+QUEUE_BLOCK = (
+    (QUEUE_SESSION, f"({LINT} waiting 3m)"),
+    (BRANCH, f"({TEST} waiting 1m)"),
+    (BRANCH, f"({SHIP} working 5m)"),
+    (LAST_BRANCH, f"({WRITE} working 2m)"),
+)
+BUILD_BLOCK = ((BUILD_SESSION, f"({MAKE} working 4m)"), (LAST_BRANCH, f"({PACK} working 2m)"))
+TWICE_BLOCK = ((TWICE_SESSION, f"({ECHO} waiting 1m)"),)
+OWN_BLOCK = ((tmux.SESSION, f"{ATTACHED} ({READ} waiting 0m)"), (LAST_BRANCH, f"({PLAN} working 0m)"))
+DOWN = "Down"
+TO_THE_THIRD_ROW = (DOWN, DOWN)
+STACK_SESSION = "stack"
+LEAD = "Lead"
+STACKED = ("One", "Two", "Three")
+SHORT_HEIGHT = "9"
+ALL_SESSIONS = "All sessions"
+SHORT_MENU = (tmux.SESSION, STACK_SESSION, BRANCH, ALL_SESSIONS, CLOSE)
 AHEAD_SESSION = "ahead"
 BEHIND_SESSION = "behind"
 AHEAD_BY = 10 * A_MINUTE
@@ -185,7 +250,16 @@ class MixedSessions:
     session_tree: str
     window_tree: str
     styled_window_tree: str
-    notes: dict[str, str]
+    menu: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SeveralAgents:
+    menu: tuple[str, ...]
+    styled: str
+    selected: str
+    picked: str
+    ship: str
 
 
 @dataclass(frozen=True)
@@ -344,6 +418,13 @@ def rows_of(capture: str) -> list[str]:
     return [line.strip(f"{MENU_BORDER} ") for line in capture.splitlines() if MENU_BORDER in line]
 
 
+def block_of(rows: Sequence[str], session: str) -> tuple[tuple[str, str], ...]:
+    entries = [(name, note.strip()) for name, _, note in (row.partition(NOTE_GAP) for row in rows)]
+    start = next((index for index, (name, _) in enumerate(entries) if name == session), len(entries))
+    beneath = takewhile(lambda entry: entry[0] in NESTED_MARKS, entries[start + 1 :])
+    return (*entries[start : start + 1], *beneath)
+
+
 def entries_of(capture: str) -> tuple[tuple[str, ...], dict[str, str]]:
     entries = [row.partition(NOTE_GAP) for row in rows_of(capture)]
     return tuple(name for name, _, _ in entries), {name: note.strip() for name, _, note in entries}
@@ -422,6 +503,24 @@ def working_then_waiting(
     return first
 
 
+def marked_at(fake: FakeAgent, title: str, second: int, mark: Callable[[FakeAgent], str]) -> FakeAgent:
+    entitle(fake, title)
+    fake.server.set_clock(second)
+    mark(fake)
+    return fake
+
+
+def agents_marked_before(
+    server: TmuxServer,
+    first: FakeAgent,
+    name: str,
+    now: int,
+    marks: Sequence[tuple[str, int, Callable[[FakeAgent], str]]],
+) -> list[FakeAgent]:
+    fakes = panes_beside(server, first, name, len(marks))
+    return [marked_at(fake, title, now - ago, mark) for fake, (title, ago, mark) in zip(fakes, marks, strict=True)]
+
+
 def mixed_session(server: TmuxServer, session: str, waiting: Sequence[str], working: Sequence[str]) -> FakeAgent:
     return working_then_waiting(server, agent.start_in_session(server, session), session, waiting, working)
 
@@ -479,6 +578,16 @@ def pick_first_entry(server: TmuxServer, screen: Screen) -> tuple[str, str]:
     screen.send("Enter")
     server.wait_until(lambda: screen.shown_pane != before)
     return screen.shown_pane, screen.wait_for_text_gone(CLOSE)
+
+
+def pick_row(server: TmuxServer, screen: Screen, moves: Sequence[str]) -> str:
+    before = screen.shown_pane
+    screen.send(FIRST_ENTRY)
+    for move in moves:
+        screen.send(move)
+    screen.send("Enter")
+    server.wait_until(lambda: screen.shown_pane != before)
+    return screen.shown_pane
 
 
 def browse_sessions(server: TmuxServer, screen: Screen) -> Menu:
@@ -819,7 +928,13 @@ class TestNavigationWithAgentsWaitingFromTheSameSecond:
     def test_should_name_the_agent_of_the_window_created_first_when_two_windows_of_a_session_wait_from_one_second(
         self, ties: Ties
     ) -> None:
-        assert_that(ties.windows.menu.notes[PAIR_SESSION]).is_equal_to(f"({FIRST_TITLE} waiting 0m +1)")
+        assert_that(ties.windows.menu.notes[PAIR_SESSION]).is_equal_to(f"({FIRST_TITLE} waiting 0m)")
+
+    def test_should_list_the_agent_of_the_window_created_second_beneath_the_session_when_both_wait_from_one_second(
+        self, ties: Ties
+    ) -> None:
+        beneath = block_of(rows_of(ties.windows.menu.screen), PAIR_SESSION)[1:]
+        assert_that(beneath).is_equal_to(((LAST_BRANCH, f"({SECOND_TITLE} waiting 0m)"),))
 
     def test_should_mark_both_sessions_waiting_from_one_second_when_the_clock_stands_still(self, ties: Ties) -> None:
         assert_that(ties.sessions.waiting).is_equal_to({ties.sessions.second})
@@ -1516,8 +1631,8 @@ class TestSessionsWithWaitingAndWorkingAgents:
         working_in_session(server, LONE_SESSION, LONE_TITLE)
         session_tree, _ = press_tree_key(server, screen, SESSION_TREE_KEY)
         window_tree, styled_window_tree = press_tree_key(server, screen, WINDOW_TREE_KEY)
-        _, notes = entries_of(open_menu(server, screen))
-        return MixedSessions(session_tree, window_tree, styled_window_tree, notes)
+        menu = tuple(rows_of(open_menu(server, screen)))
+        return MixedSessions(session_tree, window_tree, styled_window_tree, menu)
 
     def test_should_list_the_working_agents_after_the_waiting_ones_when_the_session_tree_shows_a_session_with_both(
         self, mixed: MixedSessions
@@ -1566,55 +1681,156 @@ class TestSessionsWithWaitingAndWorkingAgents:
     ) -> None:
         assert_that(session_row(mixed.session_tree, LONE_SESSION)).is_equal_to(LONE_SESSION_ROW)
 
-    def test_should_count_the_working_agents_in_the_note_when_a_session_has_waiting_and_working_agents(
+    def test_should_list_the_other_waiting_agents_then_the_working_ones_beneath_the_session_when_it_has_both(
         self, mixed: MixedSessions
     ) -> None:
-        assert_that(mixed.notes.get(MIXED_SESSION, "")).is_equal_to(MIXED_NOTE)
+        assert_that(block_of(mixed.menu, MIXED_SESSION)).is_equal_to(MIXED_BLOCK)
 
-    def test_should_show_no_working_count_when_all_agents_of_a_session_wait(self, mixed: MixedSessions) -> None:
-        assert_that(mixed.notes.get(SOLO_SESSION, "")).is_equal_to(f"({SOLO_TITLE} waiting 0m)")
+    def test_should_list_the_other_working_agent_beneath_the_session_when_all_its_agents_work(
+        self, mixed: MixedSessions
+    ) -> None:
+        assert_that(block_of(mixed.menu, CREW_SESSION)).is_equal_to(CREW_BLOCK)
 
-    def test_should_show_no_working_count_when_all_agents_of_a_session_work(self, mixed: MixedSessions) -> None:
-        assert_that(mixed.notes.get(LONE_SESSION, "")).is_equal_to(f"({LONE_TITLE} working 0m)")
+    def test_should_list_nothing_beneath_the_session_when_its_only_agent_waits(self, mixed: MixedSessions) -> None:
+        assert_that(block_of(mixed.menu, SOLO_SESSION)).is_equal_to(SOLO_BLOCK)
+
+    def test_should_list_nothing_beneath_the_session_when_its_only_agent_works(self, mixed: MixedSessions) -> None:
+        assert_that(block_of(mixed.menu, LONE_SESSION)).is_equal_to(LONE_BLOCK)
 
 
-@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
-class TestWorkingCountOnANarrowClient:
+def styled_row(styled: str, text: str) -> str:
+    return styled_line(styled, MENU_BORDER, text)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}", f"set -g menu-selected-style {SELECTED_STYLE}")
+class TestSessionsMenuWithSeveralAgentsInASession:
     @pytest.fixture(scope="class")
     @classmethod
-    def menus(cls, server: TmuxServer, screen: Screen) -> dict[str, NarrowMenu]:
+    def agents(cls, server: TmuxServer, screen: Screen) -> SeveralAgents:
         shell = screen.shown_pane
-        mixed_session(server, FRONTEND_SESSION, (FRONTEND_TITLE,), (KILO,))
-        mixed_session(server, EXACT_FIT_SESSION, (EXACT_FIT_TITLE,), (LIMA,))
-        return menus_at(server, screen, shell, (NARROW_WIDTH, WIDER_NARROW_WIDTH))
+        now = int(time.time())
+        queue = agents_marked_before(
+            server, agent.start_in_session(server, QUEUE_SESSION), QUEUE_SESSION, now, QUEUE_AGENTS
+        )
+        echo = marked_at(agent.start_in_session(server, TWICE_SESSION), ECHO, now - ECHO_WAITING_FOR, WAITING)
+        window = server.display("#{window_id}", echo.pane)
+        server.tmux("link-window", "-d", "-s", window, "-t", f"{TWICE_SESSION}:{AGAIN_AT}")
+        agents_marked_before(server, agent.start_in_session(server, BUILD_SESSION), BUILD_SESSION, now, BUILD_AGENTS)
+        own = agent.start_in_window(server, OWN_WINDOW, session=tmux.SESSION)
+        agents_marked_before(server, own, OWN_WINDOW, now, OWN_AGENTS)
+        server.set_clock(now)
+        screen.show(shell)
+        shown = open_menu(server, screen)
+        styled = screen.styled_capture()
+        picked = pick_row(server, screen, TO_THE_THIRD_ROW)
+        return SeveralAgents(tuple(rows_of(shown)), styled, selected_entry(styled), picked, queue[-1].pane)
 
-    def test_should_show_the_working_count_when_the_row_with_it_fills_the_byte_limit_exactly_at_80_columns(
-        self, menus: dict[str, NarrowMenu]
+    def test_should_list_the_other_agents_beneath_the_session_waiting_first_and_each_longest_first_when_it_has_several(
+        self, agents: SeveralAgents
     ) -> None:
-        assert_that(menus[NARROW_WIDTH].notes.get(EXACT_FIT_SESSION, "")).is_equal_to(EXACT_FIT_NOTE)
+        assert_that(block_of(agents.menu, QUEUE_SESSION)).is_equal_to(QUEUE_BLOCK)
 
-    def test_should_keep_the_title_and_leave_out_the_working_count_when_the_row_has_no_room_for_both_at_80_columns(
-        self, menus: dict[str, NarrowMenu]
+    def test_should_name_the_longest_working_agent_and_list_the_other_beneath_it_when_all_agents_of_a_session_work(
+        self, agents: SeveralAgents
     ) -> None:
-        assert_that(menus[NARROW_WIDTH].notes.get(FRONTEND_SESSION, "")).is_equal_to(FRONTEND_NOTE)
+        assert_that(block_of(agents.menu, BUILD_SESSION)).is_equal_to(BUILD_BLOCK)
 
-    def test_should_keep_the_title_and_leave_out_the_working_count_when_the_row_has_no_room_for_both_at_90_columns(
-        self, menus: dict[str, NarrowMenu]
+    def test_should_give_an_agent_only_the_session_row_when_its_window_is_linked_into_the_session_twice(
+        self, agents: SeveralAgents
     ) -> None:
-        assert_that(menus[WIDER_NARROW_WIDTH].notes.get(FRONTEND_SESSION, "")).is_equal_to(FRONTEND_NOTE)
+        assert_that(block_of(agents.menu, TWICE_SESSION)).is_equal_to(TWICE_BLOCK)
+
+    def test_should_mark_only_the_session_row_attached_when_the_clients_own_session_holds_several_agents(
+        self, agents: SeveralAgents
+    ) -> None:
+        assert_that(block_of(agents.menu, tmux.SESSION)).is_equal_to(OWN_BLOCK)
+
+    def test_should_open_on_the_row_of_the_clients_own_session_when_that_session_holds_several_agents(
+        self, agents: SeveralAgents
+    ) -> None:
+        assert_that(agents.selected).is_equal_to(tmux.SESSION)
+
+    def test_should_go_to_the_pane_of_the_agent_when_a_row_beneath_a_session_is_picked(
+        self, agents: SeveralAgents
+    ) -> None:
+        assert_that(agents.picked).is_equal_to(agents.ship)
+
+    def test_should_draw_the_row_of_a_waiting_agent_in_the_colours_of_a_waiting_session_when_it_is_beneath_one(
+        self, agents: SeveralAgents
+    ) -> None:
+        waiting = colours_before(styled_row(agents.styled, f"({LINT} "), f"({LINT} ")
+        assert_that(colours_before(styled_row(agents.styled, f"({TEST} "), f"({TEST} ")).is_equal_to(waiting)
+
+    def test_should_draw_the_row_of_a_working_agent_in_the_colours_of_a_working_session_when_it_is_beneath_one(
+        self, agents: SeveralAgents
+    ) -> None:
+        working = colours_before(styled_row(agents.styled, f"({MAKE} "), f"({MAKE} ")
+        assert_that(colours_before(styled_row(agents.styled, f"({SHIP} "), f"({SHIP} ")).is_equal_to(working)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
-class TestWorkingCountOnTheNarrowestClients:
+class TestSessionsMenuWithSeveralAgentsOnANarrowClient:
     @pytest.fixture(scope="class")
     @classmethod
-    def rows(cls, server: TmuxServer, screen: Screen) -> dict[str, str]:
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        mixed_session(server, EXACT_FIT_SESSION, (EXACT_FIT_TITLE,), (FILLING_TITLE,))
+        mixed_session(server, FRONTEND_SESSION, (FRONTEND_TITLE, PORTAL_TITLE), (PASSING_TITLE,))
+        return narrow_menu(server, screen, shell, NARROW_WIDTH)
+
+    def test_should_keep_the_whole_title_beneath_a_session_when_its_row_fills_the_byte_limit_exactly(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(block_of(menu.rows, EXACT_FIT_SESSION)[1:]).is_equal_to((FILLING_ROW,))
+
+    def test_should_shorten_the_title_beneath_a_session_when_its_row_passes_the_byte_limit_by_one_byte(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(block_of(menu.rows, FRONTEND_SESSION)[-1]).is_equal_to(PASSING_ROW)
+
+    def test_should_shorten_a_long_title_beneath_a_session_and_keep_its_state_when_the_client_is_narrow(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(block_of(menu.rows, FRONTEND_SESSION)[1]).is_equal_to(SHORTENED_ROW)
+
+    def test_should_end_no_row_in_the_more_marker_when_rows_beneath_sessions_fit_a_narrow_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that([row for row in menu.rows if row.endswith(MORE)]).is_empty()
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuWithSeveralAgentsOnTheNarrowestClients:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def blocks(cls, server: TmuxServer, screen: Screen) -> dict[str, tuple[tuple[str, str], ...]]:
         shell = screen.shown_pane
         mixed_session(server, MIXED_SESSION, (ALPHA, ASK), (KILO,))
         menus = menus_at(server, screen, shell, NARROWEST_WIDTHS)
-        return {width: row_starting(menu.rows, MIXED_SESSION) for width, menu in menus.items()}
+        return {width: block_of(menu.rows, MIXED_SESSION) for width, menu in menus.items()}
 
-    def test_should_show_only_the_session_name_when_neither_the_state_nor_the_working_count_fits(
-        self, rows: dict[str, str]
+    def test_should_show_each_rows_state_whole_or_leave_it_out_when_the_client_is_at_its_narrowest(
+        self, blocks: dict[str, tuple[tuple[str, str], ...]]
     ) -> None:
-        assert_that(rows).is_equal_to(dict.fromkeys(NARROWEST_WIDTHS, MIXED_SESSION))
+        assert_that(blocks).is_equal_to(NARROWEST_BLOCKS)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuOnAClientTooShortForEveryRow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def names(cls, server: TmuxServer, screen: Screen) -> tuple[str, ...]:
+        shell = screen.shown_pane
+        own = agent.start_in_window(server, OWN_WINDOW, session=tmux.SESSION)
+        marked_at(own, READ, int(time.time()) - A_MINUTE, WAITING)
+        server.set_clock(None)
+        mixed_session(server, STACK_SESSION, (LEAD,), STACKED)
+        screen.resize_height(SHORT_HEIGHT)
+        screen.show(shell)
+        names, _ = entries_of(open_menu(server, screen))
+        return names
+
+    def test_should_drop_rows_from_the_bottom_and_show_all_sessions_when_the_client_is_too_short_for_every_row(
+        self, names: tuple[str, ...]
+    ) -> None:
+        assert_that(names).is_equal_to(SHORT_MENU)

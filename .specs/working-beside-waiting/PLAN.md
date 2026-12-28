@@ -1,5 +1,7 @@
 # Plan: working-beside-waiting
 
+The sessions menu's part of this feature, the `, <n> working` of a waiting session's note, beside the `+n` it followed, has since given way to nested-agent-rows (`.specs/nested-agent-rows/`): every agent of a session has a row of its own beneath the session's row, and the session's row names only its own agent. What this plan says about the menu describes the count as it was built; what it says about the trees still holds.
+
 ## Implementation Strategy
 
 Two independent changes, both in existing files. The trees change in one line of `share/tamed.conf`, the composition of `@agent_session_tree_format`; the formats it composes from stay as they are. The menu changes in the `sessions` `awk` program of `scripts/tamed`, after `fit()`, which itself does not change: the count is added to a row only once that row is final, so no row can show less than it does today. Files edited: `share/tamed.conf`, `scripts/tamed`, `tests/scenarios/test_navigation.py`, `tests/support/screen.py`, `README.md`, `CHANGELOG.md`, `.claude/CLAUDE.md`, `.claude/skills/test-generator/SKILL.md`. No file is created besides this plan and its spec.

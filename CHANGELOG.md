@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The sessions menu gives each agent of a session a row of its own, beneath the session's row, marked `├`, or `└` for the last, with its title, state and age in its state's colours: the waiting agents first, then the working ones, each longest first. Picking such a row goes to that agent's pane. The session's row names only the agent it leads to, its longest waiting, or working, agent, so its note no longer ends in `+<n>` or `, <n> working`: a session with two agents waiting and one working read `mix  (Alpha waiting 0m +1, 1 working)` and now reads `mix  (Alpha waiting 0m)`, with `├  (Ask waiting 0m)` and `└  (Kilo working 0m)` beneath it. Only the agent a session's row named could be reached from the menu, and the counts were the first part of a row that a narrow client lost. Each row is fitted to the client's width as a session's row is. On a client too short for every row, the rows drop from the bottom as the sessions did, the rows beneath a session before the session's own, and `All sessions` shows whenever a row is left out. An agent whose window is linked into its session twice gets one row, where `+1` counted it twice. Nothing in a setup needs to change
+
 ### Fixed
 
-- tamed's orange waiting highlight, in the status line, the counts that take its place on a narrow client, the session rows of the trees and the waiting notes of the sessions menu, is written in black, where it was in `themeblack`. tmux 3.8 turns `themeblack` near white, `gray95`, when the terminal reports a light background, which on orange was about 2 to 1 and hard to read. The working highlight keeps tmux's `themeblack` on `themegreen`, a pair that follows the theme, as tmux's own status line does. The shorter colours leave a waiting note in the sessions menu 5 more bytes of the client's width, so on an 80-column client a longer title now fits beside the state, and the working count shows when the session's name and the agent's title take at most 11 bytes together, where it was 6
+- tamed's orange waiting highlight, in the status line, the counts that take its place on a narrow client, the session rows of the trees and the waiting notes of the sessions menu, is written in black, where it was in `themeblack`. tmux 3.8 turns `themeblack` near white, `gray95`, when the terminal reports a light background, which on orange was about 2 to 1 and hard to read. The working highlight keeps tmux's `themeblack` on `themegreen`, a pair that follows the theme, as tmux's own status line does. The shorter colours leave a waiting note in the sessions menu 5 more bytes of the client's width, so on an 80-column client a longer title now fits beside the state
 
 ## [0.5.0] - 2026-12-28
 

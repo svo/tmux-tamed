@@ -16,6 +16,7 @@ HEIGHT_TIMEOUT = 5.0
 CLICK_GAP = "0.2"
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 FOREGROUND = re.compile(r"\x1b\[(?:0|3[0-9][0-9;]*)m")
+BACKGROUND = re.compile(r"\x1b\[(?:0|4[0-9][0-9;]*)m")
 BLACK_TEXT = "\x1b[30m"
 LIGHT_BACKGROUND = "set -s theme light"
 
@@ -42,12 +43,20 @@ def styled_line(styled: str, *texts: str) -> str:
     return next((line for line in styled.splitlines() if all(text in STYLE.sub("", line) for text in texts)), "")
 
 
-def foreground_before(line: str, text: str) -> str:
+def last_before(pattern: re.Pattern[str], line: str, text: str) -> str:
     before, found, _ = line.partition(text)
     if not found:
         return f"missing {text}"
-    colours = FOREGROUND.findall(before)
+    colours = pattern.findall(before)
     return colours[-1] if colours else ""
+
+
+def foreground_before(line: str, text: str) -> str:
+    return last_before(FOREGROUND, line, text)
+
+
+def colours_before(line: str, text: str) -> tuple[str, str]:
+    return last_before(FOREGROUND, line, text), last_before(BACKGROUND, line, text)
 
 
 class Screen:

@@ -1,5 +1,7 @@
 # Feature: working-beside-waiting
 
+The sessions menu's part of this feature, the `, <n> working` of a waiting session's note, beside the `+n` it followed, has since given way to nested-agent-rows (`.specs/nested-agent-rows/`): every agent of a session has a row of its own beneath the session's row, and the session's row names only its own agent. What this spec says about the menu describes the count as it was built; what it says about the trees still holds.
+
 ## Overview
 
 A session often holds an agent that waits for the user next to another that is still working. Today the waiting agent wins everywhere above the single pane: the session row of the trees lists only the waiting agents, a window row lists only its waiting agents, and the sessions menu shows the waiting state, whose `+n` counts only the other waiting agents. The working agents show only in the status line's server-wide `<n> working` and on their own pane rows once the window is expanded in `prefix w`, so it is easy to leave or kill a session without knowing that work still runs there. With this feature every first view says so, as far as the client's width allows: the session row lists the working agents after the waiting ones, a window row that holds a waiting agent lists them after its flags, and the menu's note of a waiting session gains `, <n> working` whenever the row has room for it.
