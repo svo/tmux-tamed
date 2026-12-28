@@ -129,6 +129,7 @@ open)
     tmux display-popup -c "$2" -E -w 90% -h 85% -T ' Search panes ' -- "$0" choose "$2"
     ;;
 choose)
+    stty -icrnl
     client=$2
     needs "$client" fzf || exit 0
     work=$(mktemp -d "${TMPDIR:-/tmp}/tamed-search.XXXXXX") || exit 1

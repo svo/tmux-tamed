@@ -24,6 +24,7 @@ open)
     tmux set-option -su "$pick$pid" \; display-popup -c "$2" -E -w 70% -h 60% -T ' Commands ' -- "$0" choose "$2" "$pid" \; run-shell -C "#{$pick$pid}"
     ;;
 choose)
+    stty -icrnl
     client=$2
     case $3 in
     '' | *[!0-9]*) exit 0 ;;

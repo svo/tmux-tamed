@@ -6,7 +6,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import HEIGHT, SESSION, WIDTH, TmuxServer
+from tests.support.tmux import HEIGHT, LATE_FZF, LATE_FZF_NOTICE, SESSION, WIDTH, TmuxServer
 
 PREFIX = "C-b"
 SEARCH_KEY = "F"
@@ -137,6 +137,9 @@ ROOT_TABLE = "root"
 EARLIER_KEY = "Y"
 EARLIER_BINDING = "#{q;d:@tamed_command}/tamed-search open #{q:client_name}"
 MISSING_FZF = "fzf is not installed"
+OLDER_ROW = "older row of the current pane"
+NEWER_ROW = "newer row of the current pane"
+TWO_ROWS = f"printf '%s\\n' '{OLDER_ROW}' '{NEWER_ROW}'; sleep 600"
 
 
 @dataclass(frozen=True)
@@ -594,6 +597,37 @@ class TestSearchListsTheCurrentPaneFirst:
         self, early: EarlyEnter
     ) -> None:
         assert_that(early.captured).is_less_than(early.panes)
+
+
+@dataclass(frozen=True)
+class EnterBeforeFzf:
+    cursor_line: str
+    capture: str
+
+
+@pytest.mark.server_stubs(LATE_FZF)
+class TestSearchEnterBeforeFzfHasSetUpTheTerminal:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def early(cls, server: TmuxServer, screen: Screen) -> EnterBeforeFzf:
+        current = server.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"{SESSION}:", TWO_ROWS)
+        wait_for_row(server, current, NEWER_ROW)
+        screen.show(current)
+        screen.send(PREFIX, SEARCH_KEY)
+        screen.wait_for_text(LATE_FZF_NOTICE, POPUP_TIMEOUT)
+        screen.send("Enter")
+        capture = screen.wait_for_text_gone(SEARCH_TITLE, POPUP_TIMEOUT)
+        return EnterBeforeFzf(cursor_of(server, current).line, capture)
+
+    def test_should_go_to_the_top_row_when_enter_reaches_search_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EnterBeforeFzf
+    ) -> None:
+        assert_that(early.cursor_line).is_equal_to(NEWER_ROW)
+
+    def test_should_close_the_search_when_enter_reaches_search_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EnterBeforeFzf
+    ) -> None:
+        assert_that(early.capture).does_not_contain(SEARCH_TITLE)
 
 
 class TestSearchGoesToTheSecondRowOfALineTooLongForThePane:

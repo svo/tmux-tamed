@@ -1,0 +1,19 @@
+#!/bin/sh
+
+PATH=${PATH#"${0%/*}:"}
+case " $* " in
+*" --filter"*) exec fzf "$@" ;;
+esac
+python3 -c '
+import select
+import sys
+import termios
+
+with open("/dev/tty", "r+b", buffering=0) as tty:
+    settings = termios.tcgetattr(tty)
+    settings[3] &= ~termios.ICANON
+    termios.tcsetattr(tty, termios.TCSANOW, settings)
+    tty.write(sys.argv[1].encode() + b"\r\n")
+    select.select([tty], [], [], 10)
+' 'fzf starts once a key waits'
+exec fzf --sync "$@"

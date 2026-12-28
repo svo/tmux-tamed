@@ -12,7 +12,7 @@ from assertpy import assert_that
 
 from tests.support import plugin
 from tests.support.screen import Screen
-from tests.support.tmux import SESSION, WIDTH, TmuxServer
+from tests.support.tmux import LATE_FZF, LATE_FZF_NOTICE, SESSION, WIDTH, TmuxServer
 
 PREFIX = "C-b"
 DAILY_KEY = "N"
@@ -31,6 +31,7 @@ VI_KEYS = "set -g mode-keys vi"
 LONG_MESSAGES = "set -g display-time 10000"
 NOTES_PROMPT = "Notes:"
 ALL_PROMPT = "Notes and projects:"
+FINDER_TITLE = " Notes "
 ONE_MATCH = " 1/"
 NO_MATCH = " 0/"
 NOTHING_LISTED = " 0/0"
@@ -1225,16 +1226,19 @@ class TestFindCreatesANoteAsTyped:
         assert_that(typed[0]).is_equal_to(typed[-1])
 
 
+def write_an_older_and_a_newer_note(notes: Path) -> None:
+    notes.mkdir()
+    for name, seconds in ((OLDEST_NOTE, OLDER_TIME), (NEWEST_NOTE, NEWER_TIME)):
+        note = notes / f"{name}.md"
+        note.write_text(f"# {name}\n", encoding="utf-8")
+        os.utime(note, (seconds, seconds))
+
+
 class TestFindListsTheNewestNoteFirst:
     @pytest.fixture(scope="class")
     @classmethod
     def newest_first(cls, server: TmuxServer, screen: Screen) -> bool:
-        notes = use_notes(server, server.work / "notes")
-        notes.mkdir()
-        for name, seconds in ((OLDEST_NOTE, OLDER_TIME), (NEWEST_NOTE, NEWER_TIME)):
-            note = notes / f"{name}.md"
-            note.write_text(f"# {name}\n", encoding="utf-8")
-            os.utime(note, (seconds, seconds))
+        write_an_older_and_a_newer_note(use_notes(server, server.work / "notes"))
         open_finder(screen)
         listed = screen.wait_for_capture(
             lambda capture: OLDEST_NOTE in capture and NEWEST_NOTE in capture, WAIT_TIMEOUT
@@ -1246,6 +1250,38 @@ class TestFindListsTheNewestNoteFirst:
         self, newest_first: bool
     ) -> None:
         assert_that(newest_first).is_true()
+
+
+@dataclass(frozen=True)
+class EnterBeforeFzf:
+    edit: list[str]
+    path: str
+    capture: str
+
+
+@pytest.mark.server_stubs(LATE_FZF)
+class TestFindEnterBeforeFzfHasSetUpTheTerminal:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def early(cls, server: TmuxServer, screen: Screen) -> EnterBeforeFzf:
+        notes = use_notes(server, server.work / "notes")
+        write_an_older_and_a_newer_note(notes)
+        press(screen, FIND_KEY)
+        screen.wait_for_text(LATE_FZF_NOTICE, WAIT_TIMEOUT)
+        screen.send("Enter")
+        edit = first_edit(server)[1:]
+        capture = screen.wait_for_text_gone(FINDER_TITLE, WAIT_TIMEOUT)
+        return EnterBeforeFzf(edit, str(notes / f"{NEWEST_NOTE}.md"), capture)
+
+    def test_should_open_the_top_note_when_enter_reaches_notes_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EnterBeforeFzf
+    ) -> None:
+        assert_that(early.edit).is_equal_to([early.path])
+
+    def test_should_close_the_finder_when_enter_reaches_notes_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EnterBeforeFzf
+    ) -> None:
+        assert_that(early.capture).does_not_contain(FINDER_TITLE)
 
 
 @dataclass(frozen=True)
