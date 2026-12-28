@@ -65,7 +65,6 @@ client=$2
 remote_agent='#{?#{&&:#{||:#{@agent_waiting},#{@agent_working}},#{==:#{pane_current_command},vagrant}},#{@agent_remote_resume},}'
 deferred="$unit#{pane_id}$unit"
 folder_field="#{?#{m:*[[:cntrl:]]*,#{pane_current_path}},$deferred,#{s/^.*[[#:cntrl#:]].*\$/$deferred/:pane_current_path}}"
-picker='#{m/r:^(tree|client|buffer|options)-mode$,#{pane_mode}}'
 
 valid() {
     case $1 in
@@ -117,7 +116,7 @@ agent() {
 }
 
 zoomed() {
-    picking=$(tmux list-windows -a -f "$picker" -F '#{window_id}' | tr '\n' '|')
+    picking=$(tmux list-windows -a -f "$(picker_mode)" -F '#{window_id}' | tr '\n' '|')
     printf '%s\n' "#{?#{m:*|#{window_id}|*,|$picking},0,#{window_zoomed_flag}}"
 }
 
