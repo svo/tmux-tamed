@@ -152,7 +152,7 @@ if [ -n "$menu_key" ]; then
 fi
 
 exit_status=0
-tmux "$@" \; run-shell -b "$tamed watch" || exit_status=1
+tmux "$@" \; run-shell -b "$tamed watch >/dev/null 2>&1 || :" || exit_status=1
 
 bind_chosen_key "$menu_key" 'Choose a session from a menu with waiting agents first' \
     choose-tree -Zs -F "$tree" '\;' switch-client -T "$menu_held" '\;' \

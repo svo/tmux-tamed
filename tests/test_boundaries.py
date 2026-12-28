@@ -41,6 +41,13 @@ LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adap
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
 LISTED_KINDS = tuple((f"{adapter.wrapper.name} hook event", adapter.document.name) for adapter in adapters.ADAPTERS)
 MADE_UP_COMMAND = "tamed-daydream"
+MADE_UP_JOBS = (
+    'tmux run-shell -b "$command daydream"',
+    'tmux run-shell -b -d 2 "$command daydream >/dev/null 2>&1 || :"',
+    "tmux run-shell -bC 'display-message daydream'",
+    'tmux run-shell "$command daydream"',
+    'tmux bind-key D run-shell -b "$command wake" \\; run-shell -b "$command daydream >/dev/null 2>&1 || :"',
+)
 MADE_UP_TOOL = "reverie"
 MADE_UP_TOOL_FILE = plugin.tracked_name(plugin.tool_path(MADE_UP_TOOL))
 MADE_UP_MODULE = f"{plugin.LIB_FOLDER}/reverie.sh"
@@ -248,6 +255,15 @@ def plugin_shell_texts() -> Iterator[tuple[str, str]]:
 
 def line_of(text: str, position: int) -> int:
     return text.count("\n", 0, position) + 1
+
+
+def plugin_texts() -> Iterator[tuple[str, str]]:
+    names = set(plugin.plugin_files(tracked_files()))
+    return ((name, text) for name, text in text_files() if name in names)
+
+
+def unsilenced_job_lines(name: str, text: str) -> list[str]:
+    return [f"{name}:{line_of(text, job.start())}" for job in plugin.unsilenced_jobs(text)]
 
 
 def calling(names: Iterable[str]) -> str:
@@ -588,6 +604,18 @@ def test_should_report_each_text_tool_in_the_users_locale_when_a_pipeline_carrie
             for line, tool in ((3, "sed"), (4, "cut"), (5, "cut"), (6, "tr"), (16, "awk"), (16, "sort"), (19, "awk"))
         ]
     )
+
+
+def test_should_silence_each_background_job_when_the_plugin_starts_one() -> None:
+    offenders = [line for name, text in plugin_texts() for line in unsilenced_job_lines(name, text)]
+
+    assert_that(offenders).is_empty()
+
+
+def test_should_report_each_background_job_that_can_print_when_a_module_starts_one() -> None:
+    offenders = unsilenced_job_lines(MADE_UP_MODULE, "\n".join(MADE_UP_JOBS))
+
+    assert_that(offenders).is_equal_to([f"{MADE_UP_MODULE}:{line}" for line in (1, 5)])
 
 
 def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> None:
