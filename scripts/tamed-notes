@@ -211,6 +211,7 @@ edit)
     recorded "$notes" "$file"
     ;;
 choose)
+    stty -icrnl
     "$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
         --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
         --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \

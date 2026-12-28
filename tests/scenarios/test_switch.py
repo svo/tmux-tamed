@@ -5,7 +5,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import SESSION, TmuxServer, argument
+from tests.support.tmux import LATE_FZF, LATE_FZF_NOTICE, SESSION, TmuxServer, argument
 
 PREFIX = "C-b"
 SWITCH_KEY = "O"
@@ -587,6 +587,26 @@ class TestSwitchEnterBeforeTheProjectsAreListed:
         return switched_to(server, screen, OTHER_SESSION)
 
     def test_should_switch_to_the_matching_session_when_enter_comes_before_switch_choose_has_listed_the_projects(
+        self, session: str
+    ) -> None:
+        assert_that(session).is_equal_to(OTHER_SESSION)
+
+
+@pytest.mark.server_stubs(LATE_FZF)
+class TestSwitchEnterBeforeFzfHasSetUpTheTerminal:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def session(cls, server: TmuxServer, screen: Screen) -> str:
+        server.tmux("new-session", "-d", "-s", OTHER_SESSION)
+        projects = server.work / PROJECTS
+        make_project(projects / SOLO_PROJECT)
+        server.tmux("set-option", "-g", "@tamed_project_roots", str(projects))
+        press(screen, SWITCH_KEY)
+        screen.wait_for_text(LATE_FZF_NOTICE, WAIT_TIMEOUT)
+        screen.send("Enter")
+        return switched_to(server, screen, OTHER_SESSION)
+
+    def test_should_switch_to_the_top_row_when_enter_reaches_switch_choose_before_fzf_has_set_up_the_terminal(
         self, session: str
     ) -> None:
         assert_that(session).is_equal_to(OTHER_SESSION)

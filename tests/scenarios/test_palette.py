@@ -5,7 +5,7 @@ import pytest
 from assertpy import assert_that
 
 from tests.support.screen import Screen
-from tests.support.tmux import SESSION, TmuxServer
+from tests.support.tmux import LATE_FZF, LATE_FZF_NOTICE, SESSION, TmuxServer
 
 PREFIX = "C-b"
 PALETTE_KEY = "P"
@@ -40,6 +40,8 @@ HELD_MARK = "held-"
 ROOT_TABLE = "root"
 PICK_OPTION = "@tamed_palette_pick_"
 STALE_NAME = "stale-pick"
+FIRST_ROW_NAME = "aardvark"
+SECOND_ROW_NAME = "aardwolf"
 LONG_NOTE = "Rename the window to bilby, after the marsupial of the desert"
 LONG_KEY = "Z"
 LONG_ROW = f"{LONG_NOTE}  {PREFIX} {LONG_KEY}"
@@ -238,6 +240,40 @@ class TestPaletteClosedAfterKeysSentWithTheKey:
 
     def test_should_remove_a_pick_an_earlier_client_left_when_the_palette_opens(self, closed: Closed) -> None:
         assert_that(closed.options).does_not_contain(PICK_OPTION)
+
+
+@dataclass(frozen=True)
+class EarlyEnter:
+    window: str
+    capture: str
+
+
+@pytest.mark.server_stubs(LATE_FZF)
+@pytest.mark.server_settings(
+    f"bind-key -N 'Aardvark the window' F7 rename-window {FIRST_ROW_NAME}",
+    f"bind-key -N 'Aardwolf the window' F8 rename-window {SECOND_ROW_NAME}",
+)
+class TestPaletteEnterBeforeFzfHasSetUpTheTerminal:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def early(cls, server: TmuxServer, screen: Screen) -> EarlyEnter:
+        before = window_name(server)
+        screen.send(PREFIX, PALETTE_KEY)
+        screen.wait_for_text(LATE_FZF_NOTICE, POPUP_TIMEOUT)
+        screen.send("Enter")
+        capture = screen.wait_for_text_gone(TITLE, POPUP_TIMEOUT)
+        server.wait_until(lambda: window_name(server) != before, RENAME_TIMEOUT)
+        return EarlyEnter(window_name(server), capture)
+
+    def test_should_run_the_first_row_when_enter_reaches_palette_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EarlyEnter
+    ) -> None:
+        assert_that(early.window).is_equal_to(FIRST_ROW_NAME)
+
+    def test_should_close_the_palette_when_enter_reaches_palette_choose_before_fzf_has_set_up_the_terminal(
+        self, early: EarlyEnter
+    ) -> None:
+        assert_that(early.capture).does_not_contain(TITLE)
 
 
 @pytest.mark.server_settings(f"bind-key -N 'Name the window {PREFIX_NAME}' Y rename-window {PREFIX_NAME}")
