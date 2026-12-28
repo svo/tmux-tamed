@@ -96,7 +96,7 @@ The other way round, an install through the plugin's folder cannot tell which li
 
 | Event | Matcher | Command |
 | --- | --- | --- |
-| `SessionStart` | `startup\|resume\|clear` | `ready 'Claude Code'` |
+| `SessionStart` | `startup\|resume\|clear\|fork` | `ready 'Claude Code'` |
 | `UserPromptSubmit` | | `working` |
 | `PreToolUse` | `AskUserQuestion\|ExitPlanMode` | `waiting 'Claude Code'` |
 | `PermissionRequest` | | `asking 'Claude Code' 3 'esc to interrupt'` |
@@ -109,6 +109,8 @@ The other way round, an install through the plugin's folder cannot tell which li
 Claude Code runs no `PermissionRequest` hook for a sandboxed command's network request, so its `permission_prompt` notification runs `asking` too: it is the only sign of that prompt, and with `waiting` nothing saw the prompt approved, so the pane showed waiting until the approved command had run. When a `PermissionRequest` came first, the notification finds the pane already waiting on the same prompt: it keeps the waiting time, rings no second bell, and its watcher takes over from the one the request started.
 
 Claude Code runs no `Stop` hook for a turn you stop with Esc. From Claude Code 2.1.335 it runs `Interrupt` instead, which marks the pane waiting at once and shows the waiting message, as `Stop` does; the terminal you pressed Esc in shows the pane, so it gets no bell. Without that hook the pane stayed working until it had been quiet for `@tamed_quiet` seconds, was then marked waiting without a message, and Claude Code's `idle_prompt` notification brought the message and the bell about a minute later.
+
+A conversation you fork, with `claude --continue --fork-session` or `/branch`, starts with the source `fork` under a session id of its own, so the pane is marked waiting as for a new conversation and `@agent_resume` names the fork from the start. Without `fork` in the matcher the pane showed no state, and `@agent_resume` kept the conversation it was forked from, until your first prompt. The copy that `/fork` or `/background` sends to the background runs its hooks with neither `TMUX` nor `TMUX_PANE` set, so `tamed-claude` changes no pane for it: after `/fork` the pane goes on with the conversation you stayed in, and after `/background` it is cleared, as when Claude Code exits.
 
 Each hook runs `tamed-claude <command>` with a five-second timeout. On `SessionStart` and `UserPromptSubmit` of the main agent, `tamed-claude` also records the session in `@agent_resume` and drops `@agent_remote_resume`. In three cases it runs something other than the hook's command:
 

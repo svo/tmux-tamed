@@ -1,0 +1,15 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000007",
+  "transcript_path": "/root/.claude/projects/-root-project/00000000-0000-4000-8000-000000000007.jsonl",
+  "cwd": "/root/project",
+  "scratchpad_dir": "/tmp/scratchpad",
+  "prompt_id": "11111111-0000-4000-8000-000000000013",
+  "hook_event_name": "SessionStart",
+  "source": "fork",
+  "model": "claude-sonnet-5-5",
+  "session_title": "say hi (Branch)",
+  "seconds_since_last_response": 47,
+  "context_tokens": 40118,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.1605
+}

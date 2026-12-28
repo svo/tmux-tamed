@@ -17,6 +17,7 @@ DELEGATED_SESSION = "44444444-4444-4444-8444-444444444444"
 REMOTE_SESSION = "55555555-5555-4555-8555-555555555555"
 HOLDING_SESSION = "66666666-6666-4666-8666-666666666666"
 NESTED_SESSION = "77777777-7777-4777-8777-777777777777"
+FORKED_SESSION = "88888888-8888-4888-8888-888888888888"
 SUBAGENT = "a36cc70365f936121"
 
 
@@ -81,6 +82,41 @@ class TestResume:
 
     def test_should_keep_the_prompted_session_when_a_subagent_submits_a_prompt(self, resume: Resume) -> None:
         assert_that(resume.after_subagent_prompt).is_equal_to(claude_code.resume_command(PROMPTED_SESSION))
+
+
+@dataclass(frozen=True)
+class Forked:
+    waiting: str
+    label: str
+    resume: str
+
+
+class TestForkedConversation:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def forked(cls, server: TmuxServer) -> Forked:
+        fake = agent.start_in_window(server, WINDOW)
+        start(fake, HOLDING_SESSION)
+        claude_code.prompt(fake)
+        claude_code.stop(fake)
+        end(fake, HOLDING_SESSION)
+        resume = start(fake, FORKED_SESSION)
+        return Forked(fake.option("@agent_waiting"), fake.option("@agent_label"), resume)
+
+    def test_should_mark_the_pane_waiting_when_a_forked_conversation_starts_after_the_one_it_forked_from_has_ended(
+        self, forked: Forked
+    ) -> None:
+        assert_that(forked.waiting).matches(EPOCH)
+
+    def test_should_label_the_pane_when_a_forked_conversation_starts_after_the_one_it_forked_from_has_ended(
+        self, forked: Forked
+    ) -> None:
+        assert_that(forked.label).is_equal_to(claude_code.LABEL)
+
+    def test_should_record_the_forked_session_when_it_starts_after_the_one_it_forked_from_has_ended(
+        self, forked: Forked
+    ) -> None:
+        assert_that(forked.resume).is_equal_to(claude_code.resume_command(FORKED_SESSION))
 
 
 class TestTitleAfterAHostAgentHasGone:
