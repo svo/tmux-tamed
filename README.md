@@ -178,6 +178,9 @@ set -g @tamed_trees off
 | `@tamed_workspaces_resume` | unset | Not meant to be set: a pane option holding the conversation of `@agent_resume` that last started an automatic save in the pane, so that an agent that reports the same conversation again while it waits or works starts none |
 | `@tamed_macos` | `on` | `off` starts no Documents watcher, and once tamed loads again ends one already running, at once; it starts only where `tccutil` is found, so only on macOS |
 | `@tamed_macos_watch` | unset | Not meant to be set: the process id of the Documents watcher, so that a reload ends the earlier watcher at once, before it starts the one that replaces it |
+| `@tamed_macos_em_dash_key` | empty | Key in the root table that types an em dash, `—`, such as `M-_`; empty binds no key |
+| `@tamed_macos_en_dash_key` | empty | Key in the root table that types an en dash, `–`, such as `M--`; empty binds no key |
+| `@tamed_macos_ellipsis_key` | empty | Key in the root table that types an ellipsis, `…`, such as `M-;`; empty binds no key |
 | `@tamed_command` | set by tamed | Read-only: the absolute path of `scripts/tamed`, which tamed's hooks and keys run |
 | `@tamed_redraw` | set by tamed | Not meant to be set: tamed's hooks write it, always `1`, because writing an option redraws every client. They do so when a session is killed or renamed, a pane is killed with `kill-pane`, a window is killed, a pane's program exits, a pane or window is moved or swapped into another session, or a window is linked into another session, so that the status line and any open tree of every client show the change at once instead of at their next `status-interval`. Known Limitations lists the changes tmux fires no hook for |
 
@@ -202,10 +205,11 @@ Turning a part off or emptying a key never unbinds or resets anything you set yo
 | `C` in copy mode with vi keys | Clips the selection, or the cursor's line, to today's note | `@tamed_notes_clip_key` |
 | `O` in copy mode with vi keys | Follows the selection, or the link, path or word under the cursor | `@tamed_follow_key` |
 | A click on a terminal hyperlink | Follows the link | `@tamed_follow_click_key` |
+| The keys you name, none by default | Type `—`, `–` or `…` into the pane | `@tamed_macos_em_dash_key`, `@tamed_macos_en_dash_key`, `@tamed_macos_ellipsis_key` |
 
 `prefix ?`, tmux's own list of keys, shows the prefix keys and the click among tmux's keys, each with its note. tmux puts the prefix in front of every row, so with its default prefix the click's row reads `C-b MouseUp1Pane`, although a click needs none. That list leaves out copy mode, and so does the palette, so `C` and `O` are in neither: `tmux list-keys -N -P '' -T copy-mode-vi` lists them with their notes, without the prefix that tmux would put in front of them too.
 
-A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes`, `tmux-follow` or `tmux-workspace`, counts as the tool's own.
+A tool's key is left alone when something else is bound to it already, so a key you set yourself wins over a tool's default; a key bound to the setup script the tool replaces, `tmux-palette`, `tmux-search`, `tmux-switch`, `tmux-bookmark`, `tmux-notes`, `tmux-follow` or `tmux-workspace`, counts as the tool's own. A key already bound to type `—`, `–` or `…` with `send-keys -l`, as a setup may have bound it, counts as the macOS tool's own when its option names it for that same character.
 
 ### Tools
 
@@ -223,6 +227,16 @@ Each tool is a command of its own under `scripts/`, `tamed-<tool>`, which `tamed
   ```bash
   ~/.tmux/plugins/tmux-tamed/scripts/tamed-macos option-as-meta
   ```
+
+  With Meta on, Option no longer types the characters that the keyboard layout puts on it: Option-Shift-hyphen arrives as `Esc _`, which zsh reads as `insert-last-word`, instead of `—`. `@tamed_macos_em_dash_key`, `@tamed_macos_en_dash_key` and `@tamed_macos_ellipsis_key` each name a key in the root table that types `—`, `–` or `…` into the pane. They are empty, and bind nothing, until you set them, since a key tmux binds no longer reaches the programs in the panes. Apple's U.S. and Dvorak layouts put `—` on Option-Shift-hyphen, `–` on Option-hyphen and `…` on Option-semicolon, so with either of them:
+
+  ```
+  set -g @tamed_macos_em_dash_key M-_
+  set -g @tamed_macos_en_dash_key M--
+  set -g @tamed_macos_ellipsis_key 'M-;'
+  ```
+
+  `M-;` is quoted because tmux reads a bare `;` as the end of a command. Leave `M-[` and `M-]` unbound, although those layouts put the opening curly quotes there: `Esc [` and `Esc ]` begin the escape sequences that terminals send for other keys. The keys are bound on Linux too, for a tmux reached from a Mac over ssh, and not with `@tamed_macos` off.
 
 On the sessions menu, `q` or `Close` closes the menu and the tree under it, and so does a pick. Escape, `C-c` and `C-g` close only the menu and leave the tree, which a second Escape or `q` closes. While the menu is open it takes every key, so `prefix a` does nothing until it closes. The sessions, bookmarks and workspaces menus are picked with the keyboard: with `mouse` on, a click on a row closes only the menu, as Escape does, and picks nothing.
 

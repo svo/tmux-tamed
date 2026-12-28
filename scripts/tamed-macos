@@ -41,6 +41,7 @@ read_key() {
 
 [ "$1" != option-as-meta ] || option_as_meta
 
+[ "$1" != load ] || exec 3>&1
 exec >/dev/null 2>&1
 
 [ -n "$TMUX" ] || exit 0
@@ -86,6 +87,16 @@ end_watcher() {
     esac
 }
 
+bind_character() {
+    key=$1
+    character=$2
+    note=$3
+    [ -n "$key" ] || return 0
+    held=$(tmux list-keys -T root -F '#{key_command}' "$(literal "$key")")
+    [ -z "$held" ] || [ "$held" = "send-keys -l $character" ] || return 0
+    tmux bind-key -N "$note" -T root "$(literal "$key")" send-keys -l "$character" >&3 2>&1
+}
+
 nap() {
     sleep "$1" &
     napping=$!
@@ -100,10 +111,15 @@ load)
         stop_watcher @tamed_macos_watch
         exit 0
     fi
+    status=0
+    bind_character "$(setting @tamed_macos_em_dash_key '')" "$(printf '\342\200\224')" 'Type an em dash' || status=1
+    bind_character "$(setting @tamed_macos_en_dash_key '')" "$(printf '\342\200\223')" 'Type an en dash' || status=1
+    bind_character "$(setting @tamed_macos_ellipsis_key '')" "$(printf '\342\200\246')" 'Type an ellipsis' || status=1
     stop_watcher @documents_access_watch
-    command -v tccutil >/dev/null || exit 0
+    command -v tccutil >/dev/null || exit "$status"
     end_watcher
     tmux run-shell -b "$command watch >/dev/null 2>&1 || :"
+    exit "$status"
     ;;
 watch)
     napping=

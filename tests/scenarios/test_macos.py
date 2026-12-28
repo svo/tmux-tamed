@@ -12,7 +12,7 @@ from assertpy import assert_that
 
 from tests.support import plugin, processes
 from tests.support.screen import Screen
-from tests.support.tmux import MACOS_STUBS, TmuxServer
+from tests.support.tmux import MACOS_STUBS, SESSION, TmuxServer, argument
 
 WAIT_TIMEOUT = 10.0
 INTERVAL = 1
@@ -34,6 +34,23 @@ NO_BASIC_PROFILE = "Terminal has no Basic profile yet\n"
 NEEDS_MACOS = "option-as-meta needs macOS's defaults and plutil"
 WINDOW_SETTINGS = "Window Settings"
 OPTION_AS_META = "useOptionAsMetaKey"
+EM_DASH = "\N{EM DASH}"
+EN_DASH = "\N{EN DASH}"
+ELLIPSIS = "\N{HORIZONTAL ELLIPSIS}"
+EM_DASH_KEY = "M-_"
+EN_DASH_KEY = "M--"
+ELLIPSIS_KEY = "M-;"
+CHARACTER_KEYS = (
+    f"set -g @tamed_macos_em_dash_key {EM_DASH_KEY}",
+    f"set -g @tamed_macos_en_dash_key {EN_DASH_KEY}",
+    f"set -g @tamed_macos_ellipsis_key '{ELLIPSIS_KEY}'",
+)
+EM_DASH_NOTE = "Type an em dash"
+EN_DASH_NOTE = "Type an en dash"
+ELLIPSIS_NOTE = "Type an ellipsis"
+TYPING = "cat"
+USER_BINDING = "display-message mine"
+REJECTED_KEY = "Ctrl-s"
 
 needs_plutil = pytest.mark.skipif(shutil.which("plutil") is None, reason="option-as-meta edits plists with plutil")
 
@@ -525,3 +542,181 @@ class TestOptionAsMetaWithoutPlutil:
 
     def test_should_exit_1_when_tamed_macos_option_as_meta_finds_no_plutil(self, meta: Meta) -> None:
         assert_that(meta.status).is_equal_to(1)
+
+
+def typing(character: str) -> str:
+    return f"send-keys -l {character}"
+
+
+def root_keys(server: TmuxServer) -> str:
+    return server.tmux("list-keys", "-T", "root")
+
+
+def root_binding(server: TmuxServer, key: str) -> str:
+    return server.run("list-keys", "-T", "root", argument(key), check=False).stdout
+
+
+def root_note(server: TmuxServer, key: str) -> str:
+    return server.run("list-keys", "-N", "-T", "root", argument(key), check=False).stdout
+
+
+@dataclass(frozen=True)
+class Typed:
+    shown: str
+    notes: dict[str, str]
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON, *CHARACTER_KEYS)
+class TestOptionCharacters:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> Typed:
+        server.tmux("new-window", "-t", SESSION, TYPING)
+        server.wait_until(lambda: screen.client_format("#{pane_current_command}") == TYPING, WAIT_TIMEOUT)
+        screen.send(EM_DASH_KEY, EN_DASH_KEY, argument(ELLIPSIS_KEY))
+        shown = screen.wait_for_text(EM_DASH + EN_DASH + ELLIPSIS, WAIT_TIMEOUT)
+        return Typed(shown, {key: root_note(server, key) for key in (EM_DASH_KEY, EN_DASH_KEY, ELLIPSIS_KEY)})
+
+    def test_should_type_an_em_dash_when_tamed_macos_em_dash_key_is_pressed(self, typed: Typed) -> None:
+        assert_that(typed.shown).contains(EM_DASH)
+
+    def test_should_type_an_en_dash_when_tamed_macos_en_dash_key_is_pressed(self, typed: Typed) -> None:
+        assert_that(typed.shown).contains(EN_DASH)
+
+    def test_should_type_an_ellipsis_when_tamed_macos_ellipsis_key_is_pressed(self, typed: Typed) -> None:
+        assert_that(typed.shown).contains(ELLIPSIS)
+
+    def test_should_note_the_em_dash_key_when_tamed_macos_em_dash_key_is_set(self, typed: Typed) -> None:
+        assert_that(typed.notes[EM_DASH_KEY]).contains(EM_DASH_NOTE)
+
+    def test_should_note_the_en_dash_key_when_tamed_macos_en_dash_key_is_set(self, typed: Typed) -> None:
+        assert_that(typed.notes[EN_DASH_KEY]).contains(EN_DASH_NOTE)
+
+    def test_should_note_the_ellipsis_key_when_tamed_macos_ellipsis_key_is_set(self, typed: Typed) -> None:
+        assert_that(typed.notes[ELLIPSIS_KEY]).contains(ELLIPSIS_NOTE)
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON)
+class TestOptionCharactersUnset:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def bound(cls, server: TmuxServer) -> str:
+        return root_keys(server)
+
+    def test_should_bind_no_key_to_an_em_dash_when_tamed_macos_em_dash_key_is_unset(self, bound: str) -> None:
+        assert_that(bound).does_not_contain(typing(EM_DASH))
+
+    def test_should_bind_no_key_to_an_en_dash_when_tamed_macos_en_dash_key_is_unset(self, bound: str) -> None:
+        assert_that(bound).does_not_contain(typing(EN_DASH))
+
+    def test_should_bind_no_key_to_an_ellipsis_when_tamed_macos_ellipsis_key_is_unset(self, bound: str) -> None:
+        assert_that(bound).does_not_contain(typing(ELLIPSIS))
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_OFF, *CHARACTER_KEYS)
+class TestOptionCharactersWithTamedMacosOff:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def bound(cls, server: TmuxServer) -> str:
+        return root_keys(server)
+
+    def test_should_bind_no_key_to_an_em_dash_when_tamed_macos_is_off(self, bound: str) -> None:
+        assert_that(bound).does_not_contain(typing(EM_DASH))
+
+
+@dataclass(frozen=True)
+class KeptCharacterKeys:
+    em_dash_binding: str
+    en_dash_note: str
+    ellipsis_binding: str
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(
+    TURNED_ON,
+    *CHARACTER_KEYS,
+    f"bind-key -n {EM_DASH_KEY} {USER_BINDING}",
+    f"bind-key -N Mine -n {EN_DASH_KEY} send-keys -l {EN_DASH}",
+)
+class TestOptionCharacterKeysBoundBeforeTamedLoads:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def kept(cls, server: TmuxServer) -> KeptCharacterKeys:
+        return KeptCharacterKeys(
+            root_binding(server, EM_DASH_KEY), root_note(server, EN_DASH_KEY), root_binding(server, ELLIPSIS_KEY)
+        )
+
+    def test_should_keep_the_users_binding_when_tamed_macos_em_dash_key_names_a_bound_key(
+        self, kept: KeptCharacterKeys
+    ) -> None:
+        assert_that(kept.em_dash_binding).contains(USER_BINDING)
+
+    def test_should_take_over_the_key_when_tamed_macos_en_dash_key_names_a_key_that_types_an_en_dash(
+        self, kept: KeptCharacterKeys
+    ) -> None:
+        assert_that(kept.en_dash_note).contains(EN_DASH_NOTE)
+
+    def test_should_bind_the_ellipsis_key_when_another_character_key_is_bound_already(
+        self, kept: KeptCharacterKeys
+    ) -> None:
+        assert_that(kept.ellipsis_binding).contains(typing(ELLIPSIS))
+
+
+@dataclass(frozen=True)
+class RejectedCharacterKey:
+    status: int
+    output: str
+    other_key: str
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(
+    TURNED_ON, f"set -g @tamed_macos_em_dash_key {REJECTED_KEY}", f"set -g @tamed_macos_en_dash_key {EN_DASH_KEY}"
+)
+@pytest.mark.plugin_load_may_fail
+class TestOptionCharacterKeyThatTmuxRejects:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rejected(cls, server: TmuxServer) -> RejectedCharacterKey:
+        loading = plugin.try_load(server)
+        return RejectedCharacterKey(loading.returncode, loading.stdout, root_binding(server, EN_DASH_KEY))
+
+    def test_should_report_the_failure_when_tamed_macos_em_dash_key_is_not_a_key(
+        self, rejected: RejectedCharacterKey
+    ) -> None:
+        assert_that(rejected.status).is_not_equal_to(0)
+
+    def test_should_name_the_rejected_key_when_tamed_macos_em_dash_key_is_not_a_key(
+        self, rejected: RejectedCharacterKey
+    ) -> None:
+        assert_that(rejected.output).contains(REJECTED_KEY)
+
+    def test_should_still_bind_the_en_dash_key_when_tamed_macos_em_dash_key_is_not_a_key(
+        self, rejected: RejectedCharacterKey
+    ) -> None:
+        assert_that(rejected.other_key).contains(typing(EN_DASH))
+
+
+@dataclass(frozen=True)
+class ReloadedCharacterKey:
+    binding: str
+    note: str
+
+
+@pytest.mark.server_stubs(str(MACOS_STUBS))
+@pytest.mark.server_settings(TURNED_ON, *CHARACTER_KEYS)
+class TestOptionCharactersLoadedTwice:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def reloaded(cls, server: TmuxServer) -> ReloadedCharacterKey:
+        plugin.load(server)
+        return ReloadedCharacterKey(root_binding(server, EM_DASH_KEY), root_note(server, EM_DASH_KEY))
+
+    def test_should_keep_the_em_dash_key_when_tamed_loads_twice(self, reloaded: ReloadedCharacterKey) -> None:
+        assert_that(reloaded.binding).contains(typing(EM_DASH))
+
+    def test_should_keep_the_em_dash_keys_note_when_tamed_loads_twice(self, reloaded: ReloadedCharacterKey) -> None:
+        assert_that(reloaded.note).contains(EM_DASH_NOTE)
