@@ -106,12 +106,16 @@ name_as_given() {
     esac
 }
 
-agent() {
-    gone=$(tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
+parked_without_their_agent() {
+    tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
         case $(ps -o stat= -p "$pid") in
         '' | *Z*) printf '%s|' "$pane" ;;
         esac
-    done)
+    done
+}
+
+agent() {
+    gone=$(parked_without_their_agent)
     printf '%s\n' "#{?#{||:#{||:#{@agent_waiting},#{@agent_working}},#{&&:#{@agent_suspended},#{!:#{m:*|#{pane_id}|*,|$gone}}}},#{@agent_resume},}"
 }
 
