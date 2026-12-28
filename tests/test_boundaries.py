@@ -19,6 +19,7 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 TABLE_BODY = 2
 SKILLS = ".claude/skills/"
 POSIX_SHEBANG = "#!/bin/sh"
+POSIX_SHELL = "/bin/sh"
 SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
 COMMENT_MARKERS = ("#",)
 HCL_COMMENT_MARKERS = ("#", "//")
@@ -535,6 +536,20 @@ def test_should_use_the_posix_shell_when_a_tracked_file_has_a_shell_shebang() ->
         for name, text in outside_skills()
         if SHELL_SHEBANG.match(first_line(text)) and first_line(text) != POSIX_SHEBANG
     ]
+
+    assert_that(offenders).is_empty()
+
+
+def unparsed_by_the_systems_shell(names: Iterable[str]) -> list[str]:
+    return [
+        name for name in names if subprocess.run([POSIX_SHELL, "-n", name], cwd=ROOT, capture_output=True).returncode
+    ]
+
+
+def test_should_parse_under_the_systems_shell_when_a_tracked_file_has_the_posix_shebang() -> None:
+    offenders = unparsed_by_the_systems_shell(
+        name for name, text in outside_skills() if first_line(text) == POSIX_SHEBANG
+    )
 
     assert_that(offenders).is_empty()
 
