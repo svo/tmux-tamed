@@ -9,7 +9,7 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import WAITING_WINDOW, WINDOW
-from tests.support.screen import STATUS_TIMEOUT, Screen
+from tests.support.screen import BLACK_TEXT, LIGHT_BACKGROUND, STATUS_TIMEOUT, Screen, foreground_before
 from tests.support.tmux import TmuxServer
 
 EXPOSED_STATUS_PART = "#{E:@agent_status_right}"
@@ -87,7 +87,7 @@ WIDE_ENOUGH_FOR_THE_NAMES = "130"
 TWO_WORKING = "2 working"
 THREE_WAITING = " 3 waiting "
 COUNTS = " 3 waiting  2 working "
-ORANGE = "#[fg=themeblack,bg=darkorange]"
+ORANGE = "#[fg=black,bg=darkorange]"
 COMPACT_COUNTS = f"{ORANGE} 3 waiting #[default] 2 working "
 WAITING = "waiting"
 WORKING = "working"
@@ -114,6 +114,7 @@ UNHURRIED_QUIET = "600"
 SESSION_NAMED_WITH_A_SPACE = "api docs"
 SESSIONS_NAMED_BY_ITS_WORDS = ("api", "docs")
 HOME_WITH_A_SPACE = "home with a space"
+ONE_WAITING = " 1 waiting "
 
 
 def quoted(value: str) -> str:
@@ -413,6 +414,37 @@ class TestStatusLineOnANarrowClient:
         self, narrowed: NarrowStatus
     ) -> None:
         assert_that(narrowed.waiting_count).is_equal_to("3")
+
+
+@dataclass(frozen=True)
+class LightStatus:
+    names: str
+    counts: str
+
+
+def styled_status_line(screen: Screen, width: str, text: str) -> str:
+    status_line_at(screen, width, text)
+    return last_line(screen.styled_capture())
+
+
+@pytest.mark.server_settings(LIGHT_BACKGROUND)
+class TestStatusLineOnALightBackground:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def light(cls, server: TmuxServer, screen: Screen) -> LightStatus:
+        claude_code.start_session(agent.start_in_window(server, WINDOW))
+        names = styled_status_line(screen, WIDE_CLIENT, NAMES_LABEL)
+        return LightStatus(names, styled_status_line(screen, NARROW_CLIENT, ONE_WAITING))
+
+    def test_should_write_the_waiting_names_in_black_when_the_terminal_background_is_light(
+        self, light: LightStatus
+    ) -> None:
+        assert_that(foreground_before(light.names, NAMES_LABEL)).is_equal_to(BLACK_TEXT)
+
+    def test_should_write_the_waiting_count_in_black_when_the_terminal_background_is_light_on_a_narrow_client(
+        self, light: LightStatus
+    ) -> None:
+        assert_that(foreground_before(light.counts, ONE_WAITING)).is_equal_to(BLACK_TEXT)
 
 
 @dataclass(frozen=True)

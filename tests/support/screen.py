@@ -1,3 +1,4 @@
+import re
 import shlex
 from collections.abc import Callable
 from pathlib import Path
@@ -13,6 +14,10 @@ REDRAW_TIMEOUT = 3.0
 WIDTH_TIMEOUT = 5.0
 HEIGHT_TIMEOUT = 5.0
 CLICK_GAP = "0.2"
+STYLE = re.compile(r"\x1b\[[0-9;]*m")
+FOREGROUND = re.compile(r"\x1b\[(?:0|3[0-9][0-9;]*)m")
+BLACK_TEXT = "\x1b[30m"
+LIGHT_BACKGROUND = "set -s theme light"
 
 
 def attach_command(inner: TmuxServer, session: str) -> str:
@@ -31,6 +36,18 @@ def settings_for(bells_file: Path) -> list[str]:
 
 def mouse_click(column: int, row: int) -> str:
     return f"\x1b[<0;{column};{row}M\x1b[<0;{column};{row}m"
+
+
+def styled_line(styled: str, *texts: str) -> str:
+    return next((line for line in styled.splitlines() if all(text in STYLE.sub("", line) for text in texts)), "")
+
+
+def foreground_before(line: str, text: str) -> str:
+    before, found, _ = line.partition(text)
+    if not found:
+        return f"missing {text}"
+    colours = FOREGROUND.findall(before)
+    return colours[-1] if colours else ""
 
 
 class Screen:

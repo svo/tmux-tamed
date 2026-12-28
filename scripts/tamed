@@ -443,7 +443,7 @@ EOF
                 state = ""
                 if (earliest($1)) {
                     group = 0
-                    style = "#[fg=themeblack,bg=darkorange]"
+                    style = "#[fg=black,bg=darkorange]"
                     state = "waiting " age() more($1)
                 } else if (earliest($2)) {
                     group = 1

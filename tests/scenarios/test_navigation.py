@@ -8,7 +8,7 @@ from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import WINDOW, FakeAgent
-from tests.support.screen import Screen
+from tests.support.screen import BLACK_TEXT, LIGHT_BACKGROUND, Screen, foreground_before, styled_line
 from tests.support.tmux import TmuxServer
 
 AGENT_SESSIONS = ("alpha", "beta", "gamma")
@@ -32,11 +32,11 @@ VERY_NARROW_WIDTH = "40"
 NARROWEST_WIDTH = "21"
 TINY_WIDTH = "10"
 EMOJI_SESSION = "\U0001f642\U0001f642\U0001f642"
-PORTAL_SESSION = "customer-portal"
+PORTAL_SESSION = "customer-portal-site"
 PORTAL_TITLE = "Investigate flaky integration tests in CI pipeline"
-API_SESSION = "api"
+API_SESSION = "api-edge"
 API_TITLE = "Refactor #12 #34 in the authentication middleware"
-DOCS_SESSION = "docs"
+DOCS_SESSION = "docs-site"
 DOCS_TITLE = "Rédiger éléments du café"
 WEB_SESSION = "web"
 WEB_TITLE = "Build"
@@ -103,6 +103,9 @@ MIXED_SESSION = "mix"
 MIXED_WINDOW = "trio"
 JOBS_WINDOW = "jobs"
 SOLO_TITLE = "Wait"
+SOLO_WAITING = f"({SOLO_TITLE} waiting"
+SOLO_SESSION_NAME = f"{SOLO_SESSION}: "
+ONE_WINDOW = "1 windows"
 LONE_SESSION = "lone"
 LONE_TITLE = "Solo"
 CREW_SESSION = "crew"
@@ -127,10 +130,10 @@ SOLO_WINDOW_ROW = f'{SOLO_SESSION} ({SOLO_TITLE} waiting 0m)*: "{claude_code.tit
 LONE_SESSION_ROW = f"{LONE_SESSION}: 1 windows ({LONE_TITLE} working 0m)"
 CREW_WINDOW_ROW = f"{CREW_WINDOW}*"
 MIXED_NOTE = f"({ALPHA} waiting 0m +1, 2 working)"
-FRONTEND_SESSION = "frontend"
+FRONTEND_SESSION = "frontend-shop"
 FRONTEND_TITLE = "Fix login"
 FRONTEND_NOTE = f"({FRONTEND_TITLE} waiting 0m)"
-EXACT_FIT_SESSION = "api"
+EXACT_FIT_SESSION = "checkout"
 EXACT_FIT_TITLE = "Fix"
 EXACT_FIT_NOTE = f"({EXACT_FIT_TITLE} waiting 0m, 1 working)"
 WIDER_NARROW_WIDTH = "90"
@@ -1447,6 +1450,52 @@ class TestSessionsMenuWithWideCharacterNames:
         self, menu: NarrowMenu
     ) -> None:
         assert_that(row_starting(menu.rows, STYLE_MARKUP)).ends_with(ELLIPSIS)
+
+
+@dataclass(frozen=True)
+class LightRows:
+    menu: str
+    tree: str
+
+
+def styled_menu_row(server: TmuxServer, screen: Screen, text: str) -> str:
+    open_menu(server, screen)
+    row = styled_line(screen.styled_capture(), MENU_BORDER, text)
+    screen.send("Escape")
+    screen.wait_for_text_gone(CLOSE)
+    return row
+
+
+def styled_tree_row(server: TmuxServer, screen: Screen, key: str, *texts: str) -> str:
+    pane = screen.shown_pane
+    screen.send(PREFIX, key)
+    screen.wait_for_text(texts[-1])
+    row = styled_line(screen.styled_capture(), *texts)
+    screen.send("q")
+    server.wait_until(lambda: mode_of(server, pane) == NO_MODE)
+    return row
+
+
+@pytest.mark.server_settings(LIGHT_BACKGROUND)
+class TestWaitingSessionOnALightBackground:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rows(cls, server: TmuxServer, screen: Screen) -> LightRows:
+        shell = screen.shown_pane
+        waiting_in_session(server, SOLO_SESSION, SOLO_TITLE)
+        screen.show(shell)
+        menu = styled_menu_row(server, screen, SOLO_WAITING)
+        return LightRows(menu, styled_tree_row(server, screen, SESSION_TREE_KEY, SOLO_SESSION_NAME, SOLO_WAITING))
+
+    def test_should_write_the_waiting_note_in_black_in_the_sessions_menu_when_the_terminal_background_is_light(
+        self, rows: LightRows
+    ) -> None:
+        assert_that(foreground_before(rows.menu, SOLO_WAITING)).is_equal_to(BLACK_TEXT)
+
+    def test_should_write_the_waiting_session_row_in_black_in_the_session_tree_when_the_terminal_background_is_light(
+        self, rows: LightRows
+    ) -> None:
+        assert_that(foreground_before(rows.tree, ONE_WINDOW)).is_equal_to(BLACK_TEXT)
 
 
 @pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
