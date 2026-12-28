@@ -20,24 +20,26 @@ load) ... ;;
 esac
 ```
 
+Only `tamed-workspaces` and `tamed-macos` put the module first and handle one action before the check, `connect` and `option-as-meta`, which a restored pane or a person runs and which print.
+
 - Modules are sourced with the literal `"${0%/*}/../share/lib/<module>.sh"`, which `shellcheck -x` follows once `.shellcheckrc` holds `source-path=SCRIPTDIR`. A path held in a variable is not followed, so a module never sources another module; each tool names every module it uses, which also keeps each tool's dependencies in plain sight. Modules hold functions and no state, so that no variable crosses a file and `shellcheck` never meets a variable it cannot see assigned
 - Modules start with `#!/bin/sh` and are executable, so the boundary checks, `shellcheck` and `shfmt` hold them as they hold the commands
-- `load` binds through one function of the tmux module, `bind_tool_key <table> <key> <note> <tool> <helper> <command...>`. An empty key binds nothing. A key that `list-keys -T <table> <key>` shows bound to a command naming neither `tamed-<tool>` nor the helper it replaces keeps its binding. Otherwise the key is bound with `-N <note>`, its command calling `#{q;d:@tamed_command}/tamed-<tool>` and passing the key through `literal` (hard-won fact 10). tmux's message for a key it does not know reaches `tamed.tmux` as it does for `@tamed_menu_key`
-- `tamed.tmux` keeps a list of tools after its last binding: `for tool in palette search switch bookmarks notes follow workspaces macos`, then `"$root/scripts/tamed-$tool" load || exit_status=1`; each tool's `load` starts with `switched_on @tamed_<tool> || exit 0`. `@tamed_command` is set by then, though bindings read it only when a key runs
+- `load` binds through one function of the tmux module, `bind_tool_key <table> <key> <note> <tool> <helper> <command...>`. An empty key binds nothing. A key that `list-keys -T <table> <key>` shows bound to a command naming neither `tamed-<tool>` nor the helper it replaces keeps its binding. Otherwise the key is bound with `-N <note>`, its command calling `#{q;d:@tamed_command}/tamed-<tool>` and passing the key through `literal` (hard-won fact 10). tmux's message for a key it does not know reaches `tamed.tmux` as it does for `@tamed_menu_key`. The `Any` keys of the tables that pass on or drop the keys typed before a popup or a menu opens are bound without that check, the menus' through `hold_keys` (hard-won facts 24 and 28)
+- `tamed.tmux` keeps a list of tools after its last binding: `for tool in palette search switch bookmarks notes follow workspaces macos`, then `"$root/scripts/tamed-$tool" load || exit_status=1`; each tool's `load` starts with `switched_on @tamed_<tool>` and exits 0 when it is off, the bookmarks first unsetting the tree prefixes that name their flags, the workspaces their autosave hooks, and the macOS tool ending its watcher and unsetting `@tamed_macos_watch`. `@tamed_command` is set by then, though bindings read it only when a key runs
 - Long-running work starts as a tmux job, `run-shell -b`, never as a child of `load`, so that `run-shell` for `tamed.tmux` does not wait for it (hard-won fact 13): the Documents watcher and the autosave hooks
-- A key's popup is started by the tool's own script with `display-popup -E`, whose command names the tool's path. The path goes through the same quoting as the core's `ask` (hard-won fact 14): quoted for `sh`, with each `#` doubled
-- Portable forms for what the helpers did the BSD way: a file's modification time through `stat -c %Y`, falling back to `stat -f %m` when that fails, and a saved time shown through `date -r <seconds>`, falling back to `date -d @<seconds>`, both by trying the command, as `announce` and `woke` look for theirs
+- The palette's, the pane search's, the switcher's and the notes finder's keys open their popups from the binding, with `display-popup -E` in a `run-shell -C` whose command names `#{q;d:@tamed_command}/tamed-<tool>`, so that the keys typed after the key reach the popup; once it closes, the binding puts the client in the tool's key table `tamed-<tool>-type-ahead`, whose `Any` drops the keys sent together with the key, and a `run-shell -bC` puts it back in `root` (hard-won fact 28). Their `open` actions, and the notes finder's `find`, which the bindings of 0.4.0 run until tamed loads again, open the popup from the script. The notes finder opens the chosen note in a floating pane, not a popup, before its popup closes (hard-won fact 29)
+- Portable forms for what the helpers did the BSD way: a file's modification time through `stat -c %Y`, falling back to `stat -f %m` when that fails, and a saved time shown through `date -d @<seconds>` when `date --version` answers, as only GNU's does, and through `date -r <seconds>` otherwise, both by trying a command, as `announce` and `woke` look for theirs
 - Web links and other files open with `xdg-open` when `command -v` finds it and `open` otherwise, since on Debian `open` can be `openvt`
 
 Files created, all needed because each is a new command, module or tool test: `scripts/tamed-palette`, `scripts/tamed-search`, `scripts/tamed-switch`, `scripts/tamed-bookmarks`, `scripts/tamed-notes`, `scripts/tamed-follow`, `scripts/tamed-workspaces`, `scripts/tamed-macos`; `share/lib/tmux.sh`, `share/lib/paths.sh`, `share/lib/projects.sh`, `share/lib/editor.sh`, `share/lib/notes.sh`, `share/lib/opener.sh`; `tests/scenarios/test_tools.py` and one `tests/scenarios/test_<tool>.py` per tool; `tests/support/stubs/xdg-open`, `open`, `tccutil`, `defaults`; the Ansible roles `fzf` and `ripgrep`. Files edited: `tamed.tmux`, `scripts/tamed-claude`, `.shellcheckrc`, `tests/support/plugin.py`, `tests/support/source.py`, `tests/support/screen.py`, `tests/test_boundaries.py`, `tests/test_coverage.py`, `tests/conftest.py`, the playbooks, `.github/workflows/test.yml`, `README.md`, `CHANGELOG.md`, `.claude/CLAUDE.md`.
 
 Hard-won facts it leans on:
 
-- 4: every `set-option` redraws every client, so `load` writes an option only when its value changes, and the bookmark migration runs once
+- 4: every `set-option` redraws every client, so `load` writes an option only when its value changes, apart from the bookmarks' three flags, which it writes in one call on every load, and the bookmark migration runs once
 - 9: the workspace hooks take index 43, tamed's take 42, so neither replaces the other, and the helper's hooks at 43 are replaced in place
 - 10: every key and every text from the user goes through `literal`
 - 13: background work runs as a tmux job
-- 14: a tool's path inside a popup's command is quoted for `sh` and its `#` doubled; bindings name `@tamed_command` and hold no path
+- 14: bindings and menu rows name `@tamed_command` and hold no path, the `#` in front of it doubled once for each expansion it passes before the `run-shell` that expands it, as the menus' `##` and `####` are; a script that opens a popup or a pane hands it a tool's path as an argument of its own, and a restore types `tamed-workspaces connect` into a pane quoted for `sh`
 - 15: no tool hands `source-file` a path
 
 ## Changes by Part
@@ -97,10 +99,10 @@ No change.
 | `@tamed_notes_history` | on |
 | `@tamed_project_roots` | empty; folders separated by `:`, as the setup writes them |
 | `@tamed_project_skip` | empty; paths the notes' project search leaves out |
-| `@tamed_bookmark_pane_flag`, `@tamed_bookmark_window_flag`, `@tamed_bookmark_session_flag` | the helper's formats |
+| `@tamed_bookmark_pane_flag`, `@tamed_bookmark_window_flag`, `@tamed_bookmark_session_flag` | written by `tamed-bookmarks load`: `★ ` for a bookmarked pane, and for its window and session |
 
-- The state the helpers kept in options of their own moves under `@tamed_<tool>_`: `@follow_line` and `@follow_link`, `@workspace_saving`, `@workspace_name` and `@workspace_current`, and `@documents_access_watch`, which becomes `@tamed_macos_watch`. They are listed in the README as not meant to be set, as `@tamed_redraw` is
-- `tamed-bookmarks load` sets `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix` to the bookmark flags with `set-option -o`, so the trees show the stars and a prefix the user set stays
+- The state the helpers kept in options of their own moves under `@tamed_<tool>_`: `@follow_link`, `@workspace_name` and `@workspace_current`, and `@documents_access_watch`, which becomes `@tamed_macos_watch`. `@follow_line` and `@workspace_saving` have none: `O` reads the text under the cursor from two selections that tmux hands to jobs (hard-won fact 30), and the autosave's lock is the folder `workspace.lock`, or `workspace-<socket>.lock`, beside its file, since a change of any user option cuts a selection of whole lines (hard-won fact 31). The README lists `@tamed_follow_link`, `@tamed_workspaces_name` and `@tamed_macos_watch` as not meant to be set, as `@tamed_redraw` is, and `@tamed_workspaces_current` as the name the save prompt starts with
+- `tamed-bookmarks load` sets `@tamed_tree_pane_prefix`, `@tamed_tree_window_prefix` and `@tamed_tree_session_prefix` to the bookmark flags where each is unset or names exactly the helper's flag, such as `#{E:@bookmark_pane_flag}`, so the trees show the stars and any other prefix the user set stays; with the bookmarks `off` it unsets, in one `tmux` call, each that names exactly its own flag, such as `#{E:@tamed_bookmark_pane_flag}`
 
 ### Contract and compatibility
 
@@ -115,7 +117,7 @@ The contract only grows: new commands, new options and the adapters' optional `r
 
 ### Documentation
 
-- README: a Tools section, after Options, with one part per tool, its keys and what it does; how to turn a tool off; the new rows of the options table; the adapters' `resume` under For Adapters and Other Tools; Requirements naming `fzf`, `ripgrep` and `git` for the tools that use them; the tools' limitations under Known Limitations, among them that a plain click on a link with `@tamed_follow_click_key` opens a target the text may not show
+- README: a Tools section under Options, after Keys, with one part per tool, its keys and what it does; how to turn a tool off; the new rows of the options table; the adapters' `resume` under For Adapters and Other Tools; Requirements naming `fzf`, `ripgrep` and `git` for the tools that use them; the tools' limitations under Known Limitations, among them that a plain click on a link with `@tamed_follow_click_key` opens a target the text may not show
 - `CHANGELOG.md`, Unreleased: an Added entry per tool, and Changed for the install-path check
 - `.claude/CLAUDE.md`: non-negotiable 3 names the tools and the modules; the layout table; how a tool loads, binds and sources modules; the options table; the boundary checks
 
@@ -130,7 +132,7 @@ Pull request 1, the images:
 Pull request 2, the mechanism, palette and search:
 
 2. [ ] test support: `TOOLS` with a made-up tool, `tool_names`, the wrapper check and its tests for a made-up tool, the agent check over tools and modules, `INSTALL_PATHS`, `actions`, `tool_actions` and the `tool-action` coverage kind, each with the failing test that asks for it
-3. [ ] `share/lib/tmux.sh` and `.shellcheckrc`'s `source-path`: `literal`, `escape`, `say`, `popup`, `leave` and `bind_tool_key`, driven by `tests/scenarios/test_tools.py` through palette, the smallest tool
+3. [ ] `share/lib/tmux.sh` and `.shellcheckrc`'s `source-path`: `literal`, `format_text`, `shell_quoted`, `setting`, `say`, `needs` and `bind_tool_key`, driven by `tests/scenarios/test_tools.py` through palette, the smallest tool
 4. [ ] the loader in `tamed.tmux`, with the remaining classes of `test_tools.py`
 5. [ ] `tamed-palette`: failing scenarios for its behaviours, then the port
 6. [ ] `tamed-search`: the same
