@@ -46,7 +46,7 @@ newest() {
     else
         set -- -f "%m$tab%N"
     fi
-    LC_ALL=C grep -v '[[:cntrl:]]' | awk '!seen[$0]++' | tr '\n' '\0' | xargs -0 stat "$@" | LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 | cut -f 2-
+    LC_ALL=C grep -v '[[:cntrl:]]' | awk '!seen[$0]++' | LC_ALL=C tr '\n' '\0' | xargs -0 stat "$@" | LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 | LC_ALL=C cut -f 2-
 }
 
 locate() {
@@ -75,7 +75,7 @@ skipped() {
 }
 
 projects() {
-    folders=$(project_folders | cut -f 1)
+    folders=$(project_folders | LC_ALL=C cut -f 1)
     [ -n "$folders" ] || return 0
     set -- --files --hidden --type-add 'note:*.md' -t note -g '!.git'
     while IFS= read -r glob; do
@@ -83,7 +83,7 @@ projects() {
     done <<EOF
 $(skipped)
 EOF
-    printf '%s\n' "$folders" | tr '\n' '\0' | xargs -0 rg "$@" -- |
+    printf '%s\n' "$folders" | LC_ALL=C tr '\n' '\0' | xargs -0 rg "$@" -- |
         notes=$notes awk 'index($0, ENVIRON["notes"] "/") != 1'
 }
 
@@ -249,7 +249,7 @@ list)
     [ -n "$files" ] || exit 0
     {
         printf '%s\n%s\n' "$files" "$sep"
-        printf '%s\n' "$files" | tr '\n' '\0' |
+        printf '%s\n' "$files" | LC_ALL=C tr '\n' '\0' |
             xargs -0 rg -j1 -n --no-heading --with-filename --color never --field-match-separator "$sep" -e '\S' --
     } | LC_ALL=C notes=$notes bases=$bases sep=$sep awk '
         function shortened(path) {
