@@ -71,6 +71,14 @@ GIT = shutil.which("git") or "git"
 REMAIN_ON_EXIT = "set -g remain-on-exit on"
 TYPED_IN_THE_NOTE = "typed-in-the-note"
 TYPED_AHEAD = "typed-ahead"
+TYPED_NAME = "fresh-idea"
+HELD_TEXT = "echo held-$((6 * 7))"
+HELD_MARK = "held-"
+HELD_KEYS_TIMEOUT = 2.0
+ROOT_TABLE = "root"
+EARLIER_KEY = "K"
+EARLIER_BINDING = "#{q;d:@tamed_command}/tamed-notes find #{q:client_name}"
+MISSING_FZF = "fzf is not installed"
 NARROW = "100"
 ONE_COLUMN = "1"
 SIZE_ERROR = "too big or too small"
@@ -132,9 +140,28 @@ def wait_for_commit(server: TmuxServer, folder: Path) -> list[str]:
     return commits(folder)
 
 
-def open_finder(screen: Screen) -> None:
-    press(screen, FIND_KEY)
+def open_finder(screen: Screen, key: str = FIND_KEY) -> None:
+    press(screen, key)
     screen.wait_for_text(NOTES_PROMPT, WAIT_TIMEOUT)
+
+
+def close_finder(screen: Screen) -> None:
+    screen.send("Escape")
+    screen.wait_for_text_gone(NOTES_PROMPT, WAIT_TIMEOUT)
+
+
+def pane_text(server: TmuxServer, pane: str) -> str:
+    return server.tmux("capture-pane", "-p", "-t", pane)
+
+
+def held_in(server: TmuxServer, pane: str) -> str:
+    server.wait_until(lambda: HELD_MARK in pane_text(server, pane), HELD_KEYS_TIMEOUT)
+    return pane_text(server, pane)
+
+
+def key_table(server: TmuxServer, screen: Screen) -> str:
+    server.wait_until(lambda: screen.client_format("#{client_key_table}") == ROOT_TABLE, WAIT_TIMEOUT)
+    return screen.client_format("#{client_key_table}")
 
 
 def editor_pane(server: TmuxServer) -> str:
@@ -1136,10 +1163,10 @@ class TestFindCreatesANote:
     def test_should_open_the_note_as_typed_when_notes_pick_finds_no_match(self, created: Created) -> None:
         assert_that(created.edit[1:]).is_equal_to([created.path])
 
-    def test_should_head_the_note_with_its_name_when_notes_find_creates_it(self, created: Created) -> None:
+    def test_should_head_the_note_with_its_name_when_notes_choose_creates_it(self, created: Created) -> None:
         assert_that(created.text).is_equal_to(f"# {TYPED_NOTE}\n")
 
-    def test_should_commit_the_note_when_notes_find_has_created_it(self, created: Created) -> None:
+    def test_should_commit_the_note_when_notes_choose_has_created_it(self, created: Created) -> None:
         assert_that(created.commits).is_equal_to([f"Add {TYPED_NOTE}.md"])
 
 
@@ -1321,6 +1348,122 @@ class TestFindAcrossProjects:
         assert_that(projects.skipped).contains(NO_MATCH)
 
 
+@dataclass(frozen=True)
+class TypedStraightAfterTheKey:
+    prompt: str
+    pane: str
+
+
+class TestFindTakesANameTypedStraightAfterTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def typed(cls, server: TmuxServer, screen: Screen) -> TypedStraightAfterTheKey:
+        use_notes(server, server.work / "notes")
+        pane = screen.shown_pane
+        press(screen, FIND_KEY)
+        screen.send(TYPED_NAME)
+        prompt = screen.wait_for_text(f"{NOTES_PROMPT} {TYPED_NAME}", WAIT_TIMEOUT)
+        close_finder(screen)
+        return TypedStraightAfterTheKey(prompt, pane_text(server, pane))
+
+    def test_should_type_the_name_into_the_finder_when_it_follows_the_find_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.prompt).contains(f"{NOTES_PROMPT} {TYPED_NAME}")
+
+    def test_should_keep_the_typed_name_out_of_the_pane_when_it_follows_the_find_key_at_once(
+        self, typed: TypedStraightAfterTheKey
+    ) -> None:
+        assert_that(typed.pane).does_not_contain(TYPED_NAME)
+
+
+@dataclass(frozen=True)
+class Dropped:
+    pane: str
+    table: str
+
+
+class TestFindDropsKeysSentWithTheKey:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> Dropped:
+        use_notes(server, server.work / "notes")
+        pane = screen.shown_pane
+        screen.send(PREFIX, FIND_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(NOTES_PROMPT, WAIT_TIMEOUT)
+        close_finder(screen)
+        table = key_table(server, screen)
+        return Dropped(held_in(server, pane), table)
+
+    def test_should_leave_the_pane_without_the_held_text_when_the_finder_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.pane).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_finder_closes(self, dropped: Dropped) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+@dataclass(frozen=True)
+class DroppedOnAnOpen:
+    typed: list[str]
+    pane: str
+    table: str
+
+
+class TestFindDropsKeysSentWithTheKeyWhenItOpensANote:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def dropped(cls, server: TmuxServer, screen: Screen) -> DroppedOnAnOpen:
+        use_notes(server, server.work / "notes")
+        pane = screen.shown_pane
+        server.hold_editor()
+        screen.send(PREFIX, FIND_KEY, HELD_TEXT, "Enter")
+        screen.wait_for_text(NOTES_PROMPT, WAIT_TIMEOUT)
+        screen.send(TYPED_NOTE)
+        screen.wait_for_text(NO_MATCH, WAIT_TIMEOUT)
+        screen.send("Enter")
+        editor_pane(server)
+        table = key_table(server, screen)
+        type_into_the_editor(server, screen, TYPED_IN_THE_NOTE)
+        wait_for_editors_to_close(server)
+        return DroppedOnAnOpen(server.typed(), held_in(server, pane), table)
+
+    def test_should_hand_the_editor_only_what_is_typed_into_it_when_keys_sent_with_the_find_key_follow_the_open(
+        self, dropped: DroppedOnAnOpen
+    ) -> None:
+        assert_that(dropped.typed).is_equal_to([TYPED_IN_THE_NOTE])
+
+    def test_should_leave_the_pane_without_the_held_text_when_the_finder_opens_a_note(
+        self, dropped: DroppedOnAnOpen
+    ) -> None:
+        assert_that(dropped.pane).does_not_contain(HELD_MARK)
+
+    def test_should_put_the_client_back_in_the_root_table_when_the_finder_opens_a_note(
+        self, dropped: DroppedOnAnOpen
+    ) -> None:
+        assert_that(dropped.table).is_equal_to(ROOT_TABLE)
+
+
+class TestFindFromTheKeyAnEarlierReleaseBound:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def found(cls, server: TmuxServer, screen: Screen) -> Found:
+        notes = use_notes(server, server.work / "notes")
+        notes.mkdir()
+        note = notes / "alpha.md"
+        note.write_text(f"{FIRST_LINE}\n{NEEDLE}\n", encoding="utf-8")
+        server.tmux("bind-key", EARLIER_KEY, "run-shell", "-b", EARLIER_BINDING)
+        open_finder(screen, EARLIER_KEY)
+        screen.send(NEEDLE)
+        preview = screen.wait_for_capture(lambda capture: ONE_MATCH in capture and FIRST_LINE in capture, WAIT_TIMEOUT)
+        screen.send("Enter")
+        return Found(first_edit(server), str(note), preview)
+
+    def test_should_open_the_chosen_note_at_its_line_when_notes_find_runs_from_the_key_an_earlier_release_bound(
+        self, found: Found
+    ) -> None:
+        assert_that(found.edit[1:]).is_equal_to(["+2", found.path])
+
+
 @pytest.mark.server_environment(VISUAL=MISSING_EDITOR)
 @pytest.mark.server_settings(LONG_MESSAGES)
 class TestFindWithoutTheEditor:
@@ -1335,13 +1478,15 @@ class TestFindWithoutTheEditor:
         shown = screen.wait_for_text(NO_EDITOR, WAIT_TIMEOUT)
         return Uneditable(shown, sorted(notes.glob("*.md")), notes.exists())
 
-    def test_should_say_that_the_editor_is_missing_when_notes_find_cannot_find_it(self, uneditable: Uneditable) -> None:
+    def test_should_say_that_the_editor_is_missing_when_notes_choose_cannot_find_it(
+        self, uneditable: Uneditable
+    ) -> None:
         assert_that(uneditable.shown).contains(NO_EDITOR)
 
-    def test_should_make_no_note_when_notes_find_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+    def test_should_make_no_note_when_notes_choose_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
         assert_that(uneditable.notes).is_empty()
 
-    def test_should_make_no_notes_folder_when_notes_find_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
+    def test_should_make_no_notes_folder_when_notes_choose_cannot_find_the_editor(self, uneditable: Uneditable) -> None:
         assert_that(uneditable.folder).is_false()
 
 
@@ -1356,6 +1501,19 @@ class TestFindWithoutRipgrep:
 
     def test_should_say_that_rg_is_missing_when_the_find_key_is_pressed_without_it(self, shown: str) -> None:
         assert_that(shown).contains("rg is not installed")
+
+
+@pytest.mark.server_without("fzf")
+@pytest.mark.server_settings(LONG_MESSAGES)
+class TestFindWithoutFzf:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def shown(cls, screen: Screen) -> str:
+        press(screen, FIND_KEY)
+        return screen.wait_for_text(MISSING_FZF, WAIT_TIMEOUT)
+
+    def test_should_say_that_fzf_is_missing_when_notes_choose_runs_without_it(self, shown: str) -> None:
+        assert_that(shown).contains(MISSING_FZF)
 
 
 @dataclass(frozen=True)
@@ -1384,7 +1542,7 @@ class TestNotesKeysChosen:
         assert_that(keys.daily).contains("tamed-notes daily ")
 
     def test_should_bind_the_chosen_key_when_tamed_notes_find_key_is_set(self, keys: Keys) -> None:
-        assert_that(keys.find).contains("tamed-notes find ")
+        assert_that(keys.find).contains("tamed-notes choose ")
 
     def test_should_bind_no_clip_key_when_tamed_notes_clip_key_is_empty(self, keys: Keys) -> None:
         assert_that(keys.clip).is_empty()

@@ -13,6 +13,7 @@ sep=$(printf '\037')
 self=$(shell_quoted "$0")
 notes_header='Enter opens or creates · Alt-Enter creates as typed · Ctrl-T adds project files'
 all_header='Enter opens or creates · Alt-Enter creates as typed · Ctrl-T shows notes only'
+type_ahead=tamed-notes-type-ahead
 
 today() {
     [ -e "$note" ] && return 0
@@ -102,8 +103,10 @@ load)
     status=0
     bind_tool_key prefix "$(setting @tamed_notes_daily_key N)" "Open today's daily note" notes tmux-notes \
         run-shell "$command daily #{q:client_name}" || status=1
+    tmux bind-key -N 'Drop the keys typed before the notes finder opened' -T "$type_ahead" Any switch-client -T "$type_ahead" || status=1
     bind_tool_key prefix "$(setting @tamed_notes_find_key J)" 'Find a note by name or text, or create one' notes tmux-notes \
-        run-shell -b "$command find #{q:client_name}" || status=1
+        run-shell -C "display-popup -E -w 90% -h 85% -T ' Notes ' -- $command choose #{q:client_name}" \
+        '\;' switch-client -T "$type_ahead" '\;' run-shell -bC 'switch-client -T root' || status=1
     bind_tool_key copy-mode-vi "$(setting @tamed_notes_clip_key C)" "Clip the selection or line to today's daily note" notes tmux-notes \
         if -F '#{!:#{selection_present}}' 'send -X select-line' '\;' send -X pipe-and-cancel "$command clip #{q:client_name} #{pane_id}" || status=1
     fit_editors || status=1
@@ -162,13 +165,21 @@ clip)
     ;;
 find)
     exec >/dev/null 2>&1
+    tmux display-popup -c "$2" -E -w 90% -h 85% -T ' Notes ' -- "$0" choose "$2"
+    ;;
+choose)
+    stty -icrnl
     client=$2
     needs "$client" fzf && needs "$client" rg || exit 0
     notes=$(notes_folder)
-    chosen=$(mktemp "${TMPDIR:-/tmp}/tamed-notes.XXXXXX") || exit 0
-    trap 'rm -f "$chosen"' EXIT
-    tmux display-popup -c "$client" -E -w 90% -h 85% -T ' Notes ' -- "$0" choose "$chosen"
-    choice=$(cat "$chosen")
+    choice=$("$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
+        --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
+        --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
+        --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
+        --bind "load:transform:$self loaded" --bind "ctrl-t:transform:$self toggle" \
+        --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
+        --preview "$self preview {1} {2}" --preview-window 'down,40%,border-top')
+    exec >/dev/null 2>&1
     [ -n "$choice" ] && editor_ready "$client" || exit 0
     line=
     case $choice in
@@ -209,16 +220,6 @@ edit)
     exec >/dev/null 2>&1
     tmux set-option -pu -t "$TMUX_PANE" @tamed_editor_file
     recorded "$notes" "$file"
-    ;;
-choose)
-    stty -icrnl
-    "$0" list notes | fzf --ansi --exact --no-sort --layout reverse --tabstop 1 \
-        --delimiter "$tab" --nth 2.. --with-shell 'sh -c' \
-        --border-label= --prompt 'Notes: ' --info inline-right --header "$notes_header" \
-        --bind "enter:transform:$self pick" --bind 'alt-enter:print-query' \
-        --bind "load:transform:$self loaded" --bind "ctrl-t:transform:$self toggle" \
-        --bind 'focus:transform-preview-label:[ -n {1} ] && printf " %s " {1} || printf " %s " {2}' \
-        --preview "$self preview {1} {2}" --preview-window 'down,40%,border-top' >"$2"
     ;;
 pick)
     case $FZF_BORDER_LABEL in
