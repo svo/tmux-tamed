@@ -151,7 +151,7 @@ load)
     command=$(tool_command bookmarks)
     status=0
     bind_tool_key prefix "$(setting @tamed_bookmarks_toggle_key B)" 'Bookmark or unbookmark the active pane' bookmarks tmux-bookmark \
-        run-shell -b "$command toggle #{q:client_name} #{pane_id}" || status=1
+        run-shell -b "$command toggle #{q:client_name} #{pane_id} >/dev/null 2>&1 || :" || status=1
     hold_keys bookmarks 'bookmarks menu' || status=1
     bind_tool_key prefix "$(setting @tamed_bookmarks_menu_key b)" 'Choose a bookmarked pane from a menu' bookmarks tmux-bookmark \
         choose-tree -Zw -F '#{E:@agent_session_tree_format}' '\;' switch-client -T tamed-bookmarks-held '\;' \
@@ -192,7 +192,7 @@ EOF
     [ $# -gt 0 ] || set -- "$(fitted '-No bookmarked panes')" '' ''
     set -- "$@" '' \
         "#{?@tamed_bookmark,$(fitted 'Remove the bookmark from this pane' B),$(fitted 'Bookmark this pane' B)}" B \
-        "$leave ; run-shell -b \"##{q;d:@tamed_command}/tamed-bookmarks toggle #{q:client_name} #{pane_id}\"" \
+        "$leave ; run-shell -b \"##{q;d:@tamed_command}/tamed-bookmarks toggle #{q:client_name} #{pane_id} >/dev/null 2>&1 || :\"" \
         'Close' q "$leave"
     tmux display-menu -c "$client" -t "$pane" -T ' Bookmarks ' -x C -y C -- "$@"
     ;;

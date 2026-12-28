@@ -1,3 +1,4 @@
+import re
 import shlex
 import subprocess
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -15,6 +16,12 @@ LIB_FOLDER = f"{SHARE_FOLDER}/lib"
 TOOL_PREFIX = "tamed-"
 TOOLS = ("palette", "search", "switch", "bookmarks", "notes", "follow", "workspaces", "macos")
 TITLE_SIGNAL = r"\033]2;tamed %s\033\\"
+BACKGROUND_JOB = re.compile(r"run-shell -b(?![A-Za-z])(?:(?!run-shell).)*")
+SILENT_JOB = " >/dev/null 2>&1 || :"
+
+
+def unsilenced_jobs(text: str) -> list[re.Match[str]]:
+    return [job for job in BACKGROUND_JOB.finditer(text) if SILENT_JOB not in job[0]]
 
 
 def script_path(name: str) -> Path:
