@@ -25,6 +25,16 @@ HCL_COMMENT_MARKERS = ("#", "//")
 EXECUTABLE_MODE = "100755"
 MACHINE_PATHS = tuple(f"/{folder}/" for folder in ("Users", "home"))
 INSTALL_PATHS = (".local/bin", ".tmux/", "/usr/local/")
+LOGICAL_LINE = re.compile(r"^(?:.*[|\\][ \t]*\n)*.*", re.MULTILINE)
+SHELL_FUNCTION = re.compile(r"^(\w+)\(\) \{\n.*?^\}$", re.MULTILINE | re.DOTALL)
+FILE_NAME_SOURCES = (r"find\s", r"xargs -0\s")
+PROJECT_LIST = "project_folders"
+LOCALE_BOUND_TOOLS = ("sed", "tr", "cut", "grep", "sort")
+AWK = "awk"
+TEXT_STAGE = re.compile(rf"(?:\A|\||\$\()\s*((?:\w+=\S*\s+)*)({'|'.join((*LOCALE_BOUND_TOOLS, AWK))})\b")
+AWK_PROGRAM = re.compile(r"awk[^'\n]*?(?:-F\s*'[^']*'[^'\n]*?)?'([^']*)'")
+AWK_LOCALE_WORK = re.compile(r"\b(?:g?sub|match|tolower|toupper)\(|[\w)\]]\s*!?~")
+C_LOCALE = "LC_ALL=C"
 LISTED_COMMANDS = tuple(adapter.wrapper.name for adapter in adapters.ADAPTERS)
 LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adapters.ADAPTERS)
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
@@ -53,6 +63,31 @@ MADE_UP_TEXTS = {
     TEXT_WITH_THE_WORD: "reads @tamed_DAYDREAM_askers",
     TEXT_WITH_A_FURTHER_WORD: "ends its woolgathering",
 }
+MADE_UP_PIPELINES = (
+    POSIX_SHEBANG,
+    "find . -name '*.md' 2>/dev/null |",
+    "    sed 's|^\\./||' | LC_ALL=C sort |",
+    "    cut -f 1",
+    "folders=$(project_folders | cut -f 1)",
+    "rg --files | tr '\\n' '\\0' | xargs -0 ls",
+    "rg --files | LC_ALL=C tr '\\n' '\\0' | xargs -0 ls",
+    "date | tr ':' ' '",
+    "listed() {",
+    "    project_folders | awk -F '\\t' '!seen[$1]++'",
+    "}",
+    "rows() {",
+    "    {",
+    "        date",
+    "        listed",
+    "    } | awk -F '\\t' '{ gsub(/\\//, \"-\") } 1' | sort",
+    "}",
+    "shown() {",
+    "    rows | awk '$0 ~ /-/' | LC_ALL=C awk '{ sub(/-/, \"/\") } 1'",
+    "}",
+    "dated() {",
+    "    date | awk '{ sub(/:/, \"-\") } 1'",
+    "}",
+)
 MADE_UP_USAGE_LINE = f"{MADE_UP_COMMAND} {MADE_UP_USAGE}"
 USAGE_PRINTING_LINE = "printf 'usage: %s " + MADE_UP_USAGE + '\\n\' "$0" >&2'
 WRAPPER_LINES = (POSIX_SHEBANG, USAGE_PRINTING_LINE, f"tmux set-option -p {MADE_UP_OPTION} 1", "ls ~/.local/bin")
@@ -202,6 +237,62 @@ def naming_an_install_path(root: Path, names: Iterable[str]) -> list[str]:
         name
         for name in plugin.plugin_files(names)
         if any(marker in (root / name).read_text(encoding="utf-8") for marker in INSTALL_PATHS)
+    ]
+
+
+def plugin_shell_texts() -> Iterator[tuple[str, str]]:
+    names = set(plugin.plugin_files(tracked_files()))
+    return ((name, text) for name, text in text_files() if name in names and first_line(text) == POSIX_SHEBANG)
+
+
+def line_of(text: str, position: int) -> int:
+    return text.count("\n", 0, position) + 1
+
+
+def calling(names: Iterable[str]) -> str:
+    return rf"(?<![\w./-])(?:{'|'.join(sorted(names))})(?![\w-])"
+
+
+def project_list_readers(functions: Sequence[re.Match[str]], names: frozenset[str]) -> frozenset[str]:
+    more = names | {function[1] for function in functions if re.search(calling(names), function[0])}
+    return names if more == names else project_list_readers(functions, more)
+
+
+def reader_bodies(text: str) -> tuple[frozenset[str], list[tuple[int, int]]]:
+    functions = list(SHELL_FUNCTION.finditer(text))
+    readers = project_list_readers(functions, frozenset((PROJECT_LIST,)))
+    return readers, [function.span() for function in functions if function[1] in readers]
+
+
+def inside(position: int, spans: Iterable[tuple[int, int]]) -> bool:
+    return any(start <= position < end for start, end in spans)
+
+
+def carrying_pipelines(text: str) -> Iterator[re.Match[str]]:
+    readers, bodies = reader_bodies(text)
+    carrying = re.compile(rf"(?<![\w./-])(?:{'|'.join(FILE_NAME_SOURCES)})|{calling(readers)}")
+    return (
+        pipeline
+        for pipeline in LOGICAL_LINE.finditer(text)
+        if carrying.search(pipeline[0]) or inside(pipeline.start(), bodies)
+    )
+
+
+def locale_work_in_awk(text: str, position: int) -> bool:
+    program = AWK_PROGRAM.match(text, position)
+    return program is not None and AWK_LOCALE_WORK.search(program[1]) is not None
+
+
+def locale_bound(stage: re.Match[str], text: str, position: int) -> bool:
+    return C_LOCALE not in stage[1].split() and (stage[2] != AWK or locale_work_in_awk(text, position))
+
+
+def reading_file_names_in_the_users_locale(name: str, text: str) -> list[str]:
+    return [
+        f"{name}:{line_of(text, pipeline.start() + stage.start(2))} {stage[2]}"
+        for pipeline in carrying_pipelines(text)
+        for stage in TEXT_STAGE.finditer(pipeline[0])
+        if locale_bound(stage, text, pipeline.start() + stage.start(2))
     ]
 
 
@@ -463,6 +554,25 @@ def test_should_mention_no_machine_path_when_a_file_is_tracked() -> None:
 
 def test_should_name_no_install_path_when_a_file_belongs_to_the_plugin() -> None:
     assert_that(naming_an_install_path(ROOT, tracked_files())).is_empty()
+
+
+def test_should_run_each_text_tool_under_the_c_locale_when_a_pipeline_of_the_plugin_carries_file_names() -> None:
+    offenders = [
+        stage for name, text in plugin_shell_texts() for stage in reading_file_names_in_the_users_locale(name, text)
+    ]
+
+    assert_that(offenders).is_empty()
+
+
+def test_should_report_each_text_tool_in_the_users_locale_when_a_pipeline_carries_file_names() -> None:
+    offenders = reading_file_names_in_the_users_locale(MADE_UP_MODULE, "\n".join(MADE_UP_PIPELINES))
+
+    assert_that(offenders).is_equal_to(
+        [
+            f"{MADE_UP_MODULE}:{line} {tool}"
+            for line, tool in ((3, "sed"), (4, "cut"), (5, "cut"), (6, "tr"), (16, "awk"), (16, "sort"), (19, "awk"))
+        ]
+    )
 
 
 def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> None:

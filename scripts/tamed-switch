@@ -27,7 +27,7 @@ choices() {
     {
         sessions
         projects
-    } | awk -F "$tab" -v OFS="$tab" -v current="$current" '
+    } | LC_ALL=C awk -F "$tab" -v OFS="$tab" -v current="$current" '
         function clean(text) {
             gsub(/[.:#]/, "_", text)
             return text
