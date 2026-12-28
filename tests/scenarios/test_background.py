@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,10 +18,12 @@ FINISHED = "completed"
 SUBAGENT_ID = "a0000000000000001"
 OTHER_SUBAGENT_ID = "a0000000000000002"
 SPECIAL_SUBAGENT_ID = "a1 .*'#{b},}"
+SHELL_TASK_ID = "b0000000000000001"
 ASKING_TOGETHER = (SUBAGENT_ID, OTHER_SUBAGENT_ID)
 PANES_ASKING_TOGETHER = 10
 SLOW_OPTION = Path(__file__).resolve().parents[1] / "support" / "slow_option"
 SETTLE_TIMEOUT = 30.0
+PAST_A_WATCHER_LOOK = 2.0
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,23 @@ class InterruptedRequest:
 class AskedTogether:
     not_waiting_after_one_batch: list[str]
     not_working_after_both_batches: list[str]
+
+
+@dataclass(frozen=True)
+class TaskNotified:
+    asked: AgentState
+    notified: AgentState
+    notified_askers: str
+    after_turn: AgentState
+    after_subagent_batch: str
+    beside_main_askers: str
+    own_report: str
+    own_report_askers: str
+    beside_another_request_askers: str
+    special_own_report: str
+    without_request: str
+    typed: str
+    typed_askers: str
 
 
 @dataclass(frozen=True)
@@ -542,3 +562,158 @@ class TestSubagentWithAnIdOfSpecialCharacters:
         self, special: SpecialId
     ) -> None:
         assert_that(special.after_own_batch).matches(EPOCH)
+
+
+def reported_beside_a_main_agent_question(server: TmuxServer) -> str:
+    fake = handed_off_agent(server, "beside-main")
+    claude_code.ask_question(fake)
+    claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+    claude_code.report_task(fake, OTHER_SUBAGENT_ID)
+    fake.print_and_wait(2)
+    return fake.option(claude_code.ASKERS)
+
+
+def reported_by_the_asking_subagent(server: TmuxServer, name: str, subagent_id: str) -> tuple[str, str]:
+    fake = handed_off_agent(server, name)
+    claude_code.ask_permission(fake, agent_id=subagent_id)
+    claude_code.report_task(fake, subagent_id)
+    return fake.wait_for_option("@agent_working"), fake.option(claude_code.ASKERS)
+
+
+def reported_beside_another_subagent_request(server: TmuxServer) -> str:
+    fake = handed_off_agent(server, "beside-another")
+    claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+    claude_code.ask_permission(fake, agent_id=OTHER_SUBAGENT_ID)
+    claude_code.report_task(fake, OTHER_SUBAGENT_ID)
+    fake.print_and_wait(2)
+    return fake.option(claude_code.ASKERS)
+
+
+def reported_without_a_request(server: TmuxServer) -> str:
+    fake, _ = prompted_agent(server, "without-request")
+    fake.tasks(background_task(SHELL))
+    claude_code.end_turn(fake)
+    fake.wait_for_option("@agent_waiting")
+    claude_code.report_task(fake, SHELL_TASK_ID)
+    return fake.wait_for_option("@agent_working")
+
+
+def typed_while_a_subagent_asks(server: TmuxServer) -> tuple[str, str]:
+    fake = handed_off_agent(server, "typed")
+    claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+    claude_code.submit(fake, claude_code.TYPED_PROMPT)
+    return fake.wait_for_option("@agent_working"), fake.option(claude_code.ASKERS)
+
+
+class TestTaskNotificationWhileASubagentAsks:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def task_notified(cls, server: TmuxServer) -> TaskNotified:
+        fake = handed_off_agent(server, WINDOW)
+        claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+        plugin.wait_for_watchers(server, 1)
+        asked = fake.state()
+        claude_code.tool_batch(fake, OTHER_SUBAGENT_ID)
+        claude_code.report_task(fake, OTHER_SUBAGENT_ID)
+        fake.print_and_wait(2)
+        time.sleep(PAST_A_WATCHER_LOOK)
+        notified = fake.state()
+        notified_askers = fake.option(claude_code.ASKERS)
+        claude_code.end_turn(fake)
+        fake.print_and_wait(3)
+        after_turn = fake.state()
+        claude_code.tool_batch(fake, SUBAGENT_ID)
+        after_subagent_batch = fake.wait_for_option("@agent_working")
+        typed, typed_askers = typed_while_a_subagent_asks(server)
+        own_report, own_report_askers = reported_by_the_asking_subagent(server, "own-report", SUBAGENT_ID)
+        special_own_report, _ = reported_by_the_asking_subagent(server, "special-report", SPECIAL_SUBAGENT_ID)
+        return TaskNotified(
+            asked,
+            notified,
+            notified_askers,
+            after_turn,
+            after_subagent_batch,
+            reported_beside_a_main_agent_question(server),
+            own_report,
+            own_report_askers,
+            reported_beside_another_subagent_request(server),
+            special_own_report,
+            reported_without_a_request(server),
+            typed,
+            typed_askers,
+        )
+
+    def test_should_keep_the_pane_waiting_when_a_task_notification_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.notified.waiting).is_equal_to(task_notified.asked.waiting)
+
+    def test_should_not_mark_the_pane_working_when_a_task_notification_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.notified.working).is_empty()
+
+    def test_should_keep_the_request_when_a_task_notification_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.notified.asking).is_equal_to(task_notified.asked.asking)
+
+    def test_should_keep_the_watcher_running_when_a_task_notification_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.notified.watched_tokens).is_equal_to((task_notified.asked.token,))
+
+    def test_should_keep_the_asking_subagent_listed_when_a_task_notification_prompt_arrives_while_it_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.notified_askers).is_equal_to(SUBAGENT_ID)
+
+    def test_should_keep_the_pane_waiting_when_the_turn_of_a_task_notification_ends_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.after_turn.waiting).is_equal_to(task_notified.asked.waiting)
+
+    def test_should_mark_the_pane_working_when_the_asking_subagent_tool_batch_ends_after_a_task_notification(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.after_subagent_batch).matches(EPOCH)
+
+    def test_should_take_the_main_agent_but_not_an_asking_subagent_off_the_open_requests_when_another_subagent_reports(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.beside_main_askers).is_equal_to(SUBAGENT_ID)
+
+    def test_should_mark_the_pane_working_when_the_asking_subagent_reports_without_a_tool_batch(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.own_report).matches(EPOCH)
+
+    def test_should_empty_the_open_requests_when_the_asking_subagent_reports_without_a_tool_batch(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.own_report_askers).is_empty()
+
+    def test_should_keep_the_other_asking_subagent_listed_when_one_of_two_asking_subagents_reports(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.beside_another_request_askers).is_equal_to(SUBAGENT_ID)
+
+    def test_should_mark_the_pane_working_when_an_asking_subagent_with_an_id_of_special_characters_reports(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.special_own_report).matches(EPOCH)
+
+    def test_should_mark_the_pane_working_when_a_task_notification_prompt_arrives_while_no_request_is_open(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.without_request).matches(EPOCH)
+
+    def test_should_mark_the_pane_working_when_a_typed_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.typed).matches(EPOCH)
+
+    def test_should_forget_the_open_requests_when_a_typed_prompt_arrives_while_a_subagent_asks(
+        self, task_notified: TaskNotified
+    ) -> None:
+        assert_that(task_notified.typed_askers).is_empty()

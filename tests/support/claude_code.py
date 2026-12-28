@@ -11,6 +11,9 @@ REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(PATTERN)}$"
 SYMBOL = "✳"
 RUNNING = "running"
 REPORTING_TYPES = ("subagent", "workflow")
+TASK_NOTIFICATION = "<task-notification>"
+TASK_ID = r"<task-id>([^<\n]+)</task-id>"
+TYPED_PROMPT = "Run ./build.sh and report its last line."
 MESSAGE = f"{LABEL} {plugin.MESSAGE_MARK} {WINDOW}"
 ASKERS = "@tamed_claude_askers"
 WORD = "claude"
@@ -58,6 +61,20 @@ def start_session(fake: FakeAgent, label: str = LABEL) -> str:
 def prompt(fake: FakeAgent, agent_id: str | None = None) -> str:
     fake.hook("UserPromptSubmit", "working", agent_id=agent_id)
     return fake.wait_for_option("@agent_working")
+
+
+def submit(fake: FakeAgent, *lines: str) -> None:
+    fake.prompt(*lines)
+    fake.hook("UserPromptSubmit", "working")
+    fake.prompt()
+
+
+def task_notification(task_id: str) -> tuple[str, ...]:
+    return (TASK_NOTIFICATION, f"<task-id>{task_id}</task-id>", "<status>completed</status>", "</task-notification>")
+
+
+def report_task(fake: FakeAgent, task_id: str) -> None:
+    submit(fake, *task_notification(task_id))
 
 
 def background_task(kind: str, status: str = RUNNING) -> str:

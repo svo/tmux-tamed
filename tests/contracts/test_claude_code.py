@@ -13,7 +13,17 @@ import pytest
 from assertpy import assert_that
 
 from tests.support import adapters, plugin, tmux
-from tests.support.claude_code import DEPTH, DESCRIPTION, LABEL, PATTERN, REPORTING_TYPES, RUNNING, resumed_by
+from tests.support.claude_code import (
+    DEPTH,
+    DESCRIPTION,
+    LABEL,
+    PATTERN,
+    REPORTING_TYPES,
+    RUNNING,
+    TASK_ID,
+    TASK_NOTIFICATION,
+    resumed_by,
+)
 
 SAMPLES = Path(__file__).resolve().parent / "samples" / "claude_code"
 FILTER = plugin.HOOK_FILTER
@@ -24,7 +34,12 @@ AGENT_FIELD = "agent_id"
 TASKS_FIELD = "background_tasks"
 TASK_TYPE_FIELD = "type"
 TASK_STATUS_FIELD = "status"
-WRAPPER_FIELDS = frozenset({SESSION_FIELD, EVENT_FIELD, AGENT_FIELD, TASKS_FIELD, TASK_TYPE_FIELD, TASK_STATUS_FIELD})
+PROMPT_FIELD = "prompt"
+WRAPPER_FIELDS = frozenset(
+    {SESSION_FIELD, EVENT_FIELD, AGENT_FIELD, TASKS_FIELD, TASK_TYPE_FIELD, TASK_STATUS_FIELD, PROMPT_FIELD}
+)
+TASK_NOTIFICATION_SAMPLE = "UserPromptSubmit-task_notification"
+REPORTED_SUBAGENT_SAMPLE = "PostToolBatch-reported-subagent"
 STOP = "Stop"
 SUBAGENT_TYPE = REPORTING_TYPES[0]
 SUBAGENT_SUFFIX = "-subagent"
@@ -172,6 +187,20 @@ class Sample:
     def task_kinds(self) -> frozenset[tuple[object, object]]:
         return frozenset((task.get(TASK_TYPE_FIELD), task.get(TASK_STATUS_FIELD)) for task in self.tasks)
 
+    @property
+    def prompt(self) -> str:
+        prompt = self.fields.get(PROMPT_FIELD, "")
+        return prompt if isinstance(prompt, str) else ""
+
+    @property
+    def first_task_id(self) -> str | None:
+        found = re.search(TASK_ID, self.prompt)
+        return found.group(1) if found else None
+
+    @property
+    def agent(self) -> object:
+        return self.fields.get(AGENT_FIELD)
+
     def carries(self, field: str) -> bool:
         return field in self.fields
 
@@ -223,6 +252,9 @@ class ClaudeCodeContract:
     @property
     def labels(self) -> frozenset[str]:
         return frozenset(label for name in LABELLED_COMMANDS for label in self.hook_arguments.get(name, [])[1:2])
+
+    def sample(self, name: str) -> Sample:
+        return {sample.name: sample for sample in self.samples}[name]
 
     def lacking(self, field: str) -> list[str]:
         return [sample.name for sample in self.samples if not sample.carries(field)]
@@ -310,10 +342,22 @@ class TestClaudeCodeHooks:
     ) -> None:
         assert_that(contract.stopped_task_kinds).contains((SUBAGENT_TYPE, RUNNING))
 
-    def test_should_compare_the_tasks_with_the_running_status_and_the_reporting_types_when_the_wrapper_reads_them(
+    def test_should_compare_the_task_status_and_types_and_the_prompt_tags_when_the_wrapper_reads_the_hook_input(
         self, contract: ClaudeCodeContract
     ) -> None:
-        assert_that(contract.wrapper_strings).is_equal_to({RUNNING, *REPORTING_TYPES})
+        assert_that(contract.wrapper_strings).is_equal_to({RUNNING, *REPORTING_TYPES, TASK_NOTIFICATION, TASK_ID})
+
+    def test_should_start_the_prompt_with_the_task_notification_tag_when_claude_code_reports_a_finished_subagent(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.sample(TASK_NOTIFICATION_SAMPLE).prompt).starts_with(TASK_NOTIFICATION)
+
+    def test_should_name_the_finished_subagent_by_its_agent_id_in_the_first_task_id_when_claude_code_reports_it(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.sample(TASK_NOTIFICATION_SAMPLE).first_task_id).is_equal_to(
+            contract.sample(REPORTED_SUBAGENT_SAMPLE).agent
+        )
 
     def test_should_watch_the_footer_for_the_busy_text_when_the_filter_defines_the_asking_hook(
         self, contract: ClaudeCodeContract

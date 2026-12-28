@@ -113,6 +113,30 @@ $(tmux display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}' \; "$@" \; \
 EOF
 }
 
+token() {
+    if plain "$1"; then
+        printf '%s\n' "$1"
+    else
+        printf '_%s\n' "$(printf '%s' "$1" | od -An -v -tx1 | tr -dc 0123456789abcdef)"
+    fi
+}
+
+empty_askers() {
+    change_askers if -F -t "$TMUX_PANE" '#{!=:#{@tamed_claude_askers},}' "$forget_askers"
+}
+
+take_off() {
+    count=$#
+    for agent in "$@"; do
+        [ "$#" -eq "$count" ] || set -- "$@" \;
+        set -- "$@" if -F -t "$TMUX_PANE" "#{==:#{@tamed_claude_askers},$agent}" "$forget_askers" \; \
+            if -F -t "$TMUX_PANE" "#{m/r:(^| )$agent( |\$),#{@tamed_claude_askers}}" \
+            "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{s/^ +| +\$//:#{s/(^| )$agent( |\$)/ /:@tamed_claude_askers}}'"
+    done
+    shift "$count"
+    change_askers "$@"
+}
+
 held_by_another_conversation() {
     [ -n "$session" ] && [ -n "$mark" ] && [ -n "$conversation" ] && [ "$conversation" != "claude $session" ]
 }
@@ -148,8 +172,10 @@ exec >/dev/null 2>&1
     read -r event
     read -r subagent
     read -r reporting
+    read -r notified
+    read -r reported
 } <<EOF
-$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow"))')
+$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow")), any(.prompt | strings; startswith("<task-notification>")), first((.prompt | strings | scan("<task-id>([^<\n]+)</task-id>")[0]), "")')
 EOF
 
 set -f
@@ -168,27 +194,35 @@ SessionStart | UserPromptSubmit)
     ;;
 esac
 
-asker=${subagent:-main}
-plain "$asker" || asker=_$(printf '%s' "$asker" | od -An -v -tx1 | tr -dc 0123456789abcdef)
-pattern="(^| )$asker( |\$)"
-listed="#{m/r:$pattern,#{@tamed_claude_askers}}"
+asker=$(token "${subagent:-main}")
+listed="#{m/r:(^| )$asker( |\$),#{@tamed_claude_askers}}"
 forget_askers="set-option -p -u -t $TMUX_PANE @tamed_claude_askers"
 case $event in
-SessionStart | SessionEnd | UserPromptSubmit)
-    change_askers if -F -t "$TMUX_PANE" '#{!=:#{@tamed_claude_askers},}' "$forget_askers"
+UserPromptSubmit)
+    if [ "$notified" != true ]; then
+        empty_askers
+    elif [ -n "$reported" ]; then
+        take_off "$asker" "$(token "$reported")"
+    else
+        take_off "$asker"
+    fi
+    ;;
+SessionStart | SessionEnd)
+    empty_askers
     ;;
 PreToolUse | PermissionRequest)
     change_askers if -F -t "$TMUX_PANE" "#{!:$listed}" \
         "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{?#{!=:#{@tamed_claude_askers},},#{@tamed_claude_askers} $asker,$asker}'"
     ;;
 PostToolBatch | Stop | StopFailure | Interrupt)
-    change_askers if -F -t "$TMUX_PANE" "#{==:#{@tamed_claude_askers},$asker}" "$forget_askers" \; \
-        if -F -t "$TMUX_PANE" "$listed" \
-        "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{s/^ +| +\$//:#{s/$pattern/ /:@tamed_claude_askers}}'"
+    take_off "$asker"
     ;;
 esac
 
 case $event in
+UserPromptSubmit)
+    [ "$notified" != true ] || [ -z "$open" ] || exit 0
+    ;;
 PreToolUse | PermissionRequest)
     [ -z "$subagent" ] || [ "$askers" != "$asker" ] || "$script" working
     ;;
