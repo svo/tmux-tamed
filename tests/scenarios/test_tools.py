@@ -196,10 +196,16 @@ class Loaded:
     bindings: dict[str, str]
     notes: dict[str, str]
     hooks: str
+    jobs: str
 
 
 def every_hook(server: TmuxServer) -> str:
     return "\n".join((server.tmux("show-hooks", "-g"), server.tmux("show-hooks", "-g", "-w")))
+
+
+def background_jobs(server: TmuxServer) -> str:
+    server.wait_until(lambda: plugin.subscription_command(server) != "")
+    return "\n".join((server.tmux("list-keys"), every_hook(server), plugin.subscription_command(server)))
 
 
 def hooks_at(hooks: str, event: str, index: int) -> str:
@@ -214,7 +220,7 @@ class TestToolsLoaded:
     @pytest.fixture(scope="class")
     @classmethod
     def loaded(cls, server: TmuxServer) -> Loaded:
-        return Loaded(bindings(server), notes(server), every_hook(server))
+        return Loaded(bindings(server), notes(server), every_hook(server), background_jobs(server))
 
     @pytest.mark.parametrize("tool_key", TOOL_KEYS, ids=key_name)
     def test_should_bind_the_tool_to_its_key_when_tamed_loads(self, loaded: Loaded, tool_key: ToolKey) -> None:
@@ -227,6 +233,9 @@ class TestToolsLoaded:
     @pytest.mark.parametrize("event", AUTOSAVE_EVENTS)
     def test_should_hook_the_autosave_at_index_43_when_workspaces_load_runs(self, loaded: Loaded, event: str) -> None:
         assert_that(hooks_at(loaded.hooks, event, 43)).contains(AUTOSAVE)
+
+    def test_should_silence_each_background_job_when_tamed_loads(self, loaded: Loaded) -> None:
+        assert_that([job[0] for job in plugin.unsilenced_jobs(loaded.jobs)]).is_empty()
 
     @pytest.mark.parametrize("event", EDITOR_EVENTS)
     def test_should_hook_the_fit_of_the_editors_at_index_44_when_notes_load_runs(

@@ -118,7 +118,7 @@ load)
     stop_watcher @documents_access_watch
     command -v tccutil >/dev/null || exit "$status"
     end_watcher
-    tmux run-shell -b "$command watch"
+    tmux run-shell -b "$command watch >/dev/null 2>&1 || :"
     exit "$status"
     ;;
 watch)

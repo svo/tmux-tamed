@@ -19,6 +19,7 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 TABLE_BODY = 2
 SKILLS = ".claude/skills/"
 POSIX_SHEBANG = "#!/bin/sh"
+POSIX_SHELL = "/bin/sh"
 SHELL_SHEBANG = re.compile(r"^#!.*\b(ba|da|k|z)?sh\b")
 COMMENT_MARKERS = ("#",)
 HCL_COMMENT_MARKERS = ("#", "//")
@@ -40,6 +41,13 @@ LISTED_LINKS = tuple((adapter.wrapper.name, adapter.wrapper) for adapter in adap
 LISTED_WORDS = tuple(word for adapter in adapters.ADAPTERS for word in adapter.words)
 LISTED_KINDS = tuple((f"{adapter.wrapper.name} hook event", adapter.document.name) for adapter in adapters.ADAPTERS)
 MADE_UP_COMMAND = "tamed-daydream"
+MADE_UP_JOBS = (
+    'tmux run-shell -b "$command daydream"',
+    'tmux run-shell -b -d 2 "$command daydream >/dev/null 2>&1 || :"',
+    "tmux run-shell -bC 'display-message daydream'",
+    'tmux run-shell "$command daydream"',
+    'tmux bind-key D run-shell -b "$command wake" \\; run-shell -b "$command daydream >/dev/null 2>&1 || :"',
+)
 MADE_UP_TOOL = "reverie"
 MADE_UP_TOOL_FILE = plugin.tracked_name(plugin.tool_path(MADE_UP_TOOL))
 MADE_UP_MODULE = f"{plugin.LIB_FOLDER}/reverie.sh"
@@ -247,6 +255,15 @@ def plugin_shell_texts() -> Iterator[tuple[str, str]]:
 
 def line_of(text: str, position: int) -> int:
     return text.count("\n", 0, position) + 1
+
+
+def plugin_texts() -> Iterator[tuple[str, str]]:
+    names = set(plugin.plugin_files(tracked_files()))
+    return ((name, text) for name, text in text_files() if name in names)
+
+
+def unsilenced_job_lines(name: str, text: str) -> list[str]:
+    return [f"{name}:{line_of(text, job.start())}" for job in plugin.unsilenced_jobs(text)]
 
 
 def calling(names: Iterable[str]) -> str:
@@ -539,6 +556,20 @@ def test_should_use_the_posix_shell_when_a_tracked_file_has_a_shell_shebang() ->
     assert_that(offenders).is_empty()
 
 
+def unparsed_by_the_systems_shell(names: Iterable[str]) -> list[str]:
+    return [
+        name for name in names if subprocess.run([POSIX_SHELL, "-n", name], cwd=ROOT, capture_output=True).returncode
+    ]
+
+
+def test_should_parse_under_the_systems_shell_when_a_tracked_file_has_the_posix_shebang() -> None:
+    offenders = unparsed_by_the_systems_shell(
+        name for name, text in outside_skills() if first_line(text) == POSIX_SHEBANG
+    )
+
+    assert_that(offenders).is_empty()
+
+
 def test_should_be_executable_when_a_tracked_file_has_a_shebang() -> None:
     modes = tracked_modes()
     offenders = [name for name, text in text_files() if text.startswith("#!") and modes[name] != EXECUTABLE_MODE]
@@ -573,6 +604,18 @@ def test_should_report_each_text_tool_in_the_users_locale_when_a_pipeline_carrie
             for line, tool in ((3, "sed"), (4, "cut"), (5, "cut"), (6, "tr"), (16, "awk"), (16, "sort"), (19, "awk"))
         ]
     )
+
+
+def test_should_silence_each_background_job_when_the_plugin_starts_one() -> None:
+    offenders = [line for name, text in plugin_texts() for line in unsilenced_job_lines(name, text)]
+
+    assert_that(offenders).is_empty()
+
+
+def test_should_report_each_background_job_that_can_print_when_a_module_starts_one() -> None:
+    offenders = unsilenced_job_lines(MADE_UP_MODULE, "\n".join(MADE_UP_JOBS))
+
+    assert_that(offenders).is_equal_to([f"{MADE_UP_MODULE}:{line}" for line in (1, 5)])
 
 
 def test_should_list_every_wrapper_when_a_file_is_tracked_under_scripts() -> None:

@@ -106,12 +106,16 @@ name_as_given() {
     esac
 }
 
-agent() {
-    gone=$(tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
+parked_without_their_agent() {
+    tmux list-panes -a -f '#{@agent_suspended}' -F '#{pane_id} #{s/[^0-9].*//:@agent_suspended}' | while read -r pane pid; do
         case $(ps -o stat= -p "$pid") in
         '' | *Z*) printf '%s|' "$pane" ;;
         esac
-    done)
+    done
+}
+
+agent() {
+    gone=$(parked_without_their_agent)
     printf '%s\n' "#{?#{||:#{||:#{@agent_waiting},#{@agent_working}},#{&&:#{@agent_suspended},#{!:#{m:*|#{pane_id}|*,|$gone}}}},#{@agent_resume},}"
 }
 
@@ -456,7 +460,7 @@ EOF
 }
 
 run_action() {
-    printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s"\n' "$1" "$2"
+    printf 'run-shell -b "##{q;d:@tamed_command}/tamed-workspaces %s #{q:client_name}%s >/dev/null 2>&1 || :"\n' "$1" "$2"
 }
 
 held_action() {
@@ -489,7 +493,7 @@ load)
     bind_tool_key prefix "$(setting @tamed_workspaces_key W)" 'Save, restore or delete workspaces' workspaces tmux-workspace \
         choose-tree -Zs -F '#{E:@agent_session_tree_format}' '\;' switch-client -T tamed-workspaces-held '\;' \
         run-shell "$command menu #{q:client_name} #{pane_id}" '\;' run-shell -bC 'switch-client -T root' || status=1
-    autosave="run-shell -b \"$command autosave\""
+    autosave="run-shell -b \"$command autosave >/dev/null 2>&1 || :\""
     new_conversation='#{&&:#{==:#{hook_argument_0},@agent_resume},#{||:#{!=:#{@agent_resume},#{@tamed_workspaces_resume}},#{!:#{||:#{@agent_waiting},#{@agent_working}}}}}'
     not_a_mode_rename='#{!:#{&&:#{automatic-rename},#{||:#{==:#{hook_old_name},[tmux]},#{==:#{hook_new_name},[tmux]}}}}'
     set --
@@ -571,7 +575,7 @@ EOF
     ;;
 prompt)
     tmux command-prompt -t "$client" -p 'Save workspace as:' -I "$(tmux show-options -gqv @tamed_workspaces_current)" \
-        "set-option -g @tamed_workspaces_name \"%%%\" ; run-shell -b \"$command save #{q:client_name}\""
+        "set-option -g @tamed_workspaces_name \"%%%\" ; run-shell -b \"$command save #{q:client_name} >/dev/null 2>&1 || :\""
     ;;
 save)
     name=$(tmux show-options -gqv @tamed_workspaces_name | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
@@ -617,7 +621,7 @@ EOF
     while IFS=$unit read -r name key text; do
         [ -n "$text" ] || continue
         if [ -n "$name" ]; then
-            set -- "$@" "$text" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name'\\\"\""
+            set -- "$@" "$text" "$key" "$leave ; confirm-before -p \"Delete the workspace $name? (y/n)\" \"run-shell -b \\\"####{q;d:@tamed_command}/tamed-workspaces remove #{q:client_name} '$name' >/dev/null 2>&1 || :\\\"\""
         else
             set -- "$@" "$text" '' ''
         fi

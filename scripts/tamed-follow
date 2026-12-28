@@ -521,10 +521,10 @@ load)
     bind_tool_key copy-mode-vi "$(setting @tamed_follow_key O)" 'Follow the link, path or selection under the cursor' follow tmux-follow \
         if -F '#{selection_present}' \
         "send -X pipe-and-cancel \"$command selection #{q:client_name} #{pane_id}\"" \
-        "run-shell -b \"$command cursor #{q:client_name} #{pane_id}\"" || status=1
+        "run-shell -b \"$command cursor #{q:client_name} #{pane_id} >/dev/null 2>&1 || :\"" || status=1
     bind_tool_key root "$(setting @tamed_follow_click_key MouseUp1Pane)" 'Follow the terminal hyperlink under the mouse' follow tmux-follow \
         if -F "#{&&:#{!=:#{mouse_hyperlink},},#{&&:#{!=:#{@tamed_follow_link},$click},#{!=:#{@tamed_follow_link},#{e|-:#{client_activity},1} #{mouse_hyperlink}}}}" \
-        "set-option -pF @tamed_follow_link '$click' ; run-shell -b \"$command link #{q:client_name} #{pane_id} #{q/s:mouse_hyperlink}\"" \
+        "set-option -pF @tamed_follow_link '$click' ; run-shell -b \"$command link #{q:client_name} #{pane_id} #{q/s:mouse_hyperlink} >/dev/null 2>&1 || :\"" \
         '\;' send-keys -M || status=1
     fit_editors || status=1
     exit "$status"
