@@ -184,6 +184,9 @@ class FakeAgent:
     def tasks(self, *tasks: str) -> None:
         self.send(shlex.join(["tasks", *tasks]))
 
+    def prompt(self, *lines: str) -> None:
+        self.send(shlex.join(["prompt", *lines]))
+
     def suspend(self) -> None:
         self.server.tmux("send-keys", "-t", self.pane, "C-z")
 
