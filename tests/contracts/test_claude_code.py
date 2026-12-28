@@ -12,7 +12,7 @@ from typing import Self
 import pytest
 from assertpy import assert_that
 
-from tests.support import adapters, plugin
+from tests.support import adapters, plugin, tmux
 from tests.support.claude_code import DEPTH, DESCRIPTION, LABEL, PATTERN, REPORTING_TYPES, RUNNING, resumed_by
 
 SAMPLES = Path(__file__).resolve().parent / "samples" / "claude_code"
@@ -33,7 +33,10 @@ UNCAPTURED_EVENTS = frozenset({"StopFailure", INTERRUPT})
 NOTIFICATION = "Notification"
 PERMISSION_PROMPT = "permission_prompt"
 UNASKED_NOTIFICATIONS = ("idle_prompt", "elicitation_dialog", "elicitation_url_dialog")
-MATCHED_FIELDS = {"SessionStart": "source", NOTIFICATION: "notification_type", "PreToolUse": "tool_name"}
+SESSION_START = "SessionStart"
+MARKED_SOURCES = ("startup", "resume", "clear", "fork")
+COMPACT = "compact"
+MATCHED_FIELDS = {SESSION_START: "source", NOTIFICATION: "notification_type", "PreToolUse": "tool_name"}
 MATCHER_FIELD = "matcher"
 EVERY_QUALIFIER = ("", "*")
 NO_SETTINGS = "{}"
@@ -44,13 +47,21 @@ RESUMED_ID = "4f8a2c1e-9b7d-4e3a-8c6f-2d1b0a9e8f7c"
 LONGEST_ID = "a" * 128
 REFUSED_IDS = ("", "-option", "_hidden", "has space", "semi;colon", "dollar$sign", "a" * 129)
 PRIVATE_VARIABLES = ("TMUX", "TMUX_PANE")
+PANE_VARIABLES = {"TMUX": "/nowhere,1,0", "TMUX_PANE": "%0"}
+UNSET_VARIABLES = (("TMUX", "TMUX_PANE"), ("TMUX",), ("TMUX_PANE",))
+UNSET_IDS = ("without_tmux_or_its_pane", "without_tmux", "without_its_pane")
+BACKGROUND_FORK = SAMPLES / "SessionStart-fork-background.json"
+TMUX_VERSION = "3.8"
+TMUX_CALLS = "tmux-calls"
+HOOK_TIMEOUT = 10.0
 JQ_PROGRAM = re.compile(r"jq -r '([^']*)'")
 JQ_FIELD = re.compile(r"\.(\w+)")
 JQ_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
 HOOK_DEFINITION = re.compile(r"^def (\w+): run\(\"([^\"]*)\"\);$", re.MULTILINE)
 ASKING = "asking"
 WAITING = "waiting"
-LABELLED_COMMANDS = (WAITING, ASKING, "ready")
+READY = "ready"
+LABELLED_COMMANDS = (WAITING, ASKING, READY)
 
 InstalledHooks = Mapping[str, list[Mapping[str, object]]]
 
@@ -327,6 +338,17 @@ class TestClaudeCodeHooks:
     ) -> None:
         assert_that(contract.commands_run(INTERRUPT, "")).is_equal_to([(WAITING, LABEL)])
 
+    @pytest.mark.parametrize("source", MARKED_SOURCES)
+    def test_should_mark_the_pane_ready_when_the_filter_hooks_a_session_that_starts_resumes_clears_or_forks(
+        self, contract: ClaudeCodeContract, source: str
+    ) -> None:
+        assert_that(contract.commands_run(SESSION_START, source)).is_equal_to([(READY, LABEL)])
+
+    def test_should_run_nothing_when_the_filter_hooks_a_session_start_after_a_compaction(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.commands_run(SESSION_START, COMPACT)).is_empty()
+
     def test_should_name_claude_code_when_the_filter_defines_a_hook_that_marks_the_pane_waiting(
         self, contract: ClaudeCodeContract
     ) -> None:
@@ -383,3 +405,25 @@ class TestClaudeCodeResume:
         refused = resume(session_id)
 
         assert_that(refused.stdout + refused.stderr).is_empty()
+
+
+def tmux_calls_outside_a_pane(calls: Path, unset: tuple[str, ...]) -> list[str]:
+    kept = {name: value for name, value in PANE_VARIABLES.items() if name not in unset}
+    subprocess.run(
+        [str(WRAPPER), READY, LABEL],
+        input=BACKGROUND_FORK.read_text(encoding="utf-8"),
+        env={**tmux.recording_environment(calls, TMUX_VERSION), **kept},
+        check=False,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=HOOK_TIMEOUT,
+    )
+    return calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+
+
+class TestClaudeCodeOutsideAPane:
+    @pytest.mark.parametrize("unset", UNSET_VARIABLES, ids=UNSET_IDS)
+    def test_should_run_no_tmux_command_when_a_background_copy_of_the_conversation_starts_outside_a_pane(
+        self, tmp_path: Path, unset: tuple[str, ...]
+    ) -> None:
+        assert_that(tmux_calls_outside_a_pane(tmp_path / TMUX_CALLS, unset)).is_empty()

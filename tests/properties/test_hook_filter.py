@@ -39,7 +39,7 @@ TABLE: tuple[tuple[str, str | None, str], ...] = (
     ("Notification", "idle_prompt|elicitation_dialog|elicitation_url_dialog", f"waiting '{LABEL}'"),
     ("UserPromptSubmit", None, "working"),
     ("PostToolBatch", None, "working"),
-    ("SessionStart", "startup|resume|clear", f"ready '{LABEL}'"),
+    ("SessionStart", "startup|resume|clear|fork", f"ready '{LABEL}'"),
     ("SessionEnd", None, "clear"),
 )
 EVENTS = (

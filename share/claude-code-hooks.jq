@@ -28,7 +28,7 @@ def ours:
     ],
     UserPromptSubmit: [working],
     PostToolBatch: [working],
-    SessionStart: [{matcher: "startup|resume|clear"} + ready],
+    SessionStart: [{matcher: "startup|resume|clear|fork"} + ready],
     SessionEnd: [clear]
   };
 
