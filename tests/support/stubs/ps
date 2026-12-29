@@ -1,5 +1,11 @@
 #!/bin/sh
 
-[ ! -p "$FAKE_PS_GATE_FILE" ] || cat "$FAKE_PS_GATE_FILE" >/dev/null
+if [ -e "$FAKE_PS_GATE_FILE" ]; then
+    : >"$FAKE_PS_GATE_FILE.$$"
+    while [ -e "$FAKE_PS_GATE_FILE" ]; do
+        sleep 0.05
+    done
+    rm -f "$FAKE_PS_GATE_FILE.$$"
+fi
 
 command -p ps "$@"

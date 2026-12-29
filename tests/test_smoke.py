@@ -1,3 +1,6 @@
+import os
+import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +22,8 @@ USUAL_SPLIT = "usual-split"
 USUAL_SHELL = "usual-shell"
 GIVEN_WORDS = "Mulling it over (tap to hush)"
 USUAL_FOOTER = fake_agent.BUSY_FOOTER.strip()
+HELD_CALLS = 3
+HOLD_PAUSE = 0.5
 
 
 @dataclass(frozen=True)
@@ -76,6 +81,31 @@ def shown_then_erased(fake: FakeAgent, footer: str, words: str = "") -> tuple[bo
     return shown, disappears(fake, footer)
 
 
+@dataclass(frozen=True)
+class GateObservations:
+    held: bool
+    waiting: int
+    running: int
+    returned: int
+    left_waiting: int
+
+
+def held_call(gate: Path) -> subprocess.Popen[bytes]:
+    environment = {**os.environ, tmux.PS_GATE_FILE_VARIABLE: str(gate)}
+    stub = tmux.STUBS / "ps"
+    return subprocess.Popen(
+        [str(stub), "-o", "pid=", "-p", str(os.getpid())], env=environment, stdout=subprocess.DEVNULL
+    )
+
+
+def stopped(calls: list[subprocess.Popen[bytes]]) -> int:
+    still_running = [call for call in calls if call.poll() is None]
+    for call in still_running:
+        call.kill()
+        call.wait()
+    return len(calls) - len(still_running)
+
+
 @pytest.fixture(scope="class")
 def loaded(server: TmuxServer) -> TmuxServer:
     server.wait_until(lambda: plugin.watch_hooks(server) > 0)
@@ -125,6 +155,20 @@ def shown_after_a_detached_session(server: TmuxServer, screen: Screen) -> Screen
     session = server.display("#{session_id}", tmux.SESSION)
     server.tmux("new-session", "-d", "-s", DETACHED_SESSION)
     return ScreenObservations(pane, session, screen.shown_pane, screen.shown_session)
+
+
+@pytest.fixture(scope="class")
+def through_the_gate(tmp_path_factory: pytest.TempPathFactory) -> GateObservations:
+    gate = tmp_path_factory.mktemp("gate") / "ps_gate"
+    gate.touch()
+    calls = [held_call(gate) for _ in range(HELD_CALLS)]
+    with tmux.gate_held(gate, WAIT_TIMEOUT) as held:
+        tmux.wait_until(lambda: len(tmux.waiting_at(gate)) == HELD_CALLS, WAIT_TIMEOUT)
+        time.sleep(HOLD_PAUSE)
+        waiting = len(tmux.waiting_at(gate))
+        running = sum(call.poll() is None for call in calls)
+    tmux.wait_until(lambda: all(call.poll() is not None for call in calls), WAIT_TIMEOUT)
+    return GateObservations(held, waiting, running, stopped(calls), len(tmux.waiting_at(gate)))
 
 
 class TestLoadedPlugin:
@@ -217,3 +261,22 @@ class TestScreenAfterADetachedSession:
         self, shown_after_a_detached_session: ScreenObservations
     ) -> None:
         assert_that(shown_after_a_detached_session.shown_session).is_equal_to(shown_after_a_detached_session.session)
+
+
+class TestStubCallsHeldAtTheirGate:
+    def test_should_say_a_call_waits_when_the_gate_is_held(self, through_the_gate: GateObservations) -> None:
+        assert_that(through_the_gate.held).is_true()
+
+    def test_should_hold_every_call_when_several_calls_reach_the_gate(self, through_the_gate: GateObservations) -> None:
+        assert_that(through_the_gate.waiting).is_equal_to(HELD_CALLS)
+
+    def test_should_keep_every_call_from_returning_while_the_gate_is_held(
+        self, through_the_gate: GateObservations
+    ) -> None:
+        assert_that(through_the_gate.running).is_equal_to(HELD_CALLS)
+
+    def test_should_let_every_held_call_go_when_the_gate_is_released(self, through_the_gate: GateObservations) -> None:
+        assert_that(through_the_gate.returned).is_equal_to(HELD_CALLS)
+
+    def test_should_leave_no_call_waiting_when_the_gate_is_released(self, through_the_gate: GateObservations) -> None:
+        assert_that(through_the_gate.left_waiting).is_equal_to(0)

@@ -1,6 +1,12 @@
 #!/bin/sh
 
-[ "$1" != front ] || [ ! -p "$FAKE_FRONT_GATE_FILE" ] || cat "$FAKE_FRONT_GATE_FILE" >/dev/null
+if [ "$1" = front ] && [ -e "$FAKE_FRONT_GATE_FILE" ]; then
+    : >"$FAKE_FRONT_GATE_FILE.$$"
+    while [ -e "$FAKE_FRONT_GATE_FILE" ]; do
+        sleep 0.05
+    done
+    rm -f "$FAKE_FRONT_GATE_FILE.$$"
+fi
 
 front=$FAKE_FRONT_PID
 [ -z "$FAKE_FRONT_PID_FILE" ] || [ ! -f "$FAKE_FRONT_PID_FILE" ] || front=$(cat "$FAKE_FRONT_PID_FILE")

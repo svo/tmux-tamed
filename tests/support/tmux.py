@@ -121,28 +121,17 @@ def path_without(directories: Sequence[str], commands: Collection[str], mirrors:
     ]
 
 
-def writers_of(fifo: Path) -> list[int]:
-    try:
-        return [os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)]
-    except OSError:
-        return []
+def waiting_at(gate: Path) -> list[Path]:
+    return list(gate.parent.glob(f"{gate.name}.*"))
 
 
 @contextmanager
 def gate_held(gate: Path, timeout: float) -> Iterator[bool]:
-    writers: list[int] = []
-
-    def asked() -> bool:
-        writers.extend(writers_of(gate))
-        return bool(writers)
-
-    held = wait_until(asked, timeout)
+    held = wait_until(lambda: bool(waiting_at(gate)), timeout)
     try:
         yield held
     finally:
         gate.unlink(missing_ok=True)
-        for writer in writers:
-            os.close(writer)
 
 
 def display_arguments(fmt: str, target: str | None) -> list[str]:
@@ -309,7 +298,7 @@ class TmuxServer:
         self.front_pid_file.write_text("" if pid is None else f"{pid}\n", encoding="utf-8")
 
     def hold_front(self) -> None:
-        os.mkfifo(self.front_gate_file)
+        self.front_gate_file.touch()
 
     @contextmanager
     def front_held(self, timeout: float = 10.0) -> Iterator[bool]:
@@ -317,18 +306,21 @@ class TmuxServer:
             yield held
 
     def hold_ps(self) -> None:
-        os.mkfifo(self.ps_gate_file)
+        self.ps_gate_file.touch()
 
     @contextmanager
     def ps_held(self, timeout: float = 10.0) -> Iterator[bool]:
         with gate_held(self.ps_gate_file, timeout) as held:
             yield held
 
+    def ps_waiting(self) -> int:
+        return len(waiting_at(self.ps_gate_file))
+
     def set_wake_time(self, seconds: int | None) -> None:
         self.wake_file.write_text("" if seconds is None else f"{seconds}\n", encoding="utf-8")
 
     def hold_wake(self) -> None:
-        os.mkfifo(self.wake_gate_file)
+        self.wake_gate_file.touch()
 
     @contextmanager
     def wake_held(self, timeout: float = 10.0) -> Iterator[bool]:
