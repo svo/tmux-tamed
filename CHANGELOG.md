@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Changed
 
 - The sessions menu gives each agent of a session a row of its own, beneath the session's row, marked `├`, or `└` for the last, with its title, state and age in its state's colours: the waiting agents first, then the working ones, each longest first. Picking such a row goes to that agent's pane. The session's row names only the agent it leads to, its longest waiting, or working, agent, so its note no longer ends in `+<n>` or `, <n> working`: a session with two agents waiting and one working read `mix  (Alpha waiting 0m +1, 1 working)` and now reads `mix  (Alpha waiting 0m)`, with `├  (Ask waiting 0m)` and `└  (Kilo working 0m)` beneath it. Only the agent a session's row named could be reached from the menu, and the counts were the first part of a row that a narrow client lost. Each row is fitted to the client's width as a session's row is. On a client too short for every row, the rows drop from the bottom as the sessions did, the rows beneath a session before the session's own, and `All sessions` shows whenever a row is left out. An agent whose window is linked into its session twice gets one row, where `+1` counted it twice. Nothing in a setup needs to change
@@ -221,7 +223,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
 - A label or an `asking` pattern that ends in `;` keeps the `;`, when the pane is marked and when a suspended agent is resumed; tmux read it as the end of its command and dropped it, so messages showed the label without it and the watcher looked for the pattern without it. The sessions menu opens when it lists a session whose name ends in `;` and that has neither a client nor an agent, so that nothing follows the name; before, nothing opened and no error showed
 
-[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/svo/tmux-tamed/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/svo/tmux-tamed/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/svo/tmux-tamed/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/svo/tmux-tamed/compare/v0.2.0...v0.3.0
