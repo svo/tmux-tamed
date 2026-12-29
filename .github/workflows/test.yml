@@ -93,7 +93,7 @@ jobs:
         name: Tools:Install
         run: |
           brew install tmux shellcheck shfmt jq yq fzf ripgrep ansible-lint tox
-          "$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install community.general
+          "$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install --no-deps git+https://github.com/ansible-collections/community.general.git,cc761228a823927e5e9e85a6d8b0683aa0269ddd
 
       - id: test
         name: Test

@@ -96,10 +96,10 @@ Running `./test.sh` needs only Docker.
 ./test.sh
 ```
 
-On macOS, `bin/test` also runs directly, given tmux, shellcheck, shfmt, jq, fzf, ripgrep, ansible-lint and tox (all in Homebrew); the tools' scenarios open `fzf` and `rg` and do not skip without them and the `community.general` collection that the playbooks use. Homebrew's ansible-lint runs its own Ansible, which does not see the collections of Homebrew's `ansible`, so install the collection with the `ansible-galaxy` that comes with ansible-lint:
+On macOS, `bin/test` also runs directly, given tmux, shellcheck, shfmt, jq, fzf, ripgrep, ansible-lint and tox (all in Homebrew); the tools' scenarios open `fzf` and `rg` and do not skip without them and the `community.general` collection that the playbooks use. Homebrew's ansible-lint runs its own Ansible, which does not see the collections of Homebrew's `ansible`, so install the collection with the `ansible-galaxy` that comes with ansible-lint. This installs `community.general` 14.1.0, the release the macOS job of the Test workflow lints with, from its GitHub repository at the commit of its tag; `--no-deps` keeps `ansible-galaxy` from asking Ansible Galaxy for dependencies, which the collection does not have, so the install works while Galaxy is down:
 
 ```bash
-"$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install community.general
+"$(brew --prefix ansible-lint)/libexec/bin/ansible-galaxy" collection install --no-deps git+https://github.com/ansible-collections/community.general.git,cc761228a823927e5e9e85a6d8b0683aa0269ddd
 ```
 
 `bin/test` is the only way to exercise the macOS-only parts (`lsappinfo`, the wake check, BSD `ps`, `sed` and `date`), so run it as well when you touch them:
