@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import pytest
 from assertpy import assert_that
 
-from tests.support import agent, claude_code, plugin, processes, tmux
+from tests.support import agent, claude_code, plugin, tmux
 from tests.support.agent import EPOCH, WINDOW, AgentState, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE, REQUEST
 from tests.support.screen import GRACE, REDRAW_TIMEOUT, Screen
@@ -593,7 +593,7 @@ class Burst:
 
 
 def held_looks(server: TmuxServer) -> int:
-    return len(processes.pids_matching(processes.literal(f"cat {server.ps_gate_file}")))
+    return server.ps_waiting()
 
 
 def looks_after(server: TmuxServer, sampler: Sampler, act: Callable[[], object], expected: int) -> int:

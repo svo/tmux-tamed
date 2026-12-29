@@ -1,6 +1,12 @@
 #!/bin/sh
 
-[ ! -p "$FAKE_WAKE_GATE_FILE" ] || cat "$FAKE_WAKE_GATE_FILE" >/dev/null
+if [ -e "$FAKE_WAKE_GATE_FILE" ]; then
+    : >"$FAKE_WAKE_GATE_FILE.$$"
+    while [ -e "$FAKE_WAKE_GATE_FILE" ]; do
+        sleep 0.05
+    done
+    rm -f "$FAKE_WAKE_GATE_FILE.$$"
+fi
 
 wake=$FAKE_WAKE_SEC
 [ -z "$FAKE_WAKE_FILE" ] || [ ! -f "$FAKE_WAKE_FILE" ] || wake=$(cat "$FAKE_WAKE_FILE")
