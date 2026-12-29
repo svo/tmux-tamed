@@ -1,5 +1,7 @@
 # Feature: working-beside-waiting
 
+The sessions menu's part of this feature, the `, <n> working` of a waiting session's note, beside the `+n` it followed, has since given way to nested-agent-rows (`.specs/nested-agent-rows/`): every agent of a session has a row of its own beneath the session's row, and the session's row names only its own agent. What this spec says about the menu describes the count as it was built; what it says about the trees still holds.
+
 ## Overview
 
 A session often holds an agent that waits for the user next to another that is still working. Today the waiting agent wins everywhere above the single pane: the session row of the trees lists only the waiting agents, a window row lists only its waiting agents, and the sessions menu shows the waiting state, whose `+n` counts only the other waiting agents. The working agents show only in the status line's server-wide `<n> working` and on their own pane rows once the window is expanded in `prefix w`, so it is easy to leave or kill a session without knowing that work still runs there. With this feature every first view says so, as far as the client's width allows: the session row lists the working agents after the waiting ones, a window row that holds a waiting agent lists them after its flags, and the menu's note of a waiting session gains `, <n> working` whenever the row has room for it.
@@ -32,7 +34,7 @@ A session often holds an agent that waits for the user next to another that is s
 - The rows of windows without a waiting agent: a single-pane agent window already shows its pane's title after its flags, so listing its working agent there would print the title twice
 - The colour, the order of the menu and the pane a row leads to: a session with a waiting agent stays orange, sorts among the waiting sessions and leads to its longest waiting agent
 - A colour of its own for the count: each style in a menu row costs about 30 bytes of the byte limit (hard-won fact 20)
-- Room on narrow clients (a known limitation): the trees cut each row at the client's right edge, the working agents first, and the menu's count gives way before the title, so on an 80-column client it shows only when the session's name and the agent's title take at most 6 bytes together, or the name at most 7 with no title, and never on the row of a session that a client is attached to, the client's own included
+- Room on narrow clients (a known limitation): the trees cut each row at the client's right edge, the working agents first, and the menu's count gives way before the title, so on an 80-column client it shows only when the session's name and the agent's title take at most 11 bytes together, or the name at most 12 with no title, and on the row of a session that a client is attached to, the client's own included, only for a name of 1 byte with no title
 
 ## Platforms
 

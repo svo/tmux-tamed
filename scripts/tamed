@@ -322,8 +322,8 @@ sessions)
     unit=$(printf '\037')
     leave="if -F -t $TMUX_PANE '##{==:##{pane_mode},tree-mode}' 'send-keys -t $TMUX_PANE q'"
 
-    read -r height width total current <<EOF
-$(tmux display-message -p -c "$client" -t "$TMUX_PANE" '#{client_height} #{client_width} #{server_sessions} #{session_id}')
+    read -r height width current <<EOF
+$(tmux display-message -p -c "$client" -t "$TMUX_PANE" '#{client_height} #{client_width} #{session_id}')
 EOF
     [ -n "$current" ] || exit 0
 
@@ -342,16 +342,7 @@ EOF
                 }
                 return out text
             }
-            function agents(field, entries, count, found) {
-                found = 0
-                for (count = split(field, entries, unit); count > 0; count--)
-                    if (entries[count] + 0)
-                        found++
-                return found
-            }
-            function earliest(field, entries, count, start, entry, place, created) {
-                since = 0
-                title = ""
+            function collect(field, rank, entries, count, start, entry, place) {
                 for (count = split(field, entries, unit); count > 0; count--) {
                     start = entries[count] + 0
                     if (!start)
@@ -360,17 +351,25 @@ EOF
                     sub(/^[0-9]+ /, "", entry)
                     place = entry
                     sub(/ .*/, "", place)
-                    created = place
-                    sub(/.*%/, "", created)
-                    if (!since || start < since || (start == since && created + 0 < pane)) {
-                        since = start
-                        pane = created + 0
-                        target = place
-                        title = entry
-                        sub(/^[^ ]+ ?/, "", title)
-                    }
+                    if (place in seen)
+                        continue
+                    seen[place] = 1
+                    found++
+                    ranks[found] = rank
+                    starts[found] = start
+                    targets[found] = place
+                    sub(/.*%/, "", place)
+                    panes[found] = place + 0
+                    sub(/^[^ ]+ ?/, "", entry)
+                    titles[found] = entry
                 }
-                return since
+            }
+            function before(one, other) {
+                if (ranks[one] != ranks[other])
+                    return ranks[one] < ranks[other]
+                if (starts[one] != starts[other])
+                    return starts[one] < starts[other]
+                return panes[one] < panes[other]
             }
             function cost(text) {
                 return length(text) + gsub(/#/, "#", text)
@@ -415,65 +414,64 @@ EOF
                 if (trimmed() && short != "")
                     name = short
             }
-            function age(minutes) {
-                minutes = now > since ? int((now - since) / 60) : 0
+            function age(start, minutes) {
+                minutes = now > start ? int((now - start) / 60) : 0
                 return minutes < 60 ? minutes "m" : sprintf("%dh%02dm", minutes / 60, minutes % 60)
             }
-            function more(field, others) {
-                others = agents(field) - 1
-                return others > 0 ? " +" others : ""
-            }
-            function also_working(field, working, fitted) {
-                working = agents(field)
-                if (!working || state == "")
-                    return
-                fitted = state
-                state = state ", " working " working"
-                if (spent() > limit)
-                    state = fitted
+            function row(label, width, attachment, agent, notes) {
+                name = label
+                columns = width
+                lead = name ~ /^-/ ? "#[default]" : ""
+                attached = attachment
+                state = ""
+                title = ""
+                if (agent) {
+                    style = ranks[agent] ? "#[fg=themeblack,bg=themegreen]" : "#[fg=black,bg=darkorange]"
+                    state = (ranks[agent] ? "working " : "waiting ") age(starts[agent])
+                    title = titles[agent]
+                }
+                fit()
+                notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
+                return lead esc(name) (notes != "" ? gap notes : "")
             }
             BEGIN {
                 gap = "  #[align=right]"
             }
             {
-                name = $6
-                columns = $5
-                lead = name ~ /^-/ ? "#[default]" : ""
-                attached = $4
-                state = ""
-                if (earliest($1)) {
-                    group = 0
-                    style = "#[fg=themeblack,bg=darkorange]"
-                    state = "waiting " age() more($1)
-                } else if (earliest($2)) {
-                    group = 1
-                    style = "#[fg=themeblack,bg=themegreen]"
-                    state = "working " age() more($2)
-                } else {
-                    group = 2
-                    since = NR
-                    pane = 0
-                    target = $3
-                }
-                fit()
-                if (group == 0)
-                    also_working($2)
-                notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
-                row = lead esc(name) (notes != "" ? gap notes : "")
-                printf "%d\t%d\t%d\t%d\t%s\t%s\t%s\n", group, since, pane, NR, $3, target, row
+                found = 0
+                split("", seen)
+                collect($1, 0)
+                collect($2, 1)
+                first = 0
+                for (agent = 1; agent <= found; agent++)
+                    if (!first || before(agent, first))
+                        first = agent
+                last = 0
+                for (agent = 1; agent <= found; agent++)
+                    if (agent != first && (!last || before(last, agent)))
+                        last = agent
+                group = first ? ranks[first] : 2
+                since = first ? starts[first] : NR
+                pane = first ? panes[first] : 0
+                printf "%d\t%d\t%d\t%d\t0\t0\t0\t%s\t%s\t%s\n", group, since, pane, NR, $3, first ? targets[first] : $3, row($6, $5, $4, first)
+                for (agent = 1; agent <= found; agent++)
+                    if (agent != first)
+                        printf "%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\n", group, since, pane, NR, ranks[agent] + 1, starts[agent], panes[agent], $3, targets[agent], row(agent == last ? "└" : "├", 1, "", agent)
             }
-        ' | LC_ALL=C sort -k 1,1n -k 2,2n -k 3,3n -k 4,4n)
+        ' | LC_ALL=C sort -k 1,1n -k 2,2n -k 3,3n -k 4,4n -k 5,5n -k 6,6n -k 7,7n)
 
     capacity=$((height - 5))
-    gaps=$(printf '%s\n' "$rows" | awk -F '\t' 'BEGIN { last = -1 } $1 != last { groups++; last = $1 } END { print groups - 1 }')
-    [ $((total + gaps)) -le "$capacity" ] || capacity=$((capacity - 1))
+    read -r gaps count <<EOF
+$(printf '%s\n' "$rows" | awk -F '\t' 'BEGIN { last = -1 } $1 != last { groups++; last = $1 } END { print groups - 1, NR }')
+EOF
+    [ $((count + gaps)) -le "$capacity" ] || capacity=$((capacity - 1))
 
     set --
     lines=0
     listed=0
     previous=
     choice=0
-    while IFS=$tab read -r group _ _ _ session target name; do
+    while IFS=$tab read -r group _ _ _ order _ _ session target name; do
         gap=0
         [ -z "$previous" ] || [ "$group" = "$previous" ] || gap=1
         [ $((lines + gap)) -lt "$capacity" ] || break
@@ -482,7 +480,7 @@ EOF
             lines=$((lines + 1))
         fi
         previous=$group
-        [ "$session" != "$current" ] || choice=$lines
+        [ "$order" != 0 ] || [ "$session" != "$current" ] || choice=$lines
         set -- "$@" "$(literal "$name")" '' "$leave ; switch-client -Z -t '$target'"
         lines=$((lines + 1))
         listed=$((listed + 1))
@@ -490,7 +488,7 @@ EOF
 $rows
 EOF
     set -- "$@" ''
-    [ "$listed" = "$total" ] || set -- "$@" 'All sessions' '' ''
+    [ "$listed" = "$count" ] || set -- "$@" 'All sessions' '' ''
     set -- "$@" 'Close' q "$leave"
 
     tmux display-menu -c "$client" -t "$TMUX_PANE" -C "$choice" -T ' Sessions ' -x C -y C "$@"
