@@ -2,13 +2,14 @@
 
 ## Overview
 
-Claude Code can hand work to the background: a subagent or a workflow that reports back when it finishes, or a shell or a monitor that runs on its own. Today a turn that ends with such work running marks the pane waiting and rings the bell, although Claude Code will start a turn by itself as soon as a subagent or a workflow reports, and a second bell follows when that turn ends. And a background subagent's own tool batches mark the pane working while the main agent waits on a question or a permission request, which drops the request's approval watcher. With this feature a turn that ends while a background subagent or workflow is running leaves the pane working, so the bell rings once, when the work has been reported; a turn that ends with only shells, monitors or other work running still marks the pane waiting and rings, since a dev server or a watcher may run for hours; and a subagent's tool batch takes the pane out of waiting only when no other agent has a question or a permission request open, so a subagent whose own request was approved is seen working again.
+Claude Code can hand work to the background: a subagent or a workflow that reports back when it finishes, or a shell or a monitor that runs on its own. Today a turn that ends with such work running marks the pane waiting and rings the bell, although Claude Code will start a turn by itself as soon as a subagent or a workflow reports, and a second bell follows when that turn ends. And a background subagent's own tool batches mark the pane working while the main agent waits on a question or a permission request, which drops the request's approval watcher. With this feature a turn that ends while a background subagent or workflow is running leaves the pane working, so the bell rings once, when the work has been reported; a turn that ends with only shells, monitors or other work running still marks the pane waiting and rings, since a dev server or a watcher may run for hours; and a subagent's tool batch takes the pane out of waiting only when no other agent has a question or a permission request open, so a subagent whose own request was approved is seen working again. A turn whose last message ends in a question still marks the pane waiting and rings while such work runs, and counts as the main agent's open request until it is answered or the work reports.
 
 ## User Stories
 
 - As a tmux user running Claude Code, I want a pane that hands work to a background subagent to stay working, so that the bell rings when the result is in, not when the work starts
 - As a tmux user running Claude Code with a dev server in a background shell, I want each turn's end to ring as before, so that a server that never ends does not silence the agent
 - As a tmux user answering a question or a permission request while a background subagent works, I want the pane to stay waiting until I answer, and the approval watcher to keep watching, so that the request is not hidden and the approval is seen
+- As a tmux user whose Claude Code asks a question in plain text while a background subagent works, I want the pane to show waiting and ring, so that the question does not wait unseen until the work has reported
 
 ## Acceptance Criteria
 
@@ -24,7 +25,10 @@ Claude Code can hand work to the background: a subagent or a workflow that repor
 - [ ] Given a subagent's request left open when a new prompt is submitted, when another subagent asks and its `PostToolBatch` fires, then the pane is marked working
 - [ ] Given a pane waiting on the main agent's question and a subagent's request, when the main agent's `PostToolBatch` fires, then the pane stays waiting with the subagent's request; when the turn then ends with that subagent running in the background, the pane stays waiting; when the subagent's `PostToolBatch` fires, the pane is marked working
 - [ ] Given a pane waiting on a subagent's request, when the same subagent asks again with no tool batch in between, then a bell rings; when the main agent waits on a question meanwhile, then no bell rings and the question's waiting time stays
-- [ ] The saved `Stop` samples carry `background_tasks`; the sample of a turn that ends while a background subagent runs carries an entry whose `type` is `subagent` and whose `status` is `running`; the wrapper reads no field the samples do not carry
+- [ ] Given a working pane, when the `Stop` input lists a running background subagent or workflow and its `last_assistant_message` ends in `?`, followed by nothing but spaces, tabs, line breaks, `*`, `_` and `)`, then the pane is marked waiting, the message shows, one bell rings and `@tamed_claude_askers` holds `main`
+- [ ] Given that pane, when the subagent's `PostToolBatch` fires, or the subagent asks and its `PostToolBatch` follows, then `@agent_waiting` keeps its time, `@agent_working` stays unset and no bell rings; when the task notification that reports the subagent arrives, or a prompt is typed, then the list is empty and the pane is marked working; when the reporting turn ends with no such task, one bell rings
+- [ ] Given a working pane, when the `Stop` input lists a running background subagent and its last message ends in a statement, answers its own question in the same line (`Why? Because …`), ends in a link with a query, has a question on an earlier line and a statement on its last, or ends in a quoted title, inline code or a code block whose last line ends in `?`, then the pane stays working as above
+- [ ] The saved `Stop` samples carry `background_tasks` and `last_assistant_message`; the sample of a turn that ends while a background subagent runs carries an entry whose `type` is `subagent` and whose `status` is `running`; the wrapper reads no field the samples do not carry
 
 ## Out of Scope
 
@@ -32,7 +36,8 @@ Claude Code can hand work to the background: a subagent or a workflow that repor
 - `session_crons` (`/loop` schedules): between runs the session is idle, so the pane stays waiting
 - Background shells and monitors: tamed cannot tell a build from a server, so they keep today's waiting and bell
 - `StopFailure`: its input carries no `background_tasks`, and an error needs attention, so it marks the pane waiting as before
-- A plain-text question at the end of a turn while a background subagent runs: the pane stays working until the subagent reports and that turn ends (a known limitation)
+- A question asked in plain text that does not end the turn's last message in `?`, as a request (`Let me know which you prefer.`) or a question with a statement after it: the pane stays working until the work reports and that turn ends (a known limitation). Telling such text from a report would take reading the language, not a mark
+- A question at the end of a turn with only shells, monitors or no background work running: the pane is marked waiting and rings as before, and `main` is not added to the list, since no subagent's tool batch can follow
 
 ## Platforms
 
@@ -48,6 +53,7 @@ No change. The wrapper runs `working` in place of `waiting`, and runs nothing fo
 
 - The hook table does not change: `Stop` still runs `tamed-claude waiting 'Claude Code'` and `PostToolBatch` still runs `tamed-claude working`. Settings installed by 0.1.0 therefore get the new behaviour with the new wrapper, without a new install
 - The wrapper reads one more value from the hook input: whether `background_tasks` holds an entry whose `type` is `subagent` or `workflow` and whose `status` is `running`. On `Stop`, when it does, the wrapper runs the core's `working` instead of the command it was given
+- The wrapper reads whether `last_assistant_message` is a string that ends in a question, with `test("[?][ \t\n*_)]*$")`, which jq 1.6 and 1.8 read alike and which takes `$` as the end of the text or the place before a last line break, not the end of any line. On `Stop` with a running subagent or workflow and such a question, it adds `main` to the list instead of removing it, so the list is not empty and the wrapper runs the `waiting` it was given
 - The wrapper keeps the agents with a question or a permission request open in a pane option of its own, `@tamed_claude_askers`: `main` or a subagent's `agent_id`. `PreToolUse` and `PermissionRequest` add the agent, its `PostToolBatch` removes it, the main agent's `Stop` and `StopFailure` remove `main`, and `UserPromptSubmit`, `SessionStart` and `SessionEnd` empty the list. It is written only when it changes, since every `set-option` redraws every client
 - On `PostToolBatch`, the main agent's or a subagent's, the wrapper exits without running the core while the list, without the agent whose batch ended, is not empty; on `Stop` it runs `working` for background work only when the list is empty
 - On a subagent's `PreToolUse` or `PermissionRequest` while that subagent is already the only one in the list, the wrapper runs `working` before the given command: an agent's requests come one at a time, so its earlier one was answered, possibly within the same tool batch
@@ -70,15 +76,19 @@ None: the commands, the title protocol, the `@agent_*` options and formats, the 
   - `TestSubagentToolBatchAfterASubagentRequest`: a subagent's request followed by its own tool batch and a second request; one subagent's tool batch during another's request, then the asking subagent's; a request left open by a new prompt
   - `TestMainAgentWhileASubagentAsks`: a question and a subagent's request open, then the main agent's tool batch, the end of its turn with the subagent in the background, and the subagent's tool batch
   - `TestSubagentAskingAgain`, with `FAKE_FRONT_PID=1` and the screen: a subagent asks twice with no tool batch in between, then once more while the main agent waits on a question
+  - `TestTurnsEndingWithAQuestionWhileWorkRunsInTheBackground`: one pane per last message, each with a subagent or workflow running, the questions marked waiting and the rest left working
+  - `TestQuestionAskedWhileASubagentWorks`: a question with a subagent running, then the subagent's tool batch, a subagent's request and its tool batch, the report and a typed prompt
+  - `TestQuestionAskedWhileASubagentWorksRings`, with `FAKE_FRONT_PID=1` and the screen: the question's message and bell, no bell for a subagent's request and tool batch during it, and the bell of the reporting turn
+- The fake agent gains `said [line]...`, which sets the `last_assistant_message` later hooks send, and `FakeAgent.said`; `tests/support/claude_code.py` gains `QUESTION_END`, `MAIN_AGENT` and `end_turn_saying`
 - The fake agent gains `tasks [<type>:<status>]...`, which sets the `background_tasks` later hooks send, and `FakeAgent.tasks`; a hook is known to have finished when a `print` sent after it shows, since the fake agent runs its commands, hooks included, one after another
 - `tests/support/claude_code.py` names the task types and the status the wrapper treats as reporting back
-- `tests/contracts/test_claude_code.py`: the wrapper's fields now include `background_tasks` and its entries' `type` and `status`, compared with the fields of the samples' entries; new tests for the `Stop` samples and for the values the wrapper matches
+- `tests/contracts/test_claude_code.py`: the wrapper's fields now include `background_tasks` and its entries' `type` and `status`, and `last_assistant_message`, whose presence in every `Stop` sample is checked, and the strings it compares with include `QUESTION_END`; compared with the fields of the samples' entries; new tests for the `Stop` samples and for the values the wrapper matches
 - New samples `Stop-background-agent.json` and `Stop-background-shell.json`, from Claude Code 2.1.347, paths and ids replaced
 - Coverage list: nothing new (no command, observe value, option or hook event)
 
 ## Documentation
 
-- README: the Claude Code hooks section says what the wrapper adds for background work and for subagents' tool batches; the known limitations gain the plain-text question at the end of a turn with a background subagent running
+- README: the Claude Code hooks section says what the wrapper adds for background work and for subagents' tool batches; the known limitations gain the question in plain text that does not end in `?` with a background subagent running
 - `CHANGELOG.md`, Unreleased: Changed (turns that end with a background subagent or workflow running), Fixed (a subagent's tool batch no longer ends a question or a permission request)
 - `.claude/CLAUDE.md`: the adapter paragraph, and a hard-won fact on Claude Code's background work
 
