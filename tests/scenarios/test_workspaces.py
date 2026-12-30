@@ -24,6 +24,7 @@ WAIT_TIMEOUT = 10.0
 AUTOSAVE_TIMEOUT = 20.0
 SET_ASIDE_TIMEOUT = 2.0
 FIRST_SAMPLE_DELAY = 1.5
+OBSERVATIONS_OF_A_SUSPENSION = 2
 LONG_MESSAGES = "set -g display-time 10000"
 NON_LOGIN_PANES = "set -g default-command /bin/sh"
 HEADER = "#tmux-workspace\t1"
@@ -904,12 +905,19 @@ def let_the_subscription_take_its_first_sample() -> None:
     time.sleep(FIRST_SAMPLE_DELAY)
 
 
+def wait_for_the_subscription_to_observe_the_suspension(server: TmuxServer, before: int) -> None:
+    server.wait_until(lambda: plugin.observations(server) >= before + OBSERVATIONS_OF_A_SUSPENSION, WAIT_TIMEOUT)
+    server.wait_until(lambda: plugin.pids_running(server, "observe") == [], WAIT_TIMEOUT)
+
+
 def suspended_agent(server: TmuxServer, name: str, conversation: str) -> FakeAgent:
     fake = start_in_shell(server, name, pane=shell_beside(server))
     fake.session(conversation)
     start_session(fake)
     let_the_subscription_take_its_first_sample()
+    before = plugin.observations(server)
     fake.suspend_until_parked()
+    wait_for_the_subscription_to_observe_the_suspension(server, before)
     return fake
 
 
