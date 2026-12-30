@@ -50,6 +50,7 @@ class FakeAgent:
         self.title = ""
         self.tasks: list[dict[str, str]] | None = None
         self.prompt: str | None = None
+        self.said: str | None = None
         self.handlers: dict[str, Callable[[list[str]], None]] = {
             "print": self.print_lines,
             "title": self.set_title,
@@ -61,6 +62,7 @@ class FakeAgent:
             "session": self.set_session,
             "tasks": self.set_tasks,
             "prompt": self.set_prompt,
+            "said": self.set_said,
             "exit": self.quit,
         }
 
@@ -114,6 +116,9 @@ class FakeAgent:
     def set_prompt(self, arguments: list[str]) -> None:
         self.prompt = "\n".join(arguments) if arguments else None
 
+    def set_said(self, arguments: list[str]) -> None:
+        self.said = "\n".join(arguments) if arguments else None
+
     def payload(self, event: str, agent_id: str) -> str:
         fields: dict[str, object] = {"session_id": self.session, "hook_event_name": event}
         if agent_id:
@@ -122,6 +127,8 @@ class FakeAgent:
             fields["background_tasks"] = self.tasks
         if self.prompt is not None:
             fields["prompt"] = self.prompt
+        if self.said is not None:
+            fields["last_assistant_message"] = self.said
         return json.dumps(fields)
 
     def run_hook(self, event: str, agent_id: str, command: list[str]) -> None:

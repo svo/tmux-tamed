@@ -125,6 +125,11 @@ empty_askers() {
     change_askers if -F -t "$TMUX_PANE" '#{!=:#{@tamed_claude_askers},}' "$forget_askers"
 }
 
+put_on() {
+    change_askers if -F -t "$TMUX_PANE" "#{!:$listed}" \
+        "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{?#{!=:#{@tamed_claude_askers},},#{@tamed_claude_askers} $asker,$asker}'"
+}
+
 take_off() {
     count=$#
     for agent in "$@"; do
@@ -172,10 +177,11 @@ exec >/dev/null 2>&1
     read -r event
     read -r subagent
     read -r reporting
+    read -r asked
     read -r notified
     read -r reported
 } <<EOF
-$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow")), any(.prompt | strings; startswith("<task-notification>")), first((.prompt | strings | scan("<task-id>([^<\n]+)</task-id>")[0]), "")')
+$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow")), any(.last_assistant_message | strings; test("[?][ \t\n*_)]*$")), any(.prompt | strings; startswith("<task-notification>")), first((.prompt | strings | scan("<task-id>([^<\n]+)</task-id>")[0]), "")')
 EOF
 
 set -f
@@ -211,10 +217,16 @@ SessionStart | SessionEnd)
     empty_askers
     ;;
 PreToolUse | PermissionRequest)
-    change_askers if -F -t "$TMUX_PANE" "#{!:$listed}" \
-        "set-option -p -F -t $TMUX_PANE @tamed_claude_askers '#{?#{!=:#{@tamed_claude_askers},},#{@tamed_claude_askers} $asker,$asker}'"
+    put_on
     ;;
-PostToolBatch | Stop | StopFailure | Interrupt)
+Stop)
+    if [ "$reporting" = true ] && [ "$asked" = true ]; then
+        put_on
+    else
+        take_off "$asker"
+    fi
+    ;;
+PostToolBatch | StopFailure | Interrupt)
     take_off "$asker"
     ;;
 esac

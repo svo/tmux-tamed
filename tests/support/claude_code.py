@@ -13,9 +13,11 @@ RUNNING = "running"
 REPORTING_TYPES = ("subagent", "workflow")
 TASK_NOTIFICATION = "<task-notification>"
 TASK_ID = r"<task-id>([^<\n]+)</task-id>"
+QUESTION_END = r"[?][ \t\n*_)]*$"
 TYPED_PROMPT = "Run ./build.sh and report its last line."
 MESSAGE = f"{LABEL} {plugin.MESSAGE_MARK} {WINDOW}"
 ASKERS = "@tamed_claude_askers"
+MAIN_AGENT = "main"
 WORD = "claude"
 EVENTS_HEADER = ("Event", "Matcher", "Command")
 OURS = "def ours:"
@@ -83,6 +85,12 @@ def background_task(kind: str, status: str = RUNNING) -> str:
 
 def end_turn(fake: FakeAgent, label: str = LABEL) -> None:
     fake.hook("Stop", "waiting", label)
+
+
+def end_turn_saying(fake: FakeAgent, *lines: str) -> None:
+    fake.said(*lines)
+    end_turn(fake)
+    fake.said()
 
 
 def stop(fake: FakeAgent, label: str = LABEL) -> str:

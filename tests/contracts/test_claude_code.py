@@ -18,6 +18,7 @@ from tests.support.claude_code import (
     DESCRIPTION,
     LABEL,
     PATTERN,
+    QUESTION_END,
     REPORTING_TYPES,
     RUNNING,
     TASK_ID,
@@ -35,8 +36,18 @@ TASKS_FIELD = "background_tasks"
 TASK_TYPE_FIELD = "type"
 TASK_STATUS_FIELD = "status"
 PROMPT_FIELD = "prompt"
+LAST_MESSAGE_FIELD = "last_assistant_message"
 WRAPPER_FIELDS = frozenset(
-    {SESSION_FIELD, EVENT_FIELD, AGENT_FIELD, TASKS_FIELD, TASK_TYPE_FIELD, TASK_STATUS_FIELD, PROMPT_FIELD}
+    {
+        SESSION_FIELD,
+        EVENT_FIELD,
+        AGENT_FIELD,
+        TASKS_FIELD,
+        TASK_TYPE_FIELD,
+        TASK_STATUS_FIELD,
+        PROMPT_FIELD,
+        LAST_MESSAGE_FIELD,
+    }
 )
 TASK_NOTIFICATION_SAMPLE = "UserPromptSubmit-task_notification"
 REPORTED_SUBAGENT_SAMPLE = "PostToolBatch-reported-subagent"
@@ -259,8 +270,8 @@ class ClaudeCodeContract:
     def lacking(self, field: str) -> list[str]:
         return [sample.name for sample in self.samples if not sample.carries(field)]
 
-    def stops_without_tasks(self) -> list[str]:
-        return [sample.name for sample in self.samples if sample.event == STOP and not sample.carries(TASKS_FIELD)]
+    def stops_without(self, field: str) -> list[str]:
+        return [sample.name for sample in self.samples if sample.event == STOP and not sample.carries(field)]
 
     def misnamed(self) -> list[str]:
         return [sample.name for sample in self.samples if sample.event != sample.named_event]
@@ -335,17 +346,22 @@ class TestClaudeCodeHooks:
         assert_that(contract.wrapper_fields).is_equal_to(WRAPPER_FIELDS)
 
     def test_should_list_the_background_tasks_when_the_main_agent_stops(self, contract: ClaudeCodeContract) -> None:
-        assert_that(contract.stops_without_tasks()).is_empty()
+        assert_that(contract.stops_without(TASKS_FIELD)).is_empty()
+
+    def test_should_carry_the_last_message_when_the_main_agent_stops(self, contract: ClaudeCodeContract) -> None:
+        assert_that(contract.stops_without(LAST_MESSAGE_FIELD)).is_empty()
 
     def test_should_describe_a_running_subagent_by_its_type_and_status_when_the_main_agent_stops_while_it_works(
         self, contract: ClaudeCodeContract
     ) -> None:
         assert_that(contract.stopped_task_kinds).contains((SUBAGENT_TYPE, RUNNING))
 
-    def test_should_compare_the_task_status_and_types_and_the_prompt_tags_when_the_wrapper_reads_the_hook_input(
+    def test_should_compare_the_task_status_and_types_the_prompt_tags_and_the_question_end_when_the_wrapper_reads_it(
         self, contract: ClaudeCodeContract
     ) -> None:
-        assert_that(contract.wrapper_strings).is_equal_to({RUNNING, *REPORTING_TYPES, TASK_NOTIFICATION, TASK_ID})
+        assert_that(contract.wrapper_strings).is_equal_to(
+            {RUNNING, *REPORTING_TYPES, TASK_NOTIFICATION, TASK_ID, QUESTION_END}
+        )
 
     def test_should_start_the_prompt_with_the_task_notification_tag_when_claude_code_reports_a_finished_subagent(
         self, contract: ClaudeCodeContract

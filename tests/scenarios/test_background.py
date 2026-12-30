@@ -24,6 +24,24 @@ PANES_ASKING_TOGETHER = 10
 SLOW_OPTION = Path(__file__).resolve().parents[1] / "support" / "slow_option"
 SETTLE_TIMEOUT = 30.0
 PAST_A_WATCHER_LOOK = 2.0
+QUESTION = ("Shall I merge #139 into main?",)
+BOLD_QUESTION = ("Shall I merge **#139**?**",)
+ITALIC_QUESTION = ("_Shall I merge it?_ ",)
+QUESTION_IN_PARENTHESES = ("(Or shall I wait for the gate?)\t",)
+QUESTION_AND_BLANK_LINES = ("Want me to go ahead?", "", "")
+CODE_BLOCK_ENDING_IN_A_QUESTION_MARK = (
+    "Here is the query I ran:",
+    "",
+    "```sql",
+    "SELECT * FROM runs WHERE id = ?",
+    "```",
+)
+INLINE_CODE_ENDING_IN_A_QUESTION_MARK = ("I listed them with `ls *.tx?`",)
+QUOTED_QUESTION = ('Started the agent on "Why does the build fail?"',)
+STATEMENT = ("I will report its last line once it finishes.",)
+QUESTION_ANSWERED = ("Why? Because the gate takes a while.",)
+LINK_WITH_A_QUERY = ("See https://example.com/runs?id=1",)
+QUESTION_ABOVE_A_STATEMENT = ("Shall I merge #139 into main?", "", "I will wait for the gate first.")
 
 
 @dataclass(frozen=True)
@@ -51,6 +69,44 @@ class Reported:
     handed_off_screen: str
     reported_waiting: str
     reported_screen: str
+    reported_bells: int
+
+
+@dataclass(frozen=True)
+class QuestionEnds:
+    subagent: TurnEnd
+    workflow: TurnEnd
+    bold: TurnEnd
+    italic: TurnEnd
+    parentheses: TurnEnd
+    blank_lines: TurnEnd
+    statement: TurnEnd
+    answered: TurnEnd
+    link: TurnEnd
+    question_above: TurnEnd
+    code_block: TurnEnd
+    inline_code: TurnEnd
+    quoted: TurnEnd
+
+
+@dataclass(frozen=True)
+class QuestionWhileWorkRuns:
+    asked: AgentState
+    askers: str
+    after_subagent_batch: AgentState
+    after_subagent_request: AgentState
+    requester_asked: AgentState
+    reported: str
+    reported_askers: str
+    typed: str
+    typed_askers: str
+
+
+@dataclass(frozen=True)
+class QuestionRings:
+    asked_bells: int
+    asked_screen: str
+    request_bells: int
     reported_bells: int
 
 
@@ -140,6 +196,22 @@ def end_turn_with(server: TmuxServer, name: str, *tasks: str) -> TurnEnd:
     claude_code.end_turn(fake)
     fake.print_and_wait()
     return TurnEnd(prompted, fake.option("@agent_working"), fake.option("@agent_waiting"))
+
+
+def end_turn_saying(server: TmuxServer, name: str, said: tuple[str, ...], *tasks: str) -> TurnEnd:
+    fake, prompted = prompted_agent(server, name)
+    fake.tasks(*tasks)
+    claude_code.end_turn_saying(fake, *said)
+    fake.print_and_wait()
+    return TurnEnd(prompted, fake.option("@agent_working"), fake.option("@agent_waiting"))
+
+
+def asked_while_handed_off(server: TmuxServer, name: str) -> FakeAgent:
+    fake, _ = prompted_agent(server, name)
+    fake.tasks(background_task(SUBAGENT))
+    claude_code.end_turn_saying(fake, *QUESTION)
+    fake.wait_for_option("@agent_waiting")
+    return fake
 
 
 def handed_off_agent(server: TmuxServer, name: str) -> FakeAgent:
@@ -293,6 +365,219 @@ class TestBackgroundSubagentReported:
 
     def test_should_ring_one_bell_when_the_turn_that_reports_the_background_work_ends(self, reported: Reported) -> None:
         assert_that(reported.reported_bells).is_equal_to(1)
+
+
+class TestTurnsEndingWithAQuestionWhileWorkRunsInTheBackground:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ends(cls, server: TmuxServer) -> QuestionEnds:
+        subagent = background_task(SUBAGENT)
+        return QuestionEnds(
+            subagent=end_turn_saying(server, "subagent", QUESTION, subagent),
+            workflow=end_turn_saying(server, "workflow", QUESTION, background_task(WORKFLOW)),
+            bold=end_turn_saying(server, "bold", BOLD_QUESTION, subagent),
+            italic=end_turn_saying(server, "italic", ITALIC_QUESTION, subagent),
+            parentheses=end_turn_saying(server, "parentheses", QUESTION_IN_PARENTHESES, subagent),
+            blank_lines=end_turn_saying(server, "blank-lines", QUESTION_AND_BLANK_LINES, subagent),
+            statement=end_turn_saying(server, "statement", STATEMENT, subagent),
+            answered=end_turn_saying(server, "answered", QUESTION_ANSWERED, subagent),
+            link=end_turn_saying(server, "link", LINK_WITH_A_QUERY, subagent),
+            question_above=end_turn_saying(server, "question-above", QUESTION_ABOVE_A_STATEMENT, subagent),
+            code_block=end_turn_saying(server, "code-block", CODE_BLOCK_ENDING_IN_A_QUESTION_MARK, subagent),
+            inline_code=end_turn_saying(server, "inline-code", INLINE_CODE_ENDING_IN_A_QUESTION_MARK, subagent),
+            quoted=end_turn_saying(server, "quoted", QUOTED_QUESTION, subagent),
+        )
+
+    def test_should_mark_the_pane_waiting_when_the_turn_ends_with_a_question_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.subagent.waiting).matches(EPOCH)
+
+    def test_should_stop_working_when_the_turn_ends_with_a_question_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.subagent.working).is_empty()
+
+    def test_should_mark_the_pane_waiting_when_the_turn_ends_with_a_question_while_a_background_workflow_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.workflow.waiting).matches(EPOCH)
+
+    def test_should_mark_the_pane_waiting_when_a_question_in_bold_ends_the_turn_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.bold.waiting).matches(EPOCH)
+
+    def test_should_mark_the_pane_waiting_when_a_question_in_italics_and_a_space_end_the_turn_while_a_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.italic.waiting).matches(EPOCH)
+
+    def test_should_mark_the_pane_waiting_when_a_question_in_parentheses_and_a_tab_end_the_turn_while_a_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.parentheses.waiting).matches(EPOCH)
+
+    def test_should_mark_the_pane_waiting_when_a_question_and_blank_lines_end_the_turn_while_a_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.blank_lines.waiting).matches(EPOCH)
+
+    def test_should_keep_the_pane_working_when_a_statement_ends_the_turn_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.statement.working).is_equal_to(ends.statement.prompted)
+
+    def test_should_keep_the_pane_working_when_a_question_answered_in_the_same_line_ends_the_turn(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.answered.working).is_equal_to(ends.answered.prompted)
+
+    def test_should_keep_the_pane_working_when_a_link_with_a_query_ends_the_turn_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.link.working).is_equal_to(ends.link.prompted)
+
+    def test_should_keep_the_pane_working_when_a_statement_follows_a_question_at_the_end_of_the_turn(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.question_above.working).is_equal_to(ends.question_above.prompted)
+
+    def test_should_keep_the_pane_working_when_a_code_block_whose_last_line_ends_in_a_question_mark_ends_the_turn(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.code_block.working).is_equal_to(ends.code_block.prompted)
+
+    def test_should_keep_the_pane_working_when_inline_code_ending_in_a_question_mark_ends_the_turn(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.inline_code.working).is_equal_to(ends.inline_code.prompted)
+
+    def test_should_keep_the_pane_working_when_a_quoted_question_ends_the_turn_while_a_background_subagent_runs(
+        self, ends: QuestionEnds
+    ) -> None:
+        assert_that(ends.quoted.working).is_equal_to(ends.quoted.prompted)
+
+
+class TestQuestionAskedWhileASubagentWorks:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def question(cls, server: TmuxServer) -> QuestionWhileWorkRuns:
+        fake = asked_while_handed_off(server, WINDOW)
+        asked = fake.state()
+        askers = fake.option(claude_code.ASKERS)
+        after_subagent_batch = subagent_batch_during(fake)
+        requester = asked_while_handed_off(server, "request")
+        requester_asked = requester.state()
+        claude_code.ask_permission(requester, agent_id=SUBAGENT_ID)
+        after_subagent_request = subagent_batch_during(requester)
+        fake.tasks()
+        claude_code.report_task(fake, SUBAGENT_ID)
+        reported = fake.wait_for_option("@agent_working")
+        typist = asked_while_handed_off(server, "typed")
+        claude_code.submit(typist, claude_code.TYPED_PROMPT)
+        return QuestionWhileWorkRuns(
+            asked,
+            askers,
+            after_subagent_batch,
+            after_subagent_request,
+            requester_asked,
+            reported,
+            fake.option(claude_code.ASKERS),
+            typist.wait_for_option("@agent_working"),
+            typist.option(claude_code.ASKERS),
+        )
+
+    def test_should_keep_the_main_agent_on_the_open_requests_when_its_turn_ends_with_a_question_while_a_subagent_runs(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.askers).is_equal_to(claude_code.MAIN_AGENT)
+
+    def test_should_keep_the_waiting_time_when_a_subagent_tool_batch_ends_during_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.after_subagent_batch.waiting).is_equal_to(question.asked.waiting)
+
+    def test_should_not_mark_the_pane_working_when_a_subagent_tool_batch_ends_during_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.after_subagent_batch.working).is_empty()
+
+    def test_should_keep_the_waiting_time_when_a_subagent_request_and_its_tool_batch_come_during_a_question(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.after_subagent_request.waiting).is_equal_to(question.requester_asked.waiting)
+
+    def test_should_not_mark_the_pane_working_when_a_subagent_request_and_its_tool_batch_come_during_a_question(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.after_subagent_request.working).is_empty()
+
+    def test_should_mark_the_pane_working_when_the_subagent_reports_after_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.reported).matches(EPOCH)
+
+    def test_should_empty_the_open_requests_when_the_subagent_reports_after_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.reported_askers).is_empty()
+
+    def test_should_mark_the_pane_working_when_a_typed_prompt_answers_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.typed).matches(EPOCH)
+
+    def test_should_empty_the_open_requests_when_a_typed_prompt_answers_a_question_in_plain_text(
+        self, question: QuestionWhileWorkRuns
+    ) -> None:
+        assert_that(question.typed_askers).is_empty()
+
+
+@pytest.mark.server_environment(FAKE_FRONT_PID="1")
+class TestQuestionAskedWhileASubagentWorksRings:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rings(cls, server: TmuxServer, screen: Screen) -> QuestionRings:
+        fake = agent.start_in_window(server, WINDOW)
+        screen.show(fake.pane)
+        claude_code.start_session(fake)
+        claude_code.prompt(fake)
+        fake.tasks(background_task(SUBAGENT))
+        claude_code.end_turn_saying(fake, *QUESTION)
+        fake.wait_for_option("@agent_waiting")
+        asked_screen = screen.wait_for_text(MESSAGE)
+        asked_bells = screen.settled_bells(1)
+        claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+        claude_code.tool_batch(fake, SUBAGENT_ID)
+        fake.print_and_wait()
+        requested_bells = screen.settled_bells(asked_bells)
+        fake.tasks()
+        claude_code.report_task(fake, SUBAGENT_ID)
+        fake.wait_for_option("@agent_working")
+        claude_code.stop(fake)
+        reported_bells = screen.settled_bells(requested_bells + 1) - requested_bells
+        return QuestionRings(asked_bells, asked_screen, requested_bells - asked_bells, reported_bells)
+
+    def test_should_ring_one_bell_when_the_turn_ends_with_a_question_while_a_background_subagent_runs(
+        self, rings: QuestionRings
+    ) -> None:
+        assert_that(rings.asked_bells).is_equal_to(1)
+
+    def test_should_show_the_waiting_message_when_the_turn_ends_with_a_question_while_a_background_subagent_runs(
+        self, rings: QuestionRings
+    ) -> None:
+        assert_that(rings.asked_screen).contains(MESSAGE)
+
+    def test_should_ring_no_bell_when_a_subagent_asks_and_its_tool_batch_ends_during_a_question_in_plain_text(
+        self, rings: QuestionRings
+    ) -> None:
+        assert_that(rings.request_bells).is_equal_to(0)
+
+    def test_should_ring_one_bell_when_the_turn_that_reports_the_subagent_ends_after_a_question_in_plain_text(
+        self, rings: QuestionRings
+    ) -> None:
+        assert_that(rings.reported_bells).is_equal_to(1)
 
 
 class TestSubagentToolBatchWhileWaiting:

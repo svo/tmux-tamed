@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- A turn of Claude Code that ends with a question while a background subagent or workflow still runs marks the pane waiting, shows the waiting message and rings, as a turn that asks with `AskUserQuestion` does. Until now the pane stayed working, with no bell, until the work had reported and Claude Code's own turn had ended, so a question could wait unseen for as long as the work ran. A turn counts as asking when its last message ends in a question mark, followed by nothing but spaces, tabs, line breaks, `*`, `_` and closing parentheses, so a quoted title, inline code or a code block whose last line ends in one is no question; any other turn behaves as before. The subagent's tool batches leave the pane waiting until you answer, or until Claude Code starts a turn to report the work, whose end decides again. Turns that end with only background shells or monitors running mark the pane waiting and ring, as before. Nothing in a setup needs to change: the hooks installed already pass the turn's last message to `tamed-claude`
+
 ## [0.6.0] - 2026-12-29
 
 ### Changed
