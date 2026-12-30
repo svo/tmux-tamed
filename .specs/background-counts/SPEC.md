@@ -25,7 +25,7 @@ Claude Code can end a turn with work still running in the background: shells, mo
 - [ ] Given a pane that becomes waiting with `@agent_background` set, when the waiting message shows, then it reads `<label> waiting: <session> › <window>[ › <title>] · <background> running[ (+<n> waiting)]`; with `@agent_background` unset it reads as today. A turn that ends with a subagent or workflow running keeps the pane working and announces nothing, and a question or a request unsets the text, so with Claude Code the message names only shells, monitors and other tasks
 - [ ] Given a background text holding `#`, style markup or a trailing `;`, then the message and the menu show it as written (hard-won facts 10, 20 and 35), and a text of `0` shows in both; given one holding a tab or a line break, then the menu still opens and shows a space in its place
 - [ ] Given the sessions menu, when an agent of a session has `@agent_background` set, then its row's note reads `(<title> <state> <age> · <background>)`, for a session's row and for the rows beneath it, waiting or working
-- [ ] Given a row that with its whole title and the background text would pass the byte limit of hard-won fact 20 (the client's width less 4, markup counted), then the background text gives way first, before the agent's title, and is left out whole rather than cut; the rules for the title, `(attached)`, the state and the name stay as hard-won fact 20 gives them
+- [ ] Given a row that with its whole title and the background text would pass the byte limit of hard-won fact 20 (the client's width less 4, markup counted), then the agent's title gives way first, shortened or left out, and the background text stays: on an 80-column client the overview's example reads `api  (Fix t… waiting 3m · 1 shell)`, and from 85 columns it shows whole. Given a row that would pass the limit even without a title, then the background text is left out whole rather than cut, and the title takes the room as today. The rules for `(attached)`, the state and the name stay as hard-won fact 20 gives them
 - [ ] Given a pane marked by the title protocol or by an adapter that never writes `@agent_background`, then the message and the menu are as today, also when the pane still holds the text of an agent suspended there with Ctrl-Z
 
 ## Out of Scope
@@ -46,7 +46,7 @@ Both. The adapter's counting is one more expression in the wrapper's single `jq`
 ### Core command (`scripts/tamed`)
 
 - `announce` adds ` · #{q/h:@agent_background} running` after the title, when `@agent_background` is not empty, tested by its length (`#{n:@agent_background}`) as the title is, inside the message's own format, so no process joins the foreground path (hard-won fact 16)
-- `sessions` reads `@agent_background` beside each agent's title in its `list-sessions` format, separated so that no title can be mistaken for it and with each run of control characters replaced by a space (`#{s/[[#:cntrl#:]]+/ /:@agent_background}`), since a pane option keeps the tabs and line breaks that tmux strips from titles and either would break the menu's rows; `row()` puts ` · <background>` after the age; `spent()` and `shown()` count it, and `fit()` drops it before it shortens the title
+- `sessions` reads `@agent_background` beside each agent's title in its `list-sessions` format, separated so that no title can be mistaken for it and with each run of control characters replaced by a space (`#{s/[[#:cntrl#:]]+/ /:@agent_background}`), since a pane option keeps the tabs and line breaks that tmux strips from titles and either would break the menu's rows; `row()` puts ` · <background>` after the age; `spent()` and `shown()` count it, and `fit()` drops it when the row without its title passes the byte limit, before it shortens the title to the room left
 - `forget` unsets `@agent_background` in its one `tmux` call; `park` and `resume` leave it
 - `start_waiting` and `working` unset it in their one `tmux` call when `@agent_suspended` is set, with an `if -F` before they unset that option, in `start_waiting` after its lock, since a mark on a parked pane belongs to another agent, which a title or another adapter started there
 - No new command, observe value or lock
@@ -76,7 +76,7 @@ No change.
 - `tests/support/agent.py`: `MARKS` gains `@agent_background`; `tests/scenarios/test_exit.py`: an agent that exits after a turn that ended with a shell running leaves no marks
 - `tests/scenarios/test_resume.py`, beside `TestTitleAfterAHostAgentHasGone`: an agent with the text set is stopped with Ctrl-Z, then a `waiting` and a `working` title mark another agent in its pane, which shows no text
 - `tests/scenarios/test_life_cycle.py`: the waiting message with the text, read from the screen with `FAKE_FRONT_PID=1`, alone and while another agent waits, where it comes before `(+1 waiting)`, and on a client narrow enough to cut it; the message of a title-marked pane unchanged
-- `tests/scenarios/test_navigation.py`: the sessions menu with the text on a session's row, on a row beneath it and on a working row; on a narrow client, the text left out before the title is shortened, with a row that fits exactly and one a byte over, as `TestSessionsMenuWithSeveralAgentsOnANarrowClient` does
+- `tests/scenarios/test_navigation.py`: the sessions menu with the text on a session's row, on a row beneath it and on a working row; on a narrow client, the title shortened and then left out beside the text, and the text left out whole once the row passes the limit without a title, which then shows again, each with a row that fits exactly and one a byte over, as `TestSessionsMenuWithSeveralAgentsOnANarrowClient` does
 - `tests/scenarios/test_titles.py` or `test_life_cycle.py`: a text with `#`, `#[fg=red]` and a trailing `;`, one of `0`, and one with a tab and a line break
 - `tests/contracts/test_claude_code.py`: the wrapper's fields still only those the samples carry; the strings its `jq` program holds, which the test compares as a whole set, gain `shell`, `monitor` and the words and separators it prints, with no quoted string inside an interpolation, which the test's pattern would split
 - `tests/contracts/test_provider.py`: `@agent_background` among the options other tools read
@@ -85,17 +85,22 @@ No change.
 
 ## Documentation
 
-- README: the pane option table; the waiting message's form in the Messages and bells bullet of What tamed Shows; the sessions menu's description; the Claude Code hooks section, what the wrapper writes and when it unsets it; Known Limitations, the entry on menu rows that end in `>`, where the background text gives way before the agent's title, and a new one, that no background work shows after a turn stopped with Esc or ended by an API error until the next turn ends
+- README: the pane option table; the waiting message's form in the Messages and bells bullet of What tamed Shows; the sessions menu's description; the Claude Code hooks section, what the wrapper writes and when it unsets it; Known Limitations, the entry on menu rows that end in `>`, where the agent's title gives way first and then the background text, and a new one, that no background work shows after a turn stopped with Esc or ended by an API error until the next turn ends
 - `.claude/CLAUDE.md`: the state table, the `waiting` and `sessions` rows of the commands tables, the same two entries under Known limitations, hard-won fact 20 (the menu's byte counting with the text), the adapter paragraph
 - `CHANGELOG.md`, Unreleased: Added
 
+## Decisions
+
+Taken with the user on 2026-12-31:
+
+1. Words, `2 agents, 1 shell`, not letters such as `A2 S1`: they read without a key
+2. In the message, the text comes before `(+<n> waiting)`, beside the agent it belongs to, so a narrow client loses the count of other agents first, as today
+3. In a menu row too narrow for both, the agent's title gives way before the text, since the text tells which waiting agents carry on by themselves. Titles are therefore cut more often, and left out beside a long session name
+4. Working rows show the text too: subagents and workflows keep the pane working, so on waiting rows alone they would almost never show
+5. A turn that ends with a question shows no text and no mark of its own
+6. Every type but the four counts as `task`, so nothing running is hidden, `teammate`, `cloud session` and `MCP task` among them
+
 ## Open Questions
 
-- Wording: words (`1 shell`, `2 agents, 1 monitor`), as proposed, or letters (`S1 A2 M1`)? Words read without a key and give way whole; letters take fewer columns but need the README to read them
-- The message: the text before `(+<n> waiting)`, as proposed, so that it is the announced pane's own news, or after it, so that a narrow client loses it before the count of other waiting agents?
-- The order on a narrow client: the text gives way before the title is shortened, as proposed, so the overview's example shows its text only from 85 columns, and a shortened title never has the text beside it; or the title is shortened first, so that `1 shell` still shows on an 80-column client?
-- Working rows: a turn that ends while a subagent or workflow runs keeps the pane working, and the menu would then show `(… working 4m · 1 agent)`, which says that Claude Code is between turns. Show it there, as proposed, or only on waiting rows?
-- A question at the end of a turn: no text, as proposed, or the text with a mark that the turn asks something, such as `asks · 1 shell`?
-- Types beyond the four: `teammate`, `cloud session` and `MCP task` count as `task` or `tasks` until there is evidence of how their entries behave; should any of them be left out?
 - The trees: worth a follow-up spec once the menu and the message have been used for a while?
 - A live check: whether Claude Code 2.1.358 ever lists finished entries in `background_tasks`, and which `status` values it uses besides `running`, since the saved `Stop` samples show only running ones; and whether a shell or subagent stopped from `/tasks`, and a monitor that ends or reaches its deadline, start a turn in an idle session. If one does not, its count stays on the waiting pane until the next prompt, which then goes into Known Limitations
