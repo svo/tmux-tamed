@@ -1,11 +1,17 @@
 #!/bin/sh
 
-if [ -e "$FAKE_PS_GATE_FILE" ]; then
+wait_at_the_gate() {
+    [ -e "$FAKE_PS_GATE_FILE" ] || return 0
     : >"$FAKE_PS_GATE_FILE.$$"
     while [ -e "$FAKE_PS_GATE_FILE" ]; do
         sleep 0.05
     done
     rm -f "$FAKE_PS_GATE_FILE.$$"
-fi
+}
 
-command -p ps "$@"
+wait_at_the_gate
+found=$(command -p ps "$@")
+status=$?
+wait_at_the_gate
+[ -z "$found" ] || printf '%s\n' "$found"
+exit "$status"
