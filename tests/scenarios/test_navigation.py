@@ -39,6 +39,22 @@ NARROW_WIDTH = "80"
 VERY_NARROW_WIDTH = "40"
 NARROWEST_WIDTH = "21"
 TINY_WIDTH = "10"
+ON_A_SHELL = (claude_code.background_task(claude_code.SHELL),)
+ON_A_MONITOR = (claude_code.background_task(claude_code.MONITOR),)
+ON_AN_AGENT = (claude_code.background_task("subagent"),)
+ON_AGENTS_AND_A_SHELL = (*ON_A_SHELL, *ON_AN_AGENT, *ON_AN_AGENT)
+MANY_SESSION = "many"
+MANY_AGENTS = (("Fix", ON_A_SHELL), ("Watch", ON_A_MONITOR), ("Plain", ()), ("Map", ON_AGENTS_AND_A_SHELL))
+DELEGATING_SESSION = "delegating"
+FITTING_SESSION = "api"
+FITTING_BACKGROUND_TITLE = "Fix test"
+PASSING_BACKGROUND_TITLE = "Fix tests"
+UNTITLED_SESSION = "frontend"
+FULL_SESSION = "frontend-api"
+HASH_SESSION = "customer-docs"
+HASH_TEXT = "job #1"
+CREWED_SESSION = "crewed"
+CREWED_AGENTS = (("Lead", ()), ("Fix", ON_AN_AGENT), ("Ship", ON_AN_AGENT))
 EMOJI_SESSION = "\U0001f642\U0001f642\U0001f642"
 PORTAL_SESSION = "customer-portal-site"
 PORTAL_TITLE = "Investigate flaky integration tests in CI pipeline"
@@ -1834,3 +1850,196 @@ class TestSessionsMenuOnAClientTooShortForEveryRow:
         self, names: tuple[str, ...]
     ) -> None:
         assert_that(names).is_equal_to(SHORT_MENU)
+
+
+@dataclass(frozen=True)
+class BackgroundNotes:
+    hashes: str
+    styled: str
+    semicolon: str
+    zero: str
+    broken: str
+    unreadable: str
+
+
+@dataclass(frozen=True)
+class AttachedNotes:
+    full: str
+    passing: str
+
+
+def end_turn_in(fake: FakeAgent, title: str, tasks: Sequence[str]) -> FakeAgent:
+    entitle(fake, title)
+    claude_code.prompt(fake)
+    claude_code.end_turn_with(fake, *tasks)
+    fake.print_and_wait()
+    return fake
+
+
+def turn_ended_in_session(server: TmuxServer, session: str, title: str, tasks: Sequence[str]) -> FakeAgent:
+    return end_turn_in(agent.start_in_session(server, session), title, tasks)
+
+
+def turns_ended_in_session(server: TmuxServer, session: str, agents: Sequence[tuple[str, Sequence[str]]]) -> None:
+    fakes = panes_beside(server, agent.start_in_session(server, session), session, len(agents))
+    for fake, (title, tasks) in zip(fakes, agents, strict=True):
+        end_turn_in(fake, title, tasks)
+
+
+def described_in_session(server: TmuxServer, session: str, text: str) -> None:
+    fake = agent.start_in_session(server, session)
+    claude_code.start_session(fake)
+    agent.describe_background(fake, text)
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuWithBackgroundWork:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def rows(cls, server: TmuxServer, screen: Screen) -> tuple[str, ...]:
+        shell = screen.shown_pane
+        turns_ended_in_session(server, MANY_SESSION, MANY_AGENTS)
+        turn_ended_in_session(server, DELEGATING_SESSION, "Dig", ON_AN_AGENT)
+        screen.show(shell)
+        return tuple(rows_of(open_menu(server, screen)))
+
+    def test_should_name_the_background_work_of_each_agent_when_a_session_holds_several(
+        self, rows: tuple[str, ...]
+    ) -> None:
+        assert_that(block_of(rows, MANY_SESSION)).is_equal_to(
+            (
+                (MANY_SESSION, "(Fix waiting 0m · 1 shell)"),
+                (BRANCH, "(Watch waiting 0m · 1 monitor)"),
+                (BRANCH, "(Plain waiting 0m)"),
+                (LAST_BRANCH, "(Map working 0m · 2 agents, 1 shell)"),
+            )
+        )
+
+    def test_should_name_the_background_work_in_the_session_row_when_its_only_agent_is_working(
+        self, rows: tuple[str, ...]
+    ) -> None:
+        assert_that(block_of(rows, DELEGATING_SESSION)).is_equal_to(
+            ((DELEGATING_SESSION, "(Dig working 0m · 1 agent)"),)
+        )
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuWithBackgroundWorkOnANarrowClient:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def menu(cls, server: TmuxServer, screen: Screen) -> NarrowMenu:
+        shell = screen.shown_pane
+        turn_ended_in_session(server, FITTING_SESSION, FITTING_BACKGROUND_TITLE, ON_A_SHELL)
+        for session in (WEB_SESSION, UNTITLED_SESSION, FULL_SESSION, FRONTEND_SESSION):
+            turn_ended_in_session(server, session, PASSING_BACKGROUND_TITLE, ON_A_SHELL)
+        described_in_session(server, HASH_SESSION, HASH_TEXT)
+        turns_ended_in_session(server, CREWED_SESSION, CREWED_AGENTS)
+        return narrow_menu(server, screen, shell, NARROW_WIDTH)
+
+    def test_should_keep_the_title_and_the_background_work_when_their_row_fills_the_byte_limit_exactly(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(FITTING_SESSION)).is_equal_to("(Fix test waiting 0m · 1 shell)")
+
+    def test_should_shorten_the_title_beside_the_background_work_when_their_row_passes_the_byte_limit_by_one_byte(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(WEB_SESSION)).is_equal_to(f"(Fix t{ELLIPSIS} waiting 0m · 1 shell)")
+
+    def test_should_leave_the_title_out_beside_the_background_work_when_no_character_of_it_fits(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(UNTITLED_SESSION)).is_equal_to("(waiting 0m · 1 shell)")
+
+    def test_should_keep_the_background_work_when_the_row_without_a_title_fills_the_byte_limit_exactly(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(FULL_SESSION)).is_equal_to("(waiting 0m · 1 shell)")
+
+    def test_should_leave_the_background_work_out_and_show_the_title_when_the_row_passes_the_limit_without_a_title(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(menu.notes.get(FRONTEND_SESSION)).is_equal_to("(Fix tests waiting 0m)")
+
+    def test_should_count_a_hash_twice_when_the_background_text_holds_one(self, menu: NarrowMenu) -> None:
+        assert_that(menu.notes.get(HASH_SESSION)).is_equal_to("(waiting 0m)")
+
+    def test_should_keep_or_leave_out_the_title_at_the_byte_limit_when_rows_beneath_a_session_name_background_work(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that(block_of(menu.rows, CREWED_SESSION)[1:]).is_equal_to(
+            ((BRANCH, "(Fix working 0m · 1 agent)"), (LAST_BRANCH, "(working 0m · 1 agent)"))
+        )
+
+    def test_should_end_no_row_in_the_more_marker_when_rows_with_background_work_fit_a_narrow_client(
+        self, menu: NarrowMenu
+    ) -> None:
+        assert_that([row for row in menu.rows if row.endswith(MORE)]).is_empty()
+
+
+def attached_note(server: TmuxServer, screen: Screen, session: str) -> str:
+    fake = turn_ended_in_session(server, session, "T", ON_A_SHELL)
+    return narrow_menu_closed(server, screen, fake.pane, NARROW_WIDTH).notes.get(session, "")
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuWithBackgroundWorkInTheAttachedSession:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def notes(cls, server: TmuxServer, screen: Screen) -> AttachedNotes:
+        return AttachedNotes(attached_note(server, screen, "a"), attached_note(server, screen, "ab"))
+
+    def test_should_keep_the_background_work_when_the_row_with_the_attached_mark_fills_the_byte_limit_exactly(
+        self, notes: AttachedNotes
+    ) -> None:
+        assert_that(notes.full).is_equal_to("(attached) (waiting 0m · 1 shell)")
+
+    def test_should_leave_the_background_work_out_when_the_attached_mark_takes_the_row_past_the_byte_limit(
+        self, notes: AttachedNotes
+    ) -> None:
+        assert_that(notes.passing).is_equal_to("(attached) (T waiting 0m)")
+
+
+@pytest.mark.server_settings(f"set -g @tamed_quiet {UNHURRIED_QUIET}")
+class TestSessionsMenuWithBackgroundTextsHardToShow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def notes(cls, server: TmuxServer, screen: Screen) -> BackgroundNotes:
+        described_in_session(server, "hashes", "3 jobs #12 ##34")
+        described_in_session(server, "styled", f"{STYLE_MARKUP}2 jobs")
+        described_in_session(server, "semicolon", "2 jobs;")
+        described_in_session(server, "zero", "0")
+        described_in_session(server, "broken", "1 build\tof 2\r\nand 1 test")
+        described_in_session(server, "unreadable", "1 caf\udce9\tand 1 test")
+        _, notes = entries_of(open_menu(server, screen))
+        return BackgroundNotes(
+            *(notes.get(session, "") for session in ("hashes", "styled", "semicolon", "zero", "broken", "unreadable"))
+        )
+
+    def test_should_show_each_hash_in_the_menu_when_the_background_text_holds_them(
+        self, notes: BackgroundNotes
+    ) -> None:
+        assert_that(notes.hashes).is_equal_to("(waiting 0m · 3 jobs #12 ##34)")
+
+    def test_should_show_style_markup_as_written_in_the_menu_when_the_background_text_holds_it(
+        self, notes: BackgroundNotes
+    ) -> None:
+        assert_that(notes.styled).is_equal_to(f"(waiting 0m · {STYLE_MARKUP}2 jobs)")
+
+    def test_should_keep_the_trailing_semicolon_in_the_menu_when_the_background_text_ends_in_one(
+        self, notes: BackgroundNotes
+    ) -> None:
+        assert_that(notes.semicolon).is_equal_to("(waiting 0m · 2 jobs;)")
+
+    def test_should_show_the_background_text_in_the_menu_when_it_is_zero(self, notes: BackgroundNotes) -> None:
+        assert_that(notes.zero).is_equal_to("(waiting 0m · 0)")
+
+    def test_should_show_a_space_for_a_tab_and_a_line_break_when_the_background_text_holds_them(
+        self, notes: BackgroundNotes
+    ) -> None:
+        assert_that(notes.broken).is_equal_to("(waiting 0m · 1 build of 2 and 1 test)")
+
+    def test_should_leave_the_background_text_out_of_the_menu_when_it_holds_a_byte_that_is_not_utf_8(
+        self, notes: BackgroundNotes
+    ) -> None:
+        assert_that(notes.unreadable).is_equal_to("(waiting 0m)")

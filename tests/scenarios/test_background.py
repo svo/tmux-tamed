@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -6,14 +7,16 @@ import pytest
 from assertpy import assert_that
 
 from tests.support import agent, claude_code, plugin
-from tests.support.agent import EPOCH, WINDOW, AgentState, FakeAgent
+from tests.support.agent import BACKGROUND, EPOCH, WINDOW, AgentState, FakeAgent
 from tests.support.claude_code import LABEL, MESSAGE, background_task
 from tests.support.screen import Screen
 from tests.support.tmux import TmuxServer
 
 SUBAGENT, WORKFLOW = claude_code.REPORTING_TYPES
-SHELL = "shell"
-MONITOR = "monitor"
+SHELL = claude_code.SHELL
+MONITOR = claude_code.MONITOR
+TEAMMATE = "teammate"
+REMOTE_WORK = "cloud_session"
 FINISHED = "completed"
 SUBAGENT_ID = "a0000000000000001"
 OTHER_SUBAGENT_ID = "a0000000000000002"
@@ -1002,3 +1005,525 @@ class TestTaskNotificationWhileASubagentAsks:
         self, task_notified: TaskNotified
     ) -> None:
         assert_that(task_notified.typed_askers).is_empty()
+
+
+ONE_SHELL = "1 shell"
+ONE_AGENT = "1 agent"
+SHELL_AND_MONITOR = (background_task(SHELL), background_task(MONITOR))
+WRITES = "@background_writes"
+COUNT_THE_WRITES = (
+    f'if -F "#{{==:#{{hook_argument_0}},{BACKGROUND}}}" ' f"\"set-option -g -F {WRITES} '#{{e|+:#{{{WRITES}}},1}}'\""
+)
+
+
+@dataclass(frozen=True)
+class NamedWork:
+    one_shell: str
+    several: str
+    every_kind: str
+    other_kinds: str
+    shell_beside_finished: str
+    finished: str
+    statement: str
+    question: str
+
+
+@dataclass(frozen=True)
+class Writes:
+    named: str
+    named_again: str
+    dropped: str
+    dropped_again: str
+
+
+@dataclass(frozen=True)
+class UntilTheNextTurn:
+    ended: str
+    typed: str
+    notified: str
+    started_again: str
+    session_ended: str
+    ended_again: str
+    asked_at_the_end: str
+    interrupted: str
+    interrupted_without_a_prompt: str
+    failed_without_a_prompt: str
+    handed_off: str
+    after_subagent_batch: str
+    suspended: str
+    resumed: str
+
+
+@dataclass(frozen=True)
+class BesideARequest:
+    handed_off: str
+    subagent_asked: str
+    subagent_message: str
+    notified: str
+    notified_message: str
+    main_asked: str
+    main_requested: str
+    subagent_questioned: str
+    ended_during_a_request: str
+    denied: str
+    idle: str
+
+
+@dataclass(frozen=True)
+class JustResumed:
+    held: bool
+    background: str
+
+
+def named_after(server: TmuxServer, name: str, *tasks: str, said: tuple[str, ...] = STATEMENT) -> str:
+    fake, _ = prompted_agent(server, name)
+    fake.tasks(*tasks)
+    claude_code.end_turn_saying(fake, *said)
+    fake.print_and_wait()
+    return fake.option(BACKGROUND)
+
+
+def left_with_a_shell(server: TmuxServer, name: str) -> FakeAgent:
+    fake, _ = prompted_agent(server, name)
+    claude_code.end_turn_with(fake, background_task(SHELL))
+    fake.wait_for_option("@agent_waiting")
+    return fake
+
+
+def background_after_the_hook(fake: FakeAgent, lines: int = 2) -> str:
+    fake.print_and_wait(lines)
+    return fake.option(BACKGROUND)
+
+
+def typed_after_the_turn(server: TmuxServer) -> tuple[str, str]:
+    fake = left_with_a_shell(server, "typed")
+    ended = fake.option(BACKGROUND)
+    claude_code.submit(fake, claude_code.TYPED_PROMPT)
+    return ended, background_after_the_hook(fake)
+
+
+def notified_after_the_turn(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "notified")
+    claude_code.report_task(fake, SHELL_TASK_ID)
+    return background_after_the_hook(fake)
+
+
+def started_again_after_the_turn(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "started")
+    claude_code.start_session(fake)
+    return background_after_the_hook(fake)
+
+
+def session_ended_after_the_turn(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "ended")
+    claude_code.end_session(fake)
+    return background_after_the_hook(fake)
+
+
+def ended_again_with_nothing_running(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "again")
+    claude_code.end_turn_with(fake)
+    return background_after_the_hook(fake)
+
+
+def ended_again_with_a_question(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "question")
+    claude_code.end_turn_saying(fake, *QUESTION)
+    return background_after_the_hook(fake)
+
+
+def interrupted_with_a_shell_running(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "interrupted")
+    claude_code.prompt(fake)
+    claude_code.interrupt(fake)
+    return background_after_the_hook(fake)
+
+
+def carried_on_without_a_prompt(server: TmuxServer, name: str) -> FakeAgent:
+    fake = left_with_a_shell(server, name)
+    claude_code.tool_batch(fake)
+    fake.wait_for_option("@agent_working")
+    return fake
+
+
+def interrupted_after_a_turn_that_carried_on(server: TmuxServer) -> str:
+    fake = carried_on_without_a_prompt(server, "halted")
+    claude_code.interrupt(fake)
+    return background_after_the_hook(fake)
+
+
+def failed_after_a_turn_that_carried_on(server: TmuxServer) -> str:
+    fake = carried_on_without_a_prompt(server, "failed")
+    claude_code.fail_turn(fake)
+    return background_after_the_hook(fake)
+
+
+def subagent_batch_after_the_turn(server: TmuxServer) -> tuple[str, str]:
+    fake = handed_off_agent(server, "batch")
+    handed_off = fake.option(BACKGROUND)
+    claude_code.tool_batch(fake, SUBAGENT_ID)
+    return handed_off, background_after_the_hook(fake)
+
+
+def suspended_after_the_turn(server: TmuxServer) -> tuple[str, str]:
+    fake = agent.start_in_shell(server, "suspended")
+    claude_code.start_session(fake)
+    claude_code.prompt(fake)
+    claude_code.end_turn_with(fake, background_task(SHELL))
+    fake.wait_for_option("@agent_waiting")
+    fake.suspend_until_parked()
+    suspended = fake.option(BACKGROUND)
+    fake.foreground()
+    fake.wait_for_option("@agent_waiting")
+    return suspended, fake.option(BACKGROUND)
+
+
+def writes_of(fake: FakeAgent, lines: int) -> str:
+    fake.print_and_wait(lines)
+    return fake.option(WRITES)
+
+
+class TestBackgroundNamedAtTheEndOfATurn:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def named(cls, server: TmuxServer) -> NamedWork:
+        shell, monitor = background_task(SHELL), background_task(MONITOR)
+        subagent, workflow = background_task(SUBAGENT), background_task(WORKFLOW)
+        return NamedWork(
+            one_shell=named_after(server, "shell", shell),
+            several=named_after(server, "several", monitor, shell, shell),
+            every_kind=named_after(
+                server, "every-kind", background_task(TEAMMATE), monitor, shell, workflow, subagent, workflow, subagent
+            ),
+            other_kinds=named_after(server, "other-kinds", background_task(TEAMMATE), background_task(REMOTE_WORK)),
+            shell_beside_finished=named_after(server, "beside", background_task(SHELL, FINISHED), shell),
+            finished=named_after(server, "finished", background_task(SHELL, FINISHED)),
+            statement=named_after(server, "statement", shell, said=QUESTION_ABOVE_A_STATEMENT),
+            question=named_after(server, "question", shell, said=QUESTION),
+        )
+
+    def test_should_name_one_shell_when_the_turn_ends_with_a_background_shell_running(self, named: NamedWork) -> None:
+        assert_that(named.one_shell).is_equal_to(ONE_SHELL)
+
+    def test_should_count_each_kind_when_the_turn_ends_with_two_shells_and_a_monitor_running(
+        self, named: NamedWork
+    ) -> None:
+        assert_that(named.several).is_equal_to("2 shells, 1 monitor")
+
+    def test_should_name_agents_first_and_other_tasks_last_when_the_turn_ends_with_every_kind_running(
+        self, named: NamedWork
+    ) -> None:
+        assert_that(named.every_kind).is_equal_to("2 agents, 2 workflows, 1 shell, 1 monitor, 1 task")
+
+    def test_should_count_unknown_kinds_as_tasks_when_the_turn_ends_with_them_running(self, named: NamedWork) -> None:
+        assert_that(named.other_kinds).is_equal_to("2 tasks")
+
+    def test_should_leave_finished_work_out_when_the_turn_ends_with_one_of_two_shells_running(
+        self, named: NamedWork
+    ) -> None:
+        assert_that(named.shell_beside_finished).is_equal_to(ONE_SHELL)
+
+    def test_should_name_nothing_when_the_turn_ends_with_only_finished_work(self, named: NamedWork) -> None:
+        assert_that(named.finished).is_empty()
+
+    def test_should_name_the_shell_when_a_statement_after_a_question_ends_the_turn(self, named: NamedWork) -> None:
+        assert_that(named.statement).is_equal_to(ONE_SHELL)
+
+    def test_should_name_nothing_when_a_question_ends_the_turn_while_a_shell_runs(self, named: NamedWork) -> None:
+        assert_that(named.question).is_empty()
+
+
+class TestBackgroundWrittenOnlyWhenItChanges:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def writes(cls, server: TmuxServer) -> Writes:
+        fake, _ = prompted_agent(server, WINDOW)
+        server.tmux("set-option", "-g", WRITES, "0")
+        server.tmux("set-hook", "-g", "after-set-option[99]", COUNT_THE_WRITES)
+        claude_code.end_turn_with(fake, *SHELL_AND_MONITOR)
+        named = writes_of(fake, 2)
+        claude_code.end_turn_with(fake, *SHELL_AND_MONITOR)
+        named_again = writes_of(fake, 3)
+        claude_code.prompt(fake)
+        dropped = writes_of(fake, 4)
+        claude_code.ask_question(fake)
+        claude_code.end_turn_with(fake)
+        return Writes(named, named_again, dropped, writes_of(fake, 5))
+
+    def test_should_write_the_background_work_when_a_turn_ends_with_work_running(self, writes: Writes) -> None:
+        assert_that(writes.named).is_not_equal_to("0")
+
+    def test_should_write_nothing_when_a_turn_ends_with_the_same_work_running(self, writes: Writes) -> None:
+        assert_that(writes.named_again).is_equal_to(writes.named)
+
+    def test_should_write_the_option_when_a_prompt_drops_the_background_work(self, writes: Writes) -> None:
+        assert_that(writes.dropped).is_not_equal_to(writes.named_again)
+
+    def test_should_write_nothing_when_a_question_and_a_turn_without_work_find_no_background_work(
+        self, writes: Writes
+    ) -> None:
+        assert_that(writes.dropped_again).is_equal_to(writes.dropped)
+
+
+class TestBackgroundUntilTheNextTurn:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def until(cls, server: TmuxServer) -> UntilTheNextTurn:
+        ended, typed = typed_after_the_turn(server)
+        handed_off, after_subagent_batch = subagent_batch_after_the_turn(server)
+        suspended, resumed = suspended_after_the_turn(server)
+        return UntilTheNextTurn(
+            ended,
+            typed,
+            notified_after_the_turn(server),
+            started_again_after_the_turn(server),
+            session_ended_after_the_turn(server),
+            ended_again_with_nothing_running(server),
+            ended_again_with_a_question(server),
+            interrupted_with_a_shell_running(server),
+            interrupted_after_a_turn_that_carried_on(server),
+            failed_after_a_turn_that_carried_on(server),
+            handed_off,
+            after_subagent_batch,
+            suspended,
+            resumed,
+        )
+
+    def test_should_name_the_shell_when_no_prompt_has_followed_the_turn(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.ended).is_equal_to(ONE_SHELL)
+
+    def test_should_drop_the_background_work_when_a_prompt_is_typed(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.typed).is_empty()
+
+    def test_should_drop_the_background_work_when_a_task_notification_starts_a_turn(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.notified).is_empty()
+
+    def test_should_drop_the_background_work_when_a_session_starts(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.started_again).is_empty()
+
+    def test_should_drop_the_background_work_when_the_session_ends(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.session_ended).is_empty()
+
+    def test_should_drop_the_background_work_when_the_next_turn_ends_with_nothing_running(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.ended_again).is_empty()
+
+    def test_should_drop_the_background_work_when_a_question_ends_a_turn_that_no_prompt_started(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.asked_at_the_end).is_empty()
+
+    def test_should_name_nothing_when_the_next_turn_is_interrupted_while_the_shell_runs(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.interrupted).is_empty()
+
+    def test_should_drop_the_background_work_when_a_turn_that_carried_on_without_a_prompt_is_interrupted(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.interrupted_without_a_prompt).is_empty()
+
+    def test_should_drop_the_background_work_when_an_api_error_ends_a_turn_that_carried_on_without_a_prompt(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.failed_without_a_prompt).is_empty()
+
+    def test_should_name_the_subagent_when_the_turn_ends_with_a_background_subagent_running(
+        self, until: UntilTheNextTurn
+    ) -> None:
+        assert_that(until.handed_off).is_equal_to(ONE_AGENT)
+
+    def test_should_keep_the_background_work_when_a_subagent_tool_batch_ends(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.after_subagent_batch).is_equal_to(ONE_AGENT)
+
+    def test_should_keep_the_background_work_when_the_agent_is_suspended(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.suspended).is_equal_to(ONE_SHELL)
+
+    def test_should_keep_the_background_work_when_the_agent_is_resumed(self, until: UntilTheNextTurn) -> None:
+        assert_that(until.resumed).is_equal_to(ONE_SHELL)
+
+
+def parked_after_a_turn(server: TmuxServer, name: str, *tasks: str) -> FakeAgent:
+    fake = agent.start_in_shell(server, name)
+    claude_code.start_session(fake)
+    claude_code.prompt(fake)
+    claude_code.end_turn_with(fake, *tasks)
+    fake.print_and_wait()
+    fake.suspend_until_parked()
+    return fake
+
+
+def reported_right_after_fg(server: TmuxServer, fake: FakeAgent, report: Callable[[FakeAgent], None]) -> JustResumed:
+    server.hold_ps()
+    fake.foreground()
+    with server.ps_held() as held:
+        report(fake)
+        background = background_after_the_hook(fake)
+    return JustResumed(held, background)
+
+
+class TestHookOfAnAgentJustBroughtBackWithFg:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def ended(cls, server: TmuxServer) -> JustResumed:
+        fake = parked_after_a_turn(server, "stopped")
+        return reported_right_after_fg(
+            server, fake, lambda resumed: claude_code.end_turn_with(resumed, background_task(SHELL))
+        )
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def batched(cls, server: TmuxServer, ended: JustResumed) -> JustResumed:
+        fake = parked_after_a_turn(server, "batched", background_task(SUBAGENT))
+        return reported_right_after_fg(server, fake, lambda resumed: claude_code.tool_batch(resumed, SUBAGENT_ID))
+
+    def test_should_hold_the_look_at_the_resumed_agent_when_its_turn_ends_right_after_fg(
+        self, ended: JustResumed
+    ) -> None:
+        assert_that(ended.held).is_true()
+
+    def test_should_name_the_shell_when_the_turn_ends_right_after_fg(self, ended: JustResumed) -> None:
+        assert_that(ended.background).is_equal_to(ONE_SHELL)
+
+    def test_should_hold_the_look_at_the_resumed_agent_when_a_subagent_tool_batch_ends_right_after_fg(
+        self, batched: JustResumed
+    ) -> None:
+        assert_that(batched.held).is_true()
+
+    def test_should_keep_the_background_work_when_a_subagent_tool_batch_ends_right_after_fg(
+        self, batched: JustResumed
+    ) -> None:
+        assert_that(batched.background).is_equal_to(ONE_AGENT)
+
+
+def asked_by_a_subagent(server: TmuxServer, screen: Screen) -> tuple[str, str, str]:
+    fake = handed_off_agent(server, WINDOW)
+    handed_off = fake.option(BACKGROUND)
+    claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+    message = screen.wait_for_line(MESSAGE)
+    asked = background_after_the_hook(fake)
+    claude_code.tool_batch(fake, SUBAGENT_ID)
+    fake.wait_for_option("@agent_working")
+    return handed_off, asked, message
+
+
+def asked_by_a_notification(server: TmuxServer, screen: Screen) -> tuple[str, str]:
+    fake = handed_off_agent(server, "notified")
+    claude_code.notify_permission(fake)
+    message = screen.wait_for_line(f"{plugin.MESSAGE_MARK} notified")
+    return background_after_the_hook(fake), message
+
+
+def asked_by_the_main_agent(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "asked")
+    claude_code.ask_question(fake)
+    return background_after_the_hook(fake)
+
+
+def requested_by_the_main_agent(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "requested")
+    claude_code.ask_permission(fake)
+    return background_after_the_hook(fake)
+
+
+def questioned_by_a_subagent(server: TmuxServer) -> str:
+    fake = handed_off_agent(server, "questioned")
+    claude_code.ask_question(fake, SUBAGENT_ID)
+    return background_after_the_hook(fake)
+
+
+def ended_after_a_denied_request(server: TmuxServer) -> str:
+    fake, _ = prompted_agent(server, "denied")
+    claude_code.ask_permission(fake)
+    claude_code.end_turn_with(fake, background_task(SHELL))
+    return background_after_the_hook(fake)
+
+
+def ended_while_a_subagent_asks(server: TmuxServer) -> str:
+    fake, _ = prompted_agent(server, "during")
+    claude_code.ask_permission(fake, agent_id=SUBAGENT_ID)
+    claude_code.end_turn_with(fake, background_task(SUBAGENT), background_task(SHELL))
+    return background_after_the_hook(fake)
+
+
+def idle_after_the_turn(server: TmuxServer) -> str:
+    fake = left_with_a_shell(server, "idle")
+    claude_code.notify_idle(fake)
+    return background_after_the_hook(fake)
+
+
+class TestBackgroundBesideARequest:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def beside(cls, server: TmuxServer, screen: Screen) -> BesideARequest:
+        handed_off, subagent_asked, subagent_message = asked_by_a_subagent(server, screen)
+        notified, notified_message = asked_by_a_notification(server, screen)
+        return BesideARequest(
+            handed_off,
+            subagent_asked,
+            subagent_message,
+            notified,
+            notified_message,
+            asked_by_the_main_agent(server),
+            requested_by_the_main_agent(server),
+            questioned_by_a_subagent(server),
+            ended_while_a_subagent_asks(server),
+            ended_after_a_denied_request(server),
+            idle_after_the_turn(server),
+        )
+
+    def test_should_name_the_subagent_when_it_has_not_asked_yet(self, beside: BesideARequest) -> None:
+        assert_that(beside.handed_off).is_equal_to(ONE_AGENT)
+
+    def test_should_drop_the_background_work_when_a_subagent_asks_for_permission_after_the_turn(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.subagent_asked).is_empty()
+
+    def test_should_name_no_background_work_in_the_message_when_a_subagent_asks_for_permission(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.subagent_message).is_equal_to(MESSAGE)
+
+    def test_should_drop_the_background_work_when_only_a_notification_tells_of_a_permission_prompt(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.notified).is_empty()
+
+    def test_should_name_no_background_work_in_the_message_when_a_notification_tells_of_a_permission_prompt(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.notified_message).is_equal_to(f"{LABEL} {plugin.MESSAGE_MARK} notified")
+
+    def test_should_drop_the_background_work_when_the_main_agent_asks_a_question_without_a_new_prompt(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.main_asked).is_empty()
+
+    def test_should_drop_the_background_work_when_the_main_agent_asks_for_permission_without_a_new_prompt(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.main_requested).is_empty()
+
+    def test_should_drop_the_background_work_when_a_subagent_asks_a_question_after_the_turn(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.subagent_questioned).is_empty()
+
+    def test_should_name_nothing_when_the_turn_ends_while_a_subagent_asks_for_permission(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.ended_during_a_request).is_empty()
+
+    def test_should_name_the_shell_when_the_turn_ends_after_a_request_denied_without_a_tool_batch(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.denied).is_equal_to(ONE_SHELL)
+
+    def test_should_keep_the_background_work_when_a_notification_says_the_agent_is_idle(
+        self, beside: BesideARequest
+    ) -> None:
+        assert_that(beside.idle).is_equal_to(ONE_SHELL)

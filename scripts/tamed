@@ -23,6 +23,9 @@ marked='#{||:#{||:#{@agent_waiting},#{@agent_working}},#{@agent_suspended}}'
 first_holder='#{||:#{==:#{window_linked_sessions_list},#{session_name}},#{m:#{q:session_name}#,*,#{window_linked_sessions_list}}}'
 others_waiting="#{e|-:#{n:#{S:#{W:#{?$first_holder,#{P:#{?@agent_waiting,x,}},}}}},#{?@agent_waiting,1,0}}"
 also_waiting="#{?#{e|>:$others_waiting,0}, (+$others_waiting waiting),}"
+still_running='#{?#{n:@agent_background}, · #{q/h:@agent_background} running,}'
+another_agent="#{&&:#{@agent_suspended},#{!:$back}}"
+forget_parked_background="set-option -p -u -t $TMUX_PANE @agent_background"
 
 inspect() {
     read -r window waiting labelled covered since period state <<EOF
@@ -71,6 +74,7 @@ start_waiting() {
         set-option -p -u -t "$TMUX_PANE" @agent_working \; \
         set-option -p -u -t "$TMUX_PANE" @agent_label \; \
         set-option -p -u -t "$TMUX_PANE" @agent_asking \; \
+        if -F -t "$TMUX_PANE" "$another_agent" "$forget_parked_background" \; \
         set-option -p -u -t "$TMUX_PANE" @agent_suspended \; \
         set-option -p -F -t "$TMUX_PANE" @agent_title "$title" \; \
         set-option -p -F -t "$TMUX_PANE" @agent_command '#{pane_current_command}' "$@"
@@ -96,6 +100,7 @@ forget() {
         set-option -p -u -t "$TMUX_PANE" @agent_working \; \
         set-option -p -u -t "$TMUX_PANE" @agent_asking \; \
         set-option -p -u -t "$TMUX_PANE" @agent_suspended \; \
+        set-option -p -u -t "$TMUX_PANE" @agent_background \; \
         set-option -p -u -t "$TMUX_PANE" @agent_title \; \
         set-option -p -u -t "$TMUX_PANE" @agent_command
 }
@@ -166,7 +171,7 @@ announce() {
     tmux list-clients -F '#{client_name} #{client_pid} #{window_id}' | while read -r client process shown; do
         tmux show-options -p -t "$TMUX_PANE" \; \
             display-message -C -c "$client" -t "$TMUX_PANE" -d 5000 \
-            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{n:@agent_title}}, › #{q/h:@agent_title},}'"$also_waiting" || continue
+            '#{q/h:@agent_label} waiting: #{q/h:session_name} › #{q/h:window_name}#{?#{&&:#{e|>:#{window_panes},1},#{n:@agent_title}}, › #{q/h:@agent_title},}'"$still_running$also_waiting" || continue
         [ -c "$client" ] || continue
         if [ "$shown" = "$window" ] && [ "$covered" = 0 ]; then
             while [ "${process:-0}" -gt 1 ] && [ "$process" != "${front:-$process}" ]; do
@@ -222,6 +227,7 @@ working)
     tmux set-option -p -u -t "$TMUX_PANE" @agent_waiting \; \
         set-option -p -u -t "$TMUX_PANE" @agent_label \; \
         set-option -p -u -t "$TMUX_PANE" @agent_asking \; \
+        if -F -t "$TMUX_PANE" "$another_agent" "$forget_parked_background" \; \
         set-option -p -u -t "$TMUX_PANE" @agent_suspended \; \
         set-option -p -F -t "$TMUX_PANE" @agent_working "#{?@agent_working,#{@agent_working},$(date +%s)}" \; \
         set-option -p -F -t "$TMUX_PANE" @agent_title "$title" \; \
@@ -320,6 +326,8 @@ sessions)
     client=$2
     tab=$(printf '\t')
     unit=$(printf '\037')
+    record=$(printf '\036')
+    entry="#{session_id}:#{window_id}.#{pane_id} #{@agent_title}$record#{?#{m/r:^.*\$,#{@agent_background}},#{s/[[#:cntrl#:]]+/ /:@agent_background},}$unit"
     leave="if -F -t $TMUX_PANE '##{==:##{pane_mode},tree-mode}' 'send-keys -t $TMUX_PANE q'"
 
     read -r height width current <<EOF
@@ -328,8 +336,8 @@ EOF
     [ -n "$current" ] || exit 0
 
     rows=$(tmux list-sessions -O index \
-        -F "#{W:#{P:#{?@agent_waiting,#{@agent_waiting} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{W:#{P:#{?@agent_working,#{@agent_working} #{session_id}:#{window_id}.#{pane_id} #{@agent_title}$unit,}}}$tab#{session_id}$tab#{?session_attached,(attached),}$tab#{w:#{q/h:session_name}}$tab#{session_name}" |
-        LC_ALL=C awk -F '\t' -v now="$(date +%s)" -v unit="$unit" -v limit="$((width - 4))" '
+        -F "#{W:#{P:#{?@agent_waiting,#{@agent_waiting} $entry,}}}$tab#{W:#{P:#{?@agent_working,#{@agent_working} $entry,}}}$tab#{session_id}$tab#{?session_attached,(attached),}$tab#{w:#{q/h:session_name}}$tab#{session_name}" |
+        LC_ALL=C awk -F '\t' -v now="$(date +%s)" -v unit="$unit" -v record="$record" -v limit="$((width - 4))" '
             function esc(text, out, run, size) {
                 out = ""
                 while (match(text, /#+/)) {
@@ -342,7 +350,7 @@ EOF
                 }
                 return out text
             }
-            function collect(field, rank, entries, count, start, entry, place) {
+            function collect(field, rank, entries, count, start, entry, place, end) {
                 for (count = split(field, entries, unit); count > 0; count--) {
                     start = entries[count] + 0
                     if (!start)
@@ -361,7 +369,9 @@ EOF
                     sub(/.*%/, "", place)
                     panes[found] = place + 0
                     sub(/^[^ ]+ ?/, "", entry)
-                    titles[found] = entry
+                    end = index(entry, record)
+                    titles[found] = substr(entry, 1, end - 1)
+                    backgrounds[found] = substr(entry, end + 1)
                 }
             }
             function before(one, other) {
@@ -389,10 +399,10 @@ EOF
                 return ""
             }
             function spent() {
-                return length(lead) + cost(name) + (attached != "" || state != "" ? length(gap) : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? length(style) + 2 + length(state) + (title != "" ? cost(title) + 1 : 0) : 0)
+                return length(lead) + cost(name) + (attached != "" || state != "" ? length(gap) : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? length(style) + 2 + length(state) + (title != "" ? cost(title) + 1 : 0) + (background != "" ? length(dot) + cost(background) : 0) : 0)
             }
             function shown() {
-                return columns + (attached != "" || state != "" ? 2 : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? 2 + length(state) + (title != "" ? length(title) + 1 : 0) : 0)
+                return columns + (attached != "" || state != "" ? 2 : 0) + length(attached) + (attached != "" && state != "" ? 1 : 0) + (state != "" ? 2 + length(state) + (title != "" ? length(title) + 1 : 0) + (background != "" ? 3 + length(background) : 0) : 0)
             }
             function trimmed() {
                 return spent() > limit && shown() > limit - 1
@@ -400,6 +410,8 @@ EOF
             function fit(full, mark, short) {
                 full = title
                 title = ""
+                if (spent() > limit)
+                    background = ""
                 title = shorten(full, limit - spent() - 1)
                 mark = attached
                 if (trimmed())
@@ -425,17 +437,20 @@ EOF
                 attached = attachment
                 state = ""
                 title = ""
+                background = ""
                 if (agent) {
                     style = ranks[agent] ? "#[fg=themeblack,bg=themegreen]" : "#[fg=black,bg=darkorange]"
                     state = (ranks[agent] ? "working " : "waiting ") age(starts[agent])
                     title = titles[agent]
+                    background = backgrounds[agent]
                 }
                 fit()
-                notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state ")" : "")
+                notes = attached (attached != "" && state != "" ? " " : "") (state != "" ? style "(" (title != "" ? esc(title) " " : "") state (background != "" ? dot esc(background) : "") ")" : "")
                 return lead esc(name) (notes != "" ? gap notes : "")
             }
             BEGIN {
                 gap = "  #[align=right]"
+                dot = " · "
             }
             {
                 found = 0

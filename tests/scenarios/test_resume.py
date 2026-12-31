@@ -142,6 +142,50 @@ class TestTitleAfterAHostAgentHasGone:
 
 
 @dataclass(frozen=True)
+class ParkedBackground:
+    parked: str
+    waiting: str
+    working: str
+
+
+def signalled_beside_a_suspended_agent(server: TmuxServer, signal: str, mark: str) -> tuple[str, str]:
+    fake = agent.start_in_shell(server, mark.removeprefix("@agent_"))
+    start(fake, STARTED_SESSION)
+    claude_code.prompt(fake)
+    claude_code.end_turn_with(fake, claude_code.background_task(claude_code.SHELL))
+    fake.wait_for_option("@agent_waiting")
+    fake.suspend_until_parked()
+    parked = fake.option(agent.BACKGROUND)
+    plugin.signal_by_title(server, fake.pane, signal)
+    fake.wait_for_option(mark)
+    return parked, fake.option(agent.BACKGROUND)
+
+
+class TestTitleInThePaneOfASuspendedAgentWithBackgroundWork:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def background(cls, server: TmuxServer) -> ParkedBackground:
+        parked, waiting = signalled_beside_a_suspended_agent(server, "waiting Container", "@agent_waiting")
+        _, working = signalled_beside_a_suspended_agent(server, "working", "@agent_working")
+        return ParkedBackground(parked, waiting, working)
+
+    def test_should_keep_the_background_work_when_no_title_has_marked_the_pane_of_the_suspended_agent(
+        self, background: ParkedBackground
+    ) -> None:
+        assert_that(background.parked).is_equal_to("1 shell")
+
+    def test_should_drop_the_background_work_when_a_title_marks_the_pane_of_a_suspended_agent_waiting(
+        self, background: ParkedBackground
+    ) -> None:
+        assert_that(background.waiting).is_empty()
+
+    def test_should_drop_the_background_work_when_a_title_marks_the_pane_of_a_suspended_agent_working(
+        self, background: ParkedBackground
+    ) -> None:
+        assert_that(background.working).is_empty()
+
+
+@dataclass(frozen=True)
 class Outlived:
     marks: dict[str, str]
     remote_resume: str

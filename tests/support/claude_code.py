@@ -11,6 +11,13 @@ REQUEST = rf"^\d+ {re.escape(DEPTH)} {re.escape(PATTERN)}$"
 SYMBOL = "✳"
 RUNNING = "running"
 REPORTING_TYPES = ("subagent", "workflow")
+SHELL = "shell"
+MONITOR = "monitor"
+AGENT_NOUN = "agent"
+TASK_NOUN = "task"
+PLURAL = "s"
+BETWEEN_KINDS = ", "
+COUNTED = r"\(.) \($kind)"
 TASK_NOTIFICATION = "<task-notification>"
 TASK_ID = r"<task-id>([^<\n]+)</task-id>"
 QUESTION_END = r"[?][ \t\n*_)]*$"
@@ -87,6 +94,11 @@ def end_turn(fake: FakeAgent, label: str = LABEL) -> None:
     fake.hook("Stop", "waiting", label)
 
 
+def end_turn_with(fake: FakeAgent, *tasks: str) -> None:
+    fake.tasks(*tasks)
+    end_turn(fake)
+
+
 def end_turn_saying(fake: FakeAgent, *lines: str) -> None:
     fake.said(*lines)
     end_turn(fake)
@@ -100,6 +112,10 @@ def stop(fake: FakeAgent, label: str = LABEL) -> str:
 
 def interrupt(fake: FakeAgent) -> None:
     fake.hook("Interrupt", "waiting", LABEL)
+
+
+def fail_turn(fake: FakeAgent) -> None:
+    fake.hook("StopFailure", "waiting", LABEL)
 
 
 def tool_batch(fake: FakeAgent, agent_id: str | None = None) -> None:
@@ -120,6 +136,14 @@ def notify_permission(fake: FakeAgent) -> str:
     return fake.wait_for_option("@agent_asking")
 
 
-def ask_question(fake: FakeAgent) -> str:
-    fake.hook("PreToolUse", "waiting", LABEL)
+def notify_idle(fake: FakeAgent) -> None:
+    fake.hook("Notification", "waiting", LABEL)
+
+
+def end_session(fake: FakeAgent) -> None:
+    fake.hook("SessionEnd", "clear")
+
+
+def ask_question(fake: FakeAgent, agent_id: str | None = None) -> str:
+    fake.hook("PreToolUse", "waiting", LABEL, agent_id=agent_id)
     return fake.wait_for_option("@agent_waiting")

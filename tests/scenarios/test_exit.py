@@ -94,6 +94,23 @@ class TestExitOfAWaitingAgent(ForgetBehaviour):
         return forget_outcome(fake, before)
 
 
+class TestExitOfAnAgentWithABackgroundShell(ForgetBehaviour):
+    @pytest.fixture(scope="class")
+    @classmethod
+    def forgotten(cls, server: TmuxServer) -> Forgotten:
+        fake = agent.start_in_shell(server, WINDOW)
+        start_titled_session(fake)
+        claude_code.prompt(fake)
+        claude_code.end_turn_with(fake, claude_code.background_task(claude_code.SHELL))
+        fake.wait_for_option("@agent_waiting")
+        before = fake.marks()
+        fake.exit()
+        return forget_outcome(fake, before)
+
+    def test_should_name_the_shell_when_the_agent_is_still_running(self, forgotten: Forgotten) -> None:
+        assert_that(forgotten.before.get(agent.BACKGROUND, "")).is_equal_to("1 shell")
+
+
 class TestKillNineOfAWaitingAgent(ForgetBehaviour):
     @pytest.fixture(scope="class")
     @classmethod
