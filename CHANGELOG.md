@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
 ### Added
 
 - The waiting message and the sessions menu name the work an agent left running in the background at the end of its last turn, in words, by kind: `Claude Code waiting: api › main › Fix the tests · 1 shell running` and `api  (Fix the tests waiting 3m · 1 shell)`, or `(Map working 2m · 2 agents, 1 shell)` for a working agent. Until now a Claude Code that waits while a build runs in a background shell, and carries on by itself once the build ends, looked the same everywhere but in its own pane as one that needs you. A question or a permission request names no background work, since it needs you whatever runs. In the message the work comes before the count of other waiting agents, so a narrow client loses that count first; in a menu row too narrow for both, the agent's title is shortened or left out first, and the work is left out, whole, only when the row would not fit even without a title. The text is the new pane option `@agent_background`, which the Claude Code adapter writes on `Stop` from the `background_tasks` whose status is `running`, and unsets on the next prompt, question or permission request and on a turn stopped with Esc or ended by an API error. Any adapter may write it in its own words, and any tool may read it; a pane that no adapter writes it for shows as before
@@ -231,7 +233,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - On Linux, an agent whose command name is longer than 15 characters keeps its marks when it is suspended with Ctrl-Z, instead of losing them
 - A label or an `asking` pattern that ends in `;` keeps the `;`, when the pane is marked and when a suspended agent is resumed; tmux read it as the end of its command and dropped it, so messages showed the label without it and the watcher looked for the pattern without it. The sessions menu opens when it lists a session whose name ends in `;` and that has neither a client nor an agent, so that nothing follows the name; before, nothing opened and no error showed
 
-[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/svo/tmux-tamed/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/svo/tmux-tamed/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/svo/tmux-tamed/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/svo/tmux-tamed/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/svo/tmux-tamed/compare/v0.3.0...v0.4.0
