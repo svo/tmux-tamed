@@ -121,7 +121,7 @@ class TestStopBehindAnotherApplication:
 - `Screen.attach`, behind the `screen` fixture, starts the outer server in the inner server's work folder with the same fake home, so the sockets, the plugin's links and the stubs are the same; its only pane runs `env -u TMUX -u TMUX_PANE tmux -u -L <inner name> attach-session -t main`
 - The outer client's size decides the inner server's size; `TmuxServer.start()` sets 200 by 50
 - Bells reach the outer server's terminal, where `monitor-bell on`, `bell-action any` and an `alert-bell` hook append them to a file that `bells()` counts; `settled_bells(1)` waits for one and then `GRACE` seconds for a second
-- `wait_for_text` polls `capture-pane` with a deadline and returns the last capture; the status line redraws after the option changes
+- `wait_for_text` polls `capture-pane` with a deadline until two captures in a row are the same, so that it never returns a screen that tmux is still drawing, and returns the last one; the status line redraws after the option changes
 - The `screen` fixture kills the outer server after the class
 
 ## The Stubs
