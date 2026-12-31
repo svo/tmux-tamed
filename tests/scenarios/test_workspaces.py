@@ -213,6 +213,10 @@ def shown(server: TmuxServer, pane: str) -> str:
     return server.tmux("capture-pane", "-p", "-J", "-t", pane)
 
 
+def shown_sessions(server: TmuxServer) -> list[str]:
+    return server.tmux("list-clients", "-F", "#{session_name}").splitlines()
+
+
 def open_menu(screen: Screen) -> str:
     press(screen, WORKSPACES_KEY)
     return screen.wait_for_text(MENU_MARK, WAIT_TIMEOUT)
@@ -2172,7 +2176,7 @@ class TestAWorkspaceWhoseNameStartsWithADash:
         write_workspace(saved, [Row("furrow", 0, "shell", server.work)])
         menu = open_menu(screen)
         screen.send("1")
-        server.wait_until(lambda: "furrow" in sessions(server), WAIT_TIMEOUT)
+        server.wait_until(lambda: "furrow" in shown_sessions(server), WAIT_TIMEOUT)
         restored = sessions(server)
         open_menu(screen)
         screen.send("d")
@@ -2222,7 +2226,7 @@ class TestWorkspacesMenuOnANarrowClient:
         screen.resize(NARROW_WIDTH)
         menu = open_menu(screen)
         screen.send("1")
-        server.wait_until(lambda: "furrow" in sessions(server), WAIT_TIMEOUT)
+        server.wait_until(lambda: "furrow" in shown_sessions(server), WAIT_TIMEOUT)
         restored = sessions(server)
         open_menu(screen)
         screen.send("d")

@@ -13,6 +13,7 @@ STATUS_TIMEOUT = 10.0
 REDRAW_TIMEOUT = 3.0
 WIDTH_TIMEOUT = 5.0
 HEIGHT_TIMEOUT = 5.0
+LOOKS_AT_A_MOVING_SCREEN = 3
 CLICK_GAP = "0.2"
 STYLE = re.compile(r"\x1b\[[0-9;]*m")
 FOREGROUND = re.compile(r"\x1b\[(?:0|3[0-9][0-9;]*)m")
@@ -41,6 +42,11 @@ def mouse_click(column: int, row: int) -> str:
 
 def styled_line(styled: str, *texts: str) -> str:
     return next((line for line in styled.splitlines() if all(text in STYLE.sub("", line) for text in texts)), "")
+
+
+def last_line_with(mark: str, capture: str) -> str:
+    lines = [line.rstrip() for line in capture.splitlines() if mark in line]
+    return lines[-1] if lines else ""
 
 
 def last_before(pattern: re.Pattern[str], line: str, text: str) -> str:
@@ -131,10 +137,16 @@ class Screen:
 
     def wait_for_capture(self, accepted: Callable[[str], bool], timeout: float) -> str:
         captures: list[str] = []
+        drawn: list[str] = []
 
         def settled() -> bool:
-            captures.append(self.capture())
-            return accepted(captures[-1])
+            latest = self.capture()
+            if drawn and (latest == drawn[-1] or not accepted(latest)):
+                return True
+            captures.append(latest)
+            if accepted(latest):
+                drawn.append(latest)
+            return len(drawn) == LOOKS_AT_A_MOVING_SCREEN
 
         self.outer.wait_until(settled, timeout)
         return captures[-1]
@@ -146,14 +158,17 @@ class Screen:
         return self.wait_for_capture(lambda capture: text not in capture, timeout)
 
     def wait_for_line(self, mark: str, ending: str = "", timeout: float = 10.0) -> str:
-        lines: list[str] = []
+        lines = [""]
 
         def ended() -> bool:
-            lines.extend(line.rstrip() for line in self.capture().splitlines() if mark in line)
-            return bool(lines) and lines[-1].endswith(ending)
+            latest = last_line_with(mark, self.capture())
+            if latest not in ("", lines[-1]):
+                lines.append(latest)
+                return False
+            return lines[-1] != "" and lines[-1].endswith(ending)
 
         self.outer.wait_until(ended, timeout)
-        return lines[-1] if lines else ""
+        return lines[-1]
 
     def wait_for_bells(self, count: int, timeout: float = 10.0) -> int:
         self.outer.wait_until(lambda: self.bells() >= count, timeout)
