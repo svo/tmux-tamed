@@ -380,6 +380,7 @@ class Exposed:
 class ExposedOptions:
     waiting: Exposed
     working: Exposed
+    ended: Exposed
     tree: str
 
 
@@ -401,7 +402,10 @@ class TestExposedOptions:
         waiting = Exposed.read(server, fake.pane)
         tree = open_tree(server, screen)
         claude_code.prompt(fake)
-        return ExposedOptions(waiting, Exposed.read(server, fake.pane), tree)
+        working = Exposed.read(server, fake.pane)
+        claude_code.end_turn_with(fake, claude_code.background_task(claude_code.SHELL))
+        fake.wait_for_option("@agent_waiting")
+        return ExposedOptions(waiting, working, Exposed.read(server, fake.pane), tree)
 
     def test_should_flag_the_session_waiting_when_a_pane_waits(self, exposed: ExposedOptions) -> None:
         assert_that(exposed.waiting.session_waiting).is_equal_to("1")
@@ -423,6 +427,11 @@ class TestExposedOptions:
 
     def test_should_expose_the_working_time_as_a_pane_option_when_a_pane_works(self, exposed: ExposedOptions) -> None:
         assert_that(exposed.working.marks).contains("@agent_working")
+
+    def test_should_expose_the_background_work_as_a_pane_option_when_a_turn_ends_with_a_shell_running(
+        self, exposed: ExposedOptions
+    ) -> None:
+        assert_that(exposed.ended.marks).contains(agent.BACKGROUND)
 
     def test_should_expand_the_tree_format_to_the_waiting_state_when_display_message_prints_a_waiting_pane(
         self, exposed: ExposedOptions

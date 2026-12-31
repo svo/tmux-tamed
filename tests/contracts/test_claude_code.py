@@ -14,15 +14,22 @@ from assertpy import assert_that
 
 from tests.support import adapters, plugin, tmux
 from tests.support.claude_code import (
+    AGENT_NOUN,
+    BETWEEN_KINDS,
+    COUNTED,
     DEPTH,
     DESCRIPTION,
     LABEL,
+    MONITOR,
     PATTERN,
+    PLURAL,
     QUESTION_END,
     REPORTING_TYPES,
     RUNNING,
+    SHELL,
     TASK_ID,
     TASK_NOTIFICATION,
+    TASK_NOUN,
     resumed_by,
 )
 
@@ -49,6 +56,8 @@ WRAPPER_FIELDS = frozenset(
         LAST_MESSAGE_FIELD,
     }
 )
+COMPARED_STRINGS = frozenset({RUNNING, *REPORTING_TYPES, SHELL, MONITOR, TASK_NOTIFICATION, TASK_ID, QUESTION_END})
+PRINTED_STRINGS = frozenset({AGENT_NOUN, TASK_NOUN, PLURAL, BETWEEN_KINDS, COUNTED})
 TASK_NOTIFICATION_SAMPLE = "UserPromptSubmit-task_notification"
 REPORTED_SUBAGENT_SAMPLE = "PostToolBatch-reported-subagent"
 STOP = "Stop"
@@ -356,12 +365,15 @@ class TestClaudeCodeHooks:
     ) -> None:
         assert_that(contract.stopped_task_kinds).contains((SUBAGENT_TYPE, RUNNING))
 
-    def test_should_compare_the_task_status_and_types_the_prompt_tags_and_the_question_end_when_the_wrapper_reads_it(
+    def test_should_compare_only_what_claude_code_sends_and_print_only_the_counts_when_the_wrapper_reads_the_hook_input(
         self, contract: ClaudeCodeContract
     ) -> None:
-        assert_that(contract.wrapper_strings).is_equal_to(
-            {RUNNING, *REPORTING_TYPES, TASK_NOTIFICATION, TASK_ID, QUESTION_END}
-        )
+        assert_that(contract.wrapper_strings).is_equal_to(COMPARED_STRINGS | PRINTED_STRINGS)
+
+    def test_should_describe_a_running_shell_by_its_type_and_status_when_the_main_agent_stops_while_it_runs(
+        self, contract: ClaudeCodeContract
+    ) -> None:
+        assert_that(contract.stopped_task_kinds).contains((SHELL, RUNNING))
 
     def test_should_start_the_prompt_with_the_task_notification_tag_when_claude_code_reports_a_finished_subagent(
         self, contract: ClaudeCodeContract

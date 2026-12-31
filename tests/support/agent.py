@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Self
 
 from tests.support import plugin, processes
-from tests.support.tmux import TmuxServer
+from tests.support.tmux import TmuxServer, argument
 
 FAKE_AGENT = Path(__file__).resolve().with_name("fake_agent.py")
 PYTHON = "python3"
@@ -18,6 +18,7 @@ EPOCH = r"^\d+$"
 START_TIMEOUT = 10.0
 WAIT_TIMEOUT = 10.0
 PROMPT_ENDINGS = ("$", "#")
+BACKGROUND = "@agent_background"
 MARKS = (
     "@agent_waiting",
     "@agent_working",
@@ -26,6 +27,7 @@ MARKS = (
     "@agent_command",
     "@agent_asking",
     "@agent_suspended",
+    BACKGROUND,
 )
 
 
@@ -201,6 +203,10 @@ class FakeAgent:
 
     def foreground(self) -> None:
         self.server.tmux("send-keys", "-t", self.pane, "fg", "Enter")
+
+
+def describe_background(fake: FakeAgent, text: str) -> None:
+    fake.server.tmux("set-option", "-p", "-t", fake.pane, BACKGROUND, argument(text))
 
 
 def start_in_window(

@@ -482,6 +482,8 @@ class TestLabelOfOnlySpaces:
         assert_that(labels.ready).is_equal_to(DEFAULT_LABEL)
 
 
+BACKGROUND_MARK = " · "
+MESSAGE_SEPARATOR = "›"
 ALONE_WINDOW = "alone"
 BESIDE_WORK_WINDOW = "beside"
 SECOND_WINDOW = "second"
@@ -549,6 +551,142 @@ class TestWaitingMessageCountsTheOtherWaitingAgents:
         assert_that(counts.two_others).is_equal_to(message_mark(THIRD_WINDOW) + TWO_OTHERS)
 
 
+RUNNING_SHELL = f"{BACKGROUND_MARK}1 shell running"
+TITLED_WINDOW = "titled"
+NARROW_WINDOW = "narrow"
+SIGNALLED_WINDOW = "signalled"
+SIGNALLED_LABEL = "Container"
+AGENT_TITLE = "Fix the tests"
+
+
+@dataclass(frozen=True)
+class BackgroundMessages:
+    alone: str
+    beside_another: str
+    titled: str
+    narrow: str
+    signalled: str
+
+
+def ended_with_a_shell(fake: FakeAgent) -> FakeAgent:
+    claude_code.prompt(fake)
+    claude_code.end_turn_with(fake, claude_code.background_task(claude_code.SHELL))
+    fake.wait_for_option("@agent_waiting")
+    return fake
+
+
+def titled_beside_a_pane(server: TmuxServer) -> FakeAgent:
+    fake = agent.start_in_window(server, TITLED_WINDOW)
+    server.tmux("split-window", "-d", "-t", fake.pane)
+    fake.retitle(claude_code.titled(AGENT_TITLE))
+    return ended_with_a_shell(fake)
+
+
+def signalled_message(server: TmuxServer, screen: Screen) -> str:
+    pane = agent.new_shell_window(server, SIGNALLED_WINDOW)
+    plugin.signal_by_title(server, pane, f"waiting {SIGNALLED_LABEL}")
+    message = screen.wait_for_line(f"{plugin.MESSAGE_MARK} {SIGNALLED_WINDOW}")
+    plugin.run(server, "clear", pane=pane)
+    return message
+
+
+class TestWaitingMessageNamesTheBackgroundWork:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def messages(cls, server: TmuxServer, screen: Screen) -> BackgroundMessages:
+        signalled = signalled_message(server, screen)
+        ended_with_a_shell(agent.start_in_window(server, ALONE_WINDOW))
+        alone = message_of(screen, ALONE_WINDOW)
+        ended_with_a_shell(agent.start_in_window(server, SECOND_WINDOW))
+        beside_another = message_of(screen, SECOND_WINDOW, ONE_OTHER)
+        titled_beside_a_pane(server)
+        titled = message_of(screen, TITLED_WINDOW, TWO_OTHERS)
+        narrow = agent.start_in_window(server, NARROW_WINDOW)
+        screen.resize(str(len(message_mark(NARROW_WINDOW) + RUNNING_SHELL)))
+        ended_with_a_shell(narrow)
+        return BackgroundMessages(alone, beside_another, titled, message_of(screen, NARROW_WINDOW), signalled)
+
+    def test_should_name_the_running_shell_in_the_waiting_message_when_the_turn_ends_beside_it(
+        self, messages: BackgroundMessages
+    ) -> None:
+        assert_that(messages.alone).is_equal_to(message_mark(ALONE_WINDOW) + RUNNING_SHELL)
+
+    def test_should_name_the_running_shell_before_the_count_when_another_agent_is_waiting(
+        self, messages: BackgroundMessages
+    ) -> None:
+        assert_that(messages.beside_another).is_equal_to(message_mark(SECOND_WINDOW) + RUNNING_SHELL + ONE_OTHER)
+
+    def test_should_name_the_running_shell_after_the_title_when_the_message_shows_a_title(
+        self, messages: BackgroundMessages
+    ) -> None:
+        assert_that(messages.titled).is_equal_to(
+            f"{message_mark(TITLED_WINDOW)} {MESSAGE_SEPARATOR} {AGENT_TITLE}{RUNNING_SHELL}{TWO_OTHERS}"
+        )
+
+    def test_should_lose_the_count_before_the_running_shell_when_the_client_is_too_narrow_for_both(
+        self, messages: BackgroundMessages
+    ) -> None:
+        assert_that(messages.narrow).is_equal_to(message_mark(NARROW_WINDOW) + RUNNING_SHELL)
+
+    def test_should_name_no_background_work_in_the_waiting_message_when_a_title_marks_the_pane(
+        self, messages: BackgroundMessages
+    ) -> None:
+        assert_that(messages.signalled).is_equal_to(f"{SIGNALLED_LABEL} {plugin.MESSAGE_MARK} {SIGNALLED_WINDOW}")
+
+
+HASH_TEXT = "3 jobs #12 ##34"
+STYLED_TEXT = "#[fg=red]2 jobs"
+SEMICOLON_TEXT = "2 jobs;"
+ZERO_TEXT = "0"
+
+
+@dataclass(frozen=True)
+class HardToShow:
+    hashes: str
+    styled: str
+    semicolon: str
+    zero: str
+
+
+def message_with(server: TmuxServer, screen: Screen, window: str, text: str) -> str:
+    fake = agent.start_in_window(server, window)
+    agent.describe_background(fake, text)
+    plugin.run(server, "waiting", LABEL, pane=fake.pane)
+    message = message_of(screen, window)
+    plugin.run(server, "clear", pane=fake.pane)
+    return message.removeprefix(message_mark(window))
+
+
+class TestWaitingMessageWithBackgroundTextsHardToShow:
+    @pytest.fixture(scope="class")
+    @classmethod
+    def texts(cls, server: TmuxServer, screen: Screen) -> HardToShow:
+        return HardToShow(
+            message_with(server, screen, "hashes", HASH_TEXT),
+            message_with(server, screen, "styled", STYLED_TEXT),
+            message_with(server, screen, "semicolon", SEMICOLON_TEXT),
+            message_with(server, screen, "zero", ZERO_TEXT),
+        )
+
+    def test_should_show_each_hash_in_the_waiting_message_when_the_background_text_holds_them(
+        self, texts: HardToShow
+    ) -> None:
+        assert_that(texts.hashes).is_equal_to(f"{BACKGROUND_MARK}{HASH_TEXT} running")
+
+    def test_should_show_style_markup_as_written_in_the_waiting_message_when_the_background_text_holds_it(
+        self, texts: HardToShow
+    ) -> None:
+        assert_that(texts.styled).is_equal_to(f"{BACKGROUND_MARK}{STYLED_TEXT} running")
+
+    def test_should_keep_the_trailing_semicolon_in_the_waiting_message_when_the_background_text_ends_in_one(
+        self, texts: HardToShow
+    ) -> None:
+        assert_that(texts.semicolon).is_equal_to(f"{BACKGROUND_MARK}{SEMICOLON_TEXT} running")
+
+    def test_should_show_the_background_text_in_the_waiting_message_when_it_is_zero(self, texts: HardToShow) -> None:
+        assert_that(texts.zero).is_equal_to(f"{BACKGROUND_MARK}{ZERO_TEXT} running")
+
+
 EARLIER_WINDOW = "earlier"
 LATE_WINDOW = "late"
 
@@ -596,7 +734,6 @@ class TestWaitingMessageOfAnAgentWorkingAgainBeforeItShows:
 
 CLOSING_WINDOWS = ("closing", "after")
 CLOSED_WINDOW = "closed"
-MESSAGE_SEPARATOR = "›"
 NO_SUCH_PANE = "no such pane"
 
 

@@ -109,6 +109,8 @@ change_askers() {
         read -r open
     } <<EOF
 $(tmux display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}' \; "$@" \; \
+        if -F -t "$TMUX_PANE" "$outdated" "$forget_background" \; \
+        if -F -t "$TMUX_PANE" "$outdated" "set-option -p -t $TMUX_PANE @agent_background '$background'" \; \
         display-message -p -t "$TMUX_PANE" '#{@tamed_claude_askers}')
 EOF
 }
@@ -179,9 +181,26 @@ exec >/dev/null 2>&1
     read -r reporting
     read -r asked
     read -r notified
+    read -r background
     read -r reported
 } <<EOF
-$(jq -r '.session_id // "", .hook_event_name // "", .agent_id // "", any(.background_tasks[]?; .status? == "running" and (.type? == "subagent" or .type? == "workflow")), any(.last_assistant_message | strings; test("[?][ \t\n*_)]*$")), any(.prompt | strings; startswith("<task-notification>")), first((.prompt | strings | scan("<task-id>([^<\n]+)</task-id>")[0]), "")')
+$(jq -r '
+    def counted($kind): map(select(. == $kind)) | length | select(. > 0) | "\(.) \($kind)" + if . > 1 then "s" else "" end;
+    [.background_tasks[]? | select(.status? == "running") | .type?] as $running |
+    .session_id // "",
+    .hook_event_name // "",
+    .agent_id // "",
+    any($running[]; . == "subagent" or . == "workflow"),
+    any(.last_assistant_message | strings; test("[?][ \t\n*_)]*$")),
+    any(.prompt | strings; startswith("<task-notification>")),
+    (
+        $running |
+        map(if . == "subagent" then "agent" elif . == "workflow" or . == "shell" or . == "monitor" then . else "task" end) |
+        [counted("agent", "workflow", "shell", "monitor", "task")] |
+        join(", ")
+    ),
+    first((.prompt | strings | scan("<task-id>([^<\n]+)</task-id>")[0]), "")
+')
 EOF
 
 set -f
@@ -203,6 +222,18 @@ esac
 asker=$(token "${subagent:-main}")
 listed="#{m/r:(^| )$asker( |\$),#{@tamed_claude_askers}}"
 forget_askers="set-option -p -u -t $TMUX_PANE @tamed_claude_askers"
+forget_background="set-option -p -u -t $TMUX_PANE @agent_background"
+wanted='#{@agent_background}'
+case $event in
+UserPromptSubmit | PreToolUse | PermissionRequest | StopFailure | Interrupt)
+    wanted=
+    ;;
+Stop)
+    [ "$asked" != true ] || background=
+    wanted="#{?#{==:#{@tamed_claude_askers},},$(printf '%s\n' "$background" | sed 's/,/#,/g'),}"
+    ;;
+esac
+outdated="#{!=:#{@agent_background},$wanted}"
 case $event in
 UserPromptSubmit)
     if [ "$notified" != true ]; then
@@ -228,6 +259,9 @@ Stop)
     ;;
 PostToolBatch | StopFailure | Interrupt)
     take_off "$asker"
+    ;;
+Notification)
+    [ "$1" != asking ] || tmux if -F -t "$TMUX_PANE" '#{!=:#{@agent_background},}' "$forget_background"
     ;;
 esac
 
