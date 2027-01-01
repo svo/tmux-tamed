@@ -27,6 +27,7 @@ FIRST_SAMPLE_DELAY = 1.5
 OBSERVATIONS_OF_A_SUSPENSION = 2
 LONG_MESSAGES = "set -g display-time 10000"
 NON_LOGIN_PANES = "set -g default-command /bin/sh"
+WORKSPACES_OFF = "set -g @tamed_workspaces off"
 HEADER = "#tmux-workspace\t1"
 SAVED_AT = 1_700_000_000
 BOOKMARKED_AT = "1700000123"
@@ -352,11 +353,12 @@ class Unwritten:
 
 
 @pytest.mark.server_stubs(FAILING_MV)
-@pytest.mark.server_settings(LONG_MESSAGES)
+@pytest.mark.server_settings(LONG_MESSAGES, WORKSPACES_OFF)
 class TestSaveThatCannotBeWritten:
     @pytest.fixture(scope="class")
     @classmethod
     def unwritten(cls, server: TmuxServer, screen: Screen) -> Unwritten:
+        server.tmux("set-option", "-g", "@tamed_workspaces", "on")
         server.tmux("set-option", "-g", "@tamed_workspaces_current", EARLIER_WORKSPACE)
         save_through_the_tool(server, screen, BLOCKED_WORKSPACE)
         message = screen.wait_for_text(f"{NOT_SAVED} {BLOCKED_WORKSPACE}", WAIT_TIMEOUT)
@@ -1985,7 +1987,7 @@ class TestOnePlainPaneFromBeforeTmuxRestarted:
         assert_that(kept).is_true()
 
 
-@pytest.mark.server_settings("set -g @tamed_workspaces off")
+@pytest.mark.server_settings(WORKSPACES_OFF)
 class TestAutosaveTurnedOff:
     @pytest.fixture(scope="class")
     @classmethod
