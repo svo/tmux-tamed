@@ -21,7 +21,7 @@ Where `<spec-name>` matches a directory under `.specs/`. The argument is availab
 
 1. **Read the spec** at `.specs/$spec-name/SPEC.md`.
 
-2. **Read the project CLAUDE.md** (`.claude/CLAUDE.md`) for the non-negotiables: no comments, POSIX sh, no hard-coded install paths, the contract never changes without a compatibility path, the lock sequences stay as they are, one assertpy assertion per test, prefer editing over creating. Reread the hard-won facts: locks, concurrent observes, process names, redraw cost, the agent's hooks and screen, Ctrl-Z.
+2. **Read the project CLAUDE.md** (`.claude/CLAUDE.md`) for the non-negotiables: no comments, POSIX sh, no hard-coded install paths, the contract never changes without a compatibility path, the lock sequences stay as they are, one assertpy assertion per test, prefer editing over creating. Read the files in `.claude/rules/` that the change touches, and reread the hard-won facts there: locks, concurrent observes, process names, redraw cost, the agent's hooks and screen, Ctrl-Z.
 
 3. **Scan the existing code** and name the files to edit (prefer editing over creating) and the patterns to follow:
    - in `scripts/tamed`, a subcommand is a branch of the `case $1 in` block that calls small named functions (`inspect`, `start_waiting`, `forget`, `park`, `resume`, `announce`, `stopped`); tmux formats are named variables at the top; every state change is one `tmux` call whose first command is the lock
@@ -110,6 +110,6 @@ Order: scenario test → core → adapters → `tamed.tmux` → contract → cov
 ## Additional resources
 
 - For the spec this plan is based on, see `.specs/$spec-name/SPEC.md`
-- For the non-negotiables, how tamed works and the test conventions, see [CLAUDE.md](../../CLAUDE.md)
+- For the non-negotiables, see [CLAUDE.md](../../CLAUDE.md); for how tamed works and the test conventions, the files in [`rules/`](../../rules/) that it lists
 - For the shape of scenario tests, see [test-generator](../test-generator/SKILL.md)
 - For the previous step, see [specify](../specify/SKILL.md)

@@ -556,7 +556,7 @@ Ansible playbooks:
 ansible-lint -p infrastructure/ansible/playbook-*.yml
 ```
 
-For the rules, how tamed works and the test conventions, see [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+For the rules, see [`.claude/CLAUDE.md`](.claude/CLAUDE.md); for how tamed works and the test conventions, see [`.claude/rules/`](.claude/rules/).
 
 ## Claude Code Skills
 

@@ -103,7 +103,7 @@ EOF
 - The awk condition spells out the three facts that make a process the stopped agent: it leads its process group, its state starts with `T`, and its name and the recorded command start the same way, whichever of the two the system cut
 - `starts` names the prefix test that `index(...) == 1` hides, and `cut` names the length at which `ps` may have cut the name
 
-**What This Replaces:** a comment explaining how Ctrl-Z differs from an exit. That explanation lives in the commit message and in `.claude/CLAUDE.md`.
+**What This Replaces:** a comment explaining how Ctrl-Z differs from an exit. That explanation lives in the commit message and in `.claude/rules/facts-tmux.md`.
 
 ---
 
@@ -264,4 +264,4 @@ The subject is imperative; the body explains the behaviour relied on, the altern
 | "shellcheck is wrong here" | Fix it, or `.shellcheckrc` | `set -- "$@" ...` |
 | "Here is why" | The commit message | the example above |
 
-See `.claude/CLAUDE.md` for the rules, the state table and the facts every change must respect.
+See `.claude/CLAUDE.md` for the rules, and `.claude/rules/` for the state table and the facts every change must respect.

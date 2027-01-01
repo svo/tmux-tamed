@@ -229,7 +229,7 @@ To add more skills:
 ## Resources
 
 - [Claude Code Skills Documentation](https://docs.anthropic.com/en/docs/claude-code)
-- Project rules and how tamed works: [`.claude/CLAUDE.md`](../CLAUDE.md)
+- Project rules: [`.claude/CLAUDE.md`](../CLAUDE.md), and how tamed works: [`.claude/rules/`](../rules/)
 
 ## Verification
 

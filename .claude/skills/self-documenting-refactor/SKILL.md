@@ -158,7 +158,7 @@ The why does not disappear; it moves to where `git log` and `git blame` find it.
 - the alternative that was rejected and why
 - the platform difference that forced a form (`ps -o ucomm` shows 16 characters on macOS where `pane_current_command` shows 15)
 
-The pull request description repeats the why under "Why" and "What changes", and `.claude/CLAUDE.md` keeps the facts every future change must respect.
+The pull request description repeats the why under "Why" and "What changes", and `.claude/rules/` keeps the facts every future change must respect.
 
 ## Refactoring Process
 
