@@ -1,6 +1,6 @@
 # Contributing
 
-Welcome to the `tmux-tamed` contributor's guide. tamed is a small tmux plugin written in POSIX shell and tmux formats, tested from Python by driving real tmux servers. Contributions follow a few strict conventions, described below and in detail in [`.claude/CLAUDE.md`](.claude/CLAUDE.md).
+Welcome to the `tmux-tamed` contributor's guide. tamed is a small tmux plugin written in POSIX shell and tmux formats, tested from Python by driving real tmux servers. Contributions follow a few strict conventions, described below and in detail in [`.claude/CLAUDE.md`](.claude/CLAUDE.md) and the files in [`.claude/rules/`](.claude/rules/) that it lists.
 
 If you are new to Git or to contributing to open source projects, check out the [FreeCodeCamp contribution guide](https://github.com/FreeCodeCamp/how-to-contribute-to-open-source) and [contribution-guide.org](https://www.contribution-guide.org/).
 
@@ -156,7 +156,7 @@ Changes to behaviour also deserve a live check with a real agent in a private tm
 
 ## Resources
 
-- Rules, how tamed works and the test conventions: [`.claude/CLAUDE.md`](.claude/CLAUDE.md)
+- Rules: [`.claude/CLAUDE.md`](.claude/CLAUDE.md); how tamed works and the test conventions: [`.claude/rules/`](.claude/rules/)
 - The Claude Code skills: [`.claude/skills/README.md`](.claude/skills/README.md)
 - Issue tracker: <https://github.com/svo/tmux-tamed/issues>
 - Repository: <https://github.com/svo/tmux-tamed>

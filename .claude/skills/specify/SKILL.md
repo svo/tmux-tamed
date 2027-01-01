@@ -18,7 +18,7 @@ The full description is available as `$ARGUMENTS`.
 
 ## Process
 
-1. **Read the project CLAUDE.md** (`.claude/CLAUDE.md`) for the non-negotiables: no comments, POSIX sh, no hard-coded install paths, the contract never changes without a compatibility path, the lock sequences stay as they are, one assertpy assertion per test, prefer editing over creating. Read "How tamed Works" for the state table, the commands, the observe values and the hard-won facts the feature must respect.
+1. **Read the project CLAUDE.md** (`.claude/CLAUDE.md`) for the non-negotiables: no comments, POSIX sh, no hard-coded install paths, the contract never changes without a compatibility path, the lock sequences stay as they are, one assertpy assertion per test, prefer editing over creating. Read the files in `.claude/rules/` that its "How tamed Works" lists for the state table, the commands, the observe values and the hard-won facts the feature must respect.
 
 2. **Derive `<feature-name>`** from `$ARGUMENTS` as a kebab-case slug (for example "give quiet panes the full period after a wake" → `sleep-handling`). This slug is the argument to `/plan`.
 
@@ -105,6 +105,6 @@ Ambiguities and decisions that need resolution before `/plan`.
 
 ## Additional resources
 
-- For the non-negotiables, how tamed works and the test conventions, see [CLAUDE.md](../../CLAUDE.md)
+- For the non-negotiables, see [CLAUDE.md](../../CLAUDE.md); for how tamed works and the test conventions, the files in [`rules/`](../../rules/) that it lists
 - For how a scenario test is shaped, see [test-generator](../test-generator/SKILL.md)
 - For the next step, see [plan](../plan/SKILL.md)
